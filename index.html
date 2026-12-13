@@ -4193,9 +4193,41 @@
             .replace(/台北聯絡道/g, "");
           return { text: rest, found: found };
         }
+        /* 紅牌可走的市區高架白名單（名稱＋座標範圍雙重比對，避免同名誤放）：
+           左營高架橋（中華一路－翠華路，禁行機慢車但紅牌比照汽車可走）、
+           大中高架／高雄都會區快速道路（紅牌可走，但東端接國道10號的
+           銜接段不在白名單座標內、路名變國道支線照樣擋下）。
+           台北市民／建國／新生等禁行高架不在此列，維持擋下。 */
+        var ALLOWED_ELEVATED = [
+          { names: ["左營高架橋", "翠華路高架橋", "翠華高架橋", "翠華陸橋"],
+            s: 22.662, n: 22.674, w: 120.283, e: 120.296 },
+          { names: ["大中高架", "大中路高架道路", "高雄都會區快速道路",
+                    "高雄都會快"],
+            s: 22.672, n: 22.693, w: 120.293, e: 120.324 }
+        ];
+        function allowedElevated(name, pos) {
+          if (!pos || pos.lat == null || pos.lng == null) return null;
+          var nameN = normalizeRoadText(name);
+          for (var i = 0; i < ALLOWED_ELEVATED.length; i++) {
+            var a = ALLOWED_ELEVATED[i];
+            if (pos.lat < a.s || pos.lat > a.n ||
+                pos.lng < a.w || pos.lng > a.e) continue;
+            for (var j = 0; j < a.names.length; j++) {
+              if (nameN.indexOf(a.names[j]) !== -1) return a;
+            }
+          }
+          return null;
+        }
+        function stepPos(st) {
+          if (!st) return null;
+          if (st.lat != null && st.lng != null) return { lat: st.lat, lng: st.lng };
+          var loc = st.maneuver && st.maneuver.location;
+          if (loc && loc.length >= 2) return { lat: loc[1], lng: loc[0] };
+          return null;
+        }
         /* 判定一段路（路名＋ref＋指示牌）是否紅牌禁行。
            回傳 { blocked: 命中說明或 null, guo3jia: 是否含國3甲 } */
-        function classifyForbiddenRoad(name, ref, destinations, exits, maneuverType) {
+        function classifyForbiddenRoad(name, ref, destinations, exits, maneuverType, pos) {
           var nameN = normalizeRoadText(name);
           var refParts = String(ref || "").split(";").map(function (r) {
             return normalizeRoadText(r);
@@ -4229,7 +4261,8 @@
           if (/freeway|nationalhighway|motorway/i.test(nameN)) return hit(name);
           if (/bicycle|cycleway/i.test(nameN)) return hit(name, "bike");
           if (/busway/i.test(nameN)) return hit(name, "bus");
-          if (/高架/.test(nameStrip.text) && !refParts.length) {
+          if (/高架/.test(nameStrip.text) && !refParts.length &&
+              !allowedElevated(name, pos)) {
             return hit(name + "（市區高架路段，禁行機車）");
           }
           /* 支線／環線／聯絡線＋國道 ref 組合（名稱未列在清單的新支線也擋） */
@@ -4589,7 +4622,7 @@
             }
             return { state: "legal", label: name };
           }
-          var cls = classifyForbiddenRoad(name, "", "", "", "");
+          var cls = classifyForbiddenRoad(name, "", "", "", "", pos);
           if (cls.blocked) {
             return { state: "forbidden", label: cls.blocked,
                      roadType: forbiddenRoadType(cls.blocked) };
@@ -4669,7 +4702,7 @@
         }
         function stepNameForbidden(st) {
           return classifyForbiddenRoad(st.name, st.ref, st.destinations,
-                                       st.exits, st.type);
+                                       st.exits, st.type, stepPos(st));
         }
         function neighborStep(steps, i, dir) {
           for (var j = i + dir; j >= 0 && j < steps.length; j += dir) {
@@ -4690,6 +4723,8 @@
           if (!stepIsMotorway(st)) return null;
           if (hasOkMotorwayRef(st)) return null;
           if (stepNameForbidden(st).guo3jia) return null;
+          if (allowedElevated(st.name, stepPos(st)) &&
+              !stepNameForbidden(st).blocked) return null;
           if (stepIsUnnamed(st)) {
             var prev = neighborStep(steps, i, -1), next = neighborStep(steps, i, 1);
             var okNeighbor = (prev && hasOkMotorwayRef(prev)) ||
@@ -4740,22 +4775,23 @@
           return /國道3號?甲|國3甲|台北聯絡/.test(normalizeRoadText(vhNamesText(e))) ||
             (e && e.names || []).some(function (n) { return normalizeRoadText(n) === "3甲"; });
         }
-        function vhOkRef(e) {
+        function vhOkRef(e, posHint) {
           var names = e && e.names || [];
           if (!names.length) return false;
-          if (classifyForbiddenRoad(vhNamesText(e), "", "", "", "").blocked) return false;
+          if (allowedElevated(vhNamesText(e), posHint)) return true;
+          if (classifyForbiddenRoad(vhNamesText(e), "", "", "", "", posHint).blocked) return false;
           return names.some(function (n) {
             var k = normalizeRoadText(n).replace(/^台/, "").replace(/線$/, "");
             return !!MOTORWAY_OK_REFS[k];
           });
         }
         /* 這段是不是紅牌禁行的國道等級道路（有路名的） */
-        function vhForbiddenMotorway(e) {
+        function vhForbiddenMotorway(e, posHint) {
           return !!e && e.road_class === "motorway" && !!(e.names && e.names.length) &&
-            !vhIsGuo3Jia(e) && !vhOkRef(e);
+            !vhIsGuo3Jia(e) && !vhOkRef(e, posHint);
         }
         /* 依序掃描比對到的路段，回傳 [{label, m}] */
-        function vhScanEdges(edges) {
+        function vhScanEdges(edges, posHint) {
           var hits = {};
           function add(label, m) { hits[label] = (hits[label] || 0) + m; }
           var i = 0;
@@ -4763,7 +4799,7 @@
             var e = edges[i];
             if (e.road_class !== "motorway") { i++; continue; }
             if (e.names && e.names.length) {
-              if (vhForbiddenMotorway(e)) {
+              if (vhForbiddenMotorway(e, posHint)) {
                 var nm = e.names.filter(function (n) { return /國道|高速|支線|環線/.test(n); })[0] ||
                          e.names[e.names.length - 1];
                 add("國道等級道路：" + nm, (e.length || 0) * 1000);
@@ -4779,7 +4815,7 @@
             }
             var prev = i > 0 ? edges[i - 1] : null, next = j < edges.length ? edges[j] : null;
             /* 比對誤差：80 公尺以下的零星片段不算 */
-            if (len >= 80 && (vhForbiddenMotorway(prev) || vhForbiddenMotorway(next) || (!prev && !next))) {
+            if (len >= 80 && (vhForbiddenMotorway(prev, posHint) || vhForbiddenMotorway(next, posHint) || (!prev && !next))) {
               add("國道匝道（無路名）", len);
             }
             i = j;
@@ -4870,7 +4906,7 @@
                  (rg[1] / 1000).toFixed(1) + " 公里「" + shown + "」";
         }
         /* 分段快取：同一可疑段在三種模式/重規劃間共用，命中免查 */
-        var VH_RANGE_CACHE_KEY = "vhRangeCacheV1";
+        var VH_RANGE_CACHE_KEY = "vhRangeCacheV2";
         function vhRangeKey(pts) {
           var a = pts[0], b = pts[pts.length - 1];
           return a.lat.toFixed(3) + "," + a.lng.toFixed(3) + ">" +
@@ -4895,7 +4931,7 @@
           } catch (e) {}
         }
         /* 複查結果快取：座標格(約100m)+可疑路名為 key，localStorage 存 50 筆 */
-        var VH_CACHE_KEY = "vhCacheV1";
+        var VH_CACHE_KEY = "vhCacheV2";
         function vhCacheKey(route, pts) {
           var names = (route.steps || []).filter(vhStepSuspect)
             .map(function (st) { return st.name || st.ref || "?"; }).join("|");
@@ -5072,7 +5108,7 @@
               });
             })).then(function (parts) {
               var edges = [].concat.apply([], parts);
-              var bad = vhScanEdges(edges).map(function (h) {
+              var bad = vhScanEdges(edges, pts[Math.floor(pts.length / 2)]).map(function (h) {
                 return h.label + "（" + fmtDist(h.m) + "，道路等級複查）";
               });
               vhRangeCachePut(key, bad);
@@ -5191,14 +5227,14 @@
             if (!e) return null;
             var dist = last.distance_from_trace_point != null ? last.distance_from_trace_point : 999;
             var nm = (e.names || []).join(" ");
-            if (vhForbiddenMotorway(e)) {
+            if (vhForbiddenMotorway(e, trail[trail.length - 1])) {
               return { state: "forbidden", distance: dist, roadType: "freeway",
                        label: (e.names.filter(function (n) { return /國道|高速|支線|環線/.test(n); })[0] || nm) + "（道路等級：國道）" };
             }
             if (e.road_class === "motorway" && !(e.names && e.names.length)) {
               /* 無名國道等級匝道：前一段若是禁行國道或下一段接國道就算禁行；否則不判定 */
               var prevE = (j.edges || [])[last.edge_index - 1];
-              if (vhForbiddenMotorway(prevE)) {
+              if (vhForbiddenMotorway(prevE, trail[trail.length - 1])) {
                 return { state: "forbidden", distance: dist, roadType: "freeway", label: "國道匝道（道路等級）" };
               }
               return { state: "unknown", distance: dist, label: "" };
@@ -5829,7 +5865,9 @@
                 name: s.name || "", ref: s.ref || "",
                 destinations: s.destinations || "", exits: s.exits || "",
                 distance: s.distance, duration: stepDuration, cum: acc,
-                maneuver: s.maneuver, classes: stepClasses(s)
+                maneuver: s.maneuver, classes: stepClasses(s),
+                lat: s.maneuver.location ? s.maneuver.location[1] : null,
+                lng: s.maneuver.location ? s.maneuver.location[0] : null
               };
               st.instruction = instructionFor(st);
               st.arrow = arrowFor(st);
@@ -5845,7 +5883,8 @@
                  上國道匝道也擋下；路名＋ref＋指示牌一起看 */
               if (s.distance > 0) {
                 var cls = classifyForbiddenRoad(
-                  st.name, st.ref, st.destinations, st.exits, st.type);
+                  st.name, st.ref, st.destinations, st.exits, st.type,
+                  stepPos(st));
                 if (cls.blocked) {
                   var label = cls.blocked + "（" + fmtDist(s.distance) + "）";
                   if (bad.indexOf(label) === -1) bad.push(label);
@@ -6903,7 +6942,9 @@
                        exits: st.exits || "",
                        distance: st.distance, duration: st.duration,
                        cum: st.cum, instruction: st.instruction,
-                       arrow: st.arrow, classes: st.classes || [] };
+                       arrow: st.arrow, classes: st.classes || [],
+                       lat: st.lat != null ? st.lat : null,
+                       lng: st.lng != null ? st.lng : null };
             })
           };
         }
@@ -6915,7 +6956,8 @@
           route.steps.forEach(function (st) {
             if (!(st.distance > 0)) return;
             var cls = classifyForbiddenRoad(
-              st.name, st.ref, st.destinations, st.exits, st.type);
+              st.name, st.ref, st.destinations, st.exits, st.type,
+              stepPos(st));
             if (cls.blocked) {
               var label = cls.blocked + "（" + fmtDist(st.distance) + "）";
               if (bad.indexOf(label) === -1) bad.push(label);
@@ -6963,7 +7005,9 @@
                        exits: st.exits || "",
                        distance: st.distance, duration: st.duration,
                        cum: st.cum, instruction: st.instruction,
-                       arrow: st.arrow, classes: st.classes || [] };
+                       arrow: st.arrow, classes: st.classes || [],
+                       lat: st.lat != null ? st.lat : null,
+                       lng: st.lng != null ? st.lng : null };
             })
           });
         }
@@ -10895,7 +10939,8 @@
               var st = bp.steps[i];
               if (!(st.distance > 0)) continue;
               var cls = classifyForbiddenRoad(
-                st.name, st.ref, st.destinations, st.exits, st.type);
+                st.name, st.ref, st.destinations, st.exits, st.type,
+                stepPos(st));
               if (cls.blocked) {
                 return (st.cum || 0) < 400
                   ? { label: cls.blocked, kind: cls.kind || "freeway" }
@@ -11752,7 +11797,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.1";
+        var APP_VERSION = "2026-12-14.2";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
