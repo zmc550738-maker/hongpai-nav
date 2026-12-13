@@ -1115,7 +1115,6 @@
       body.ride-mode.ride-menu-open #navToolControls {
         margin-top: 10px; flex-direction: column; flex-wrap: nowrap;
       }
-      body.ride-mode.ride-menu-open #navClearBtn,
       body.ride-mode.ride-menu-open #navVoiceBtn,
       body.ride-mode.ride-menu-open #navCamBtn,
       body.ride-mode.ride-menu-open #navFollowBtn,
@@ -5966,7 +5965,7 @@
           for (var i = 0; i < layers.length; i++) {
             if (layers[i].type === "symbol") { before = layers[i].id; break; }
           }
-          m.addSource(GL_ROUTE_SRC, { type: "geojson", data: data.line });
+          m.addSource(GL_ROUTE_SRC, { type: "geojson", data: data.line, lineMetrics: true });
           m.addSource(GL_PTS_SRC, { type: "geojson", data: data.pts });
           m.addLayer({
             id: "hp-route-casing", type: "line", source: GL_ROUTE_SRC,
@@ -5998,6 +5997,55 @@
           m.getSource(GL_PTS_SRC).setData(data.pts);
           try { m.setPaintProperty("hp-route-line", "line-color", glRouteColor()); }
           catch (e) { /* 圖層還沒建好 */ }
+          nav.passedF = null;
+          try { m.setPaintProperty("hp-route-line", "line-gradient", undefined); } catch (e) { /* 略過 */ }
+        }
+        /* 走過的路段變灰（只在騎乘導航中）：
+           向量地圖用 line-gradient 只改顏色，不重送整條路線；
+           Google 地圖另疊一條灰線，每秒更新一次已走過的部分。 */
+        function routeProjCum(route) {
+          if (route._pcum) return route._pcum;
+          var pts = route.latlngs, pc = [0];
+          function my(la) { return Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360)); }
+          for (var i = 1; i < pts.length; i++) {
+            var dx = (pts[i].lng - pts[i - 1].lng) * Math.PI / 180, dy = my(pts[i].lat) - my(pts[i - 1].lat);
+            pc.push(pc[i - 1] + Math.sqrt(dx * dx + dy * dy));
+          }
+          route._pcum = pc;
+          return pc;
+        }
+        function updatePassedRoute(nowMs, force) {
+          var r = nav.route;
+          if (!r || !r.cum || !nav.navigating) return;
+          if (!force && nowMs - (nav.passedAt || 0) < 700) return;
+          nav.passedAt = nowMs;
+          var sVal = nav.predS != null ? nav.predS : nav.lastS;
+          var cum = r.cum, lo = 0, hi = cum.length - 1;
+          while (lo < hi) { var mid = (lo + hi) >> 1; if (cum[mid] < sVal) lo = mid + 1; else hi = mid; }
+          var i = Math.max(1, lo), seg = cum[i] - cum[i - 1], t = seg ? (sVal - cum[i - 1]) / seg : 0;
+          if (nav.gmap) {
+            var cur = pointAtS(sVal);
+            var path = r.latlngs.slice(0, i).map(function (p) { return { lat: p.lat, lng: p.lng }; });
+            path.push({ lat: cur.lat, lng: cur.lng });
+            if (!nav.gmPassedLine) {
+              nav.gmPassedLine = new google.maps.Polyline({
+                map: nav.gmap, clickable: false, zIndex: 3,
+                strokeColor: "#9aa0a6", strokeOpacity: 1, strokeWeight: 7
+              });
+              (nav.gmOverlays = nav.gmOverlays || []).push(nav.gmPassedLine);
+            }
+            nav.gmPassedLine.setPath(path);
+            return;
+          }
+          if (!nav.gl || !glStyleReady(nav.gl) || !nav.gl.getLayer("hp-route-line")) return;
+          var pc = routeProjCum(r), f = (pc[i - 1] + (pc[i] - pc[i - 1]) * t) / pc[pc.length - 1];
+          if (!(f > 0)) return;
+          if (!force && nav.passedF != null && Math.abs(f - nav.passedF) < 0.0003) return;
+          nav.passedF = f;
+          try {
+            nav.gl.setPaintProperty("hp-route-line", "line-gradient",
+              ["step", ["line-progress"], "#9aa0a6", Math.min(0.999999, f), glRouteColor()]);
+          } catch (e) { /* 圖層不支援就略過 */ }
         }
         function glClearCamMarkers() {
           (nav.glCamMarkers || []).forEach(function (mk) { mk.remove(); });
@@ -6370,6 +6418,7 @@
         }
         function gmSetRouteData(data) {
           gmClearOverlays();
+          nav.gmPassedLine = null;
           var line = data && data.line && data.line.geometry;
           if (line && line.coordinates && line.coordinates.length > 1) {
             var path = line.coordinates.map(function (c) { return { lat: c[1], lng: c[0] }; });
@@ -7301,7 +7350,7 @@
         function applyPlannedRoute(route) {
           nav.route = route;
           if (route.planNodes) nav.nodes = route.planNodes;
-          nav.lastSeg = 0; nav.lastS = 0; nav.announced = {}; nav.arrived = false;
+          nav.lastSeg = 0; nav.lastS = 0; nav.fixOn = false; nav.predS = null; nav.announced = {}; nav.arrived = false;
           nav.offRoute = false; nav.offSince = 0; nav.offFixes = 0; nav.offAnnounced = false;
           nav.prevNextIdx = -1;
           nav.camAnnounced = {}; hideCamBanner();
@@ -8198,8 +8247,8 @@
             } else {
               zNext = nav.glZoomTarget;
             }
-            var glInterval = nav.powerMode === "cruise" ? 200
-                           : nav.powerMode === "near" ? 33 : 66;
+            var glInterval = nav.powerMode === "cruise" ? 66
+                           : nav.powerMode === "near" ? 0 : 33;
             var glMoved = nav.lastFollowPos
               ? haversineKm(nav.lastFollowPos, pos) * 1000 : 999;
             var bearingDue = Math.abs(angleDiff(glTargetBearing(),
@@ -8288,18 +8337,38 @@
             if (!nav.displayPos) {
               nav.displayPos = { lat: nav.currentPos.lat, lng: nav.currentPos.lng };
             }
-            var distM = haversineKm(nav.displayPos, nav.currentPos) * 1000;
-            if (distM > 1.2) {
+            /* 預測：GPS 約每秒一筆，原本只在兩筆之間追趕，畫面一定落後、
+               一頓一頓。在路線上時改成沿路線推算「此刻」的位置
+               （最新定位＋車速×經過時間，最多推 1.5 秒），箭頭與地圖連續前進；
+               偏離路線或停車就直接用定位點。 */
+            var target = nav.currentPos, predicting = false;
+            if (nav.fixOn && nav.fixV > 0 && nav.route && nav.route.cum) {
+              var ePred = Math.min(1.5, (nowMs - (nav.fixAt || nowMs)) / 1000);
+              nav.predS = Math.min(nav.route.cum[nav.route.cum.length - 1],
+                                   nav.fixS + nav.fixV * ePred);
+              target = pointAtS(nav.predS);
+              predicting = true;
+            } else {
+              nav.predS = nav.lastS;
+            }
+            var distM = haversineKm(nav.displayPos, target) * 1000;
+            if (distM > 80) {
+              nav.displayPos = { lat: target.lat, lng: target.lng };
               settled = false;
-              var tau = nav.powerMode === "cruise" ? 900
+            } else if (distM > 0.3) {
+              settled = false;
+              var tau = predicting ? 140
+                      : nav.powerMode === "cruise" ? 900
                       : nav.powerMode === "near" ? 220 : 350;
               var alpha = 1 - Math.exp(-dt / tau);
-              nav.displayPos.lat += (nav.currentPos.lat - nav.displayPos.lat) * alpha;
-              nav.displayPos.lng += (nav.currentPos.lng - nav.displayPos.lng) * alpha;
-            } else if (distM > 0) {
-              nav.displayPos.lat = nav.currentPos.lat;
-              nav.displayPos.lng = nav.currentPos.lng;
+              nav.displayPos.lat += (target.lat - nav.displayPos.lat) * alpha;
+              nav.displayPos.lng += (target.lng - nav.displayPos.lng) * alpha;
+            } else {
+              nav.displayPos.lat = target.lat;
+              nav.displayPos.lng = target.lng;
             }
+            if (predicting) settled = false;
+            updatePassedRoute(nowMs);
             updateMarkerAndMap(nowMs, settled);
             if (nav.gl && nav.follow && (nav.glZooming ||
                 Math.abs(nav.gl.getPitch() - glTargetPitch()) > 0.5)) {
@@ -8309,7 +8378,7 @@
           if (!settled) {
             /* 巡航約 3fps、一般約 20fps、接近轉彎全速，省電又順暢 */
             scheduleSmooth(nav.gl
-              ? (nav.powerMode === "cruise" ? 200 : nav.powerMode === "near" ? 0 : 66)
+              ? (nav.powerMode === "cruise" ? 66 : nav.powerMode === "near" ? 0 : 33)
               : (nav.powerMode === "cruise" ? 320 : nav.powerMode === "near" ? 0 : 50));
           } else {
             nav.lastTickAt = 0;
@@ -8391,6 +8460,11 @@
           updateGuo3Jia(pos, c.accuracy || 0);
           var s = Math.max(nav.lastS - 30, proj.s);
           nav.lastS = s;
+          /* 平滑預測用：最新定位在路線上的位置、時間、速度（公尺／秒） */
+          nav.fixS = s;
+          nav.fixAt = Date.now();
+          nav.fixOn = proj.dist < 30 && !nav.offRoute;
+          nav.fixV = (nav.speedKmh != null && nav.speedKmh >= 3) ? nav.speedKmh / 3.6 : 0;
           /* 區間測速平均速度追蹤＋測速照相提醒（依車速約 20／8 秒前，見 updateCameraAlert） */
           updateIntervalZone(pos, fixDist);
           updateCameraAlert(s, speedKmh, proj.dist);
@@ -8826,7 +8900,7 @@
             nav.zone = null; nav.zoneDone = {};
           nav.danger.failCount = 0;
           if (detectBadgeEl) detectBadgeEl.hidden = true;
-            nav.lastS = 0; nav.lastSeg = 0;
+            nav.lastS = 0; nav.lastSeg = 0; nav.fixOn = false; nav.predS = null;
             nav.speedKmh = null; nav.heading = null;
           }
           navFollowBtn.setAttribute("aria-pressed", nav.follow ? "true" : "false");
@@ -8921,6 +8995,10 @@
         }
 
         function stopNavigation(keepBanner) {
+          /* 結束導航：走過變灰的效果一併清掉 */
+          nav.fixOn = false; nav.predS = null; nav.passedF = null;
+          try { if (nav.gl && nav.gl.getLayer && nav.gl.getLayer("hp-route-line")) nav.gl.setPaintProperty("hp-route-line", "line-gradient", undefined); } catch (e) { /* 略過 */ }
+          if (nav.gmPassedLine) { try { nav.gmPassedLine.setMap(null); } catch (e) { /* 略過 */ } nav.gmPassedLine = null; }
           hideDangerOverlay();
           resetGuo3Jia();
           hideCamBanner();
@@ -9166,7 +9244,7 @@
               nav.nodes = [nav.nodes[0]].concat(remainingNodes)
                 .concat([nav.nodes[nav.nodes.length - 1]]);
             }
-            nav.lastSeg = 0; nav.lastS = 0; nav.announced = {};
+            nav.lastSeg = 0; nav.lastS = 0; nav.fixOn = false; nav.predS = null; nav.announced = {};
             nav.camAnnounced = {}; hideCamBanner();
             nav.offRoute = false; nav.offCount = 0; nav.offAnnounced = false;
             nav.offSince = 0; nav.offFixes = 0;
@@ -9559,7 +9637,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.6";
+        var APP_VERSION = "2026-12-13.7";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
