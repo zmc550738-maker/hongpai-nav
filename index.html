@@ -5575,22 +5575,77 @@
 
         /* 向 OSRM 取得整段路線（含 alternatives 替代路線）；
            經由點附行進方向角，避免吸附到對向車道造成繞圈或被拉上國道 */
-        function fetchOsrmRoutes(points) {
-          var coords = points.map(function (p) {
-            return p.lng.toFixed(5) + "," + p.lat.toFixed(5);
-          }).join(";");
-          var bearings = points.map(function (p, i) {
-            if (i === 0 || i === points.length - 1) return "";
-            return Math.round(bearingDeg(points[i - 1], points[i + 1])) + ",60";
-          }).join(";");
-          var url = "https://router.project-osrm.org/route/v1/driving/" + coords +
+        /* OSRM 可靠性：全域限流佇列（同時最多 4 個請求，避免三模式
+           一次打 20+ 個大請求被公開服務限流/手機 4G 塞爆）、相同
+           經由點快取（三模式共用）、失敗退避重試、主服務失敗切換
+           備援 routing.openstreetmap.de（同樣逐段掃描禁行）。
+           實測 2026-12-13：OSRM 本身正常（單請求約 1 秒），失敗
+           多為瞬間併發過多或行動網路抖動，故限流＋重試＋備援。 */
+        var osrmQueue = [], osrmActive = 0, osrmCache = {};
+        function osrmEnqueue(task) {
+          return new Promise(function (resolve, reject) {
+            osrmQueue.push({ task: task, resolve: resolve, reject: reject });
+            osrmPump();
+          });
+        }
+        function osrmPump() {
+          while (osrmActive < 4 && osrmQueue.length) {
+            var job = osrmQueue.shift();
+            osrmActive++;
+            job.task().then(job.resolve, job.reject).then(function () {
+              osrmActive--; osrmPump();
+            });
+          }
+        }
+        function osrmFetchOnce(host, coords, bearings) {
+          var url = host + "/route/v1/driving/" + coords +
                     "?overview=full&geometries=polyline6&steps=true&alternatives=3&bearings=" + bearings;
-          return fetchWithTimeout(url, 30000).then(function (r) {
+          return fetchWithTimeout(url, 20000).then(function (r) {
             if (!r.ok) throw new Error("OSRM HTTP " + r.status);
             return r.json();
           }).then(function (data) {
             if (!data.routes || !data.routes.length) throw new Error("OSRM 無路線");
             return data.routes.map(parseOsrmRoute);
+          });
+        }
+        function fetchOsrmRoutes(points) {
+          var coords = points.map(function (p) {
+            return p.lng.toFixed(5) + "," + p.lat.toFixed(5);
+          }).join(";");
+          if (osrmCache[coords]) {
+            /* 回傳複本，避免三模式互相覆寫 viaPoints 等標記 */
+            return osrmCache[coords].then(function (routes) {
+              return routes.map(function (r) {
+                return Object.assign({}, r);
+              });
+            });
+          }
+          var bearings = points.map(function (p, i) {
+            if (i === 0 || i === points.length - 1) return "";
+            return Math.round(bearingDeg(points[i - 1], points[i + 1])) + ",60";
+          }).join(";");
+          var hosts = ["https://router.project-osrm.org",
+                       "https://routing.openstreetmap.de/routed-car"];
+          var attempt = 0;
+          function tryOnce() {
+            var host = hosts[Math.min(attempt, hosts.length - 1)];
+            return osrmEnqueue(function () {
+              return osrmFetchOnce(host, coords, bearings);
+            }).catch(function (err) {
+              attempt++;
+              if (attempt >= 3) throw err;
+              nav.planStage = "路線服務忙碌，自動重試中（第 " +
+                              attempt + " 次）";
+              return new Promise(function (res) {
+                setTimeout(res, 800 * attempt);
+              }).then(tryOnce);
+            });
+          }
+          var promise = tryOnce();
+          osrmCache[coords] = promise;
+          promise.catch(function () { delete osrmCache[coords]; });
+          return promise.then(function (routes) {
+            return routes.map(function (r) { return Object.assign({}, r); });
           });
         }
 
@@ -8444,7 +8499,7 @@
             nav.fetching = false;
             nav.candidates = null;
             renderRouteModeInfo();
-            navStatusEl.textContent = "規劃失敗：路線服務沒有回應。為了不把你帶上國道，程式不會給未經掃描的路線，請確認網路後按重試。";
+            navStatusEl.textContent = "規劃失敗：路線服務暫時沒有回應（已自動重試並切換備援服務仍失敗，多半是網路不穩或服務忙碌）。為了不把你帶上國道，程式不會給未經掃描的路線。請確認網路後按下方「重新規劃整段路線」再試一次。";
             verdictBox.className = "verdict bad";
             verdictBox.innerHTML =
               '<div class="verdict-title">✕ 路線規劃失敗，未提供路線</div>';
