@@ -5360,6 +5360,7 @@
             return fetchSetsPool(modePointSets(mode, planPoints))
               .catch(function () { return []; });
           })).then(function (pools) {
+            nav.planStage = "道路等級複查";
             return vhVerifyCandidates(pools);
           });
         }
@@ -7497,6 +7498,34 @@
           navStatusEl.textContent = (plans[0] && plans[0].direction === "local"
             ? "市區路線規劃中，逐條掃描候選…" : "順／逆時針兩方向規劃三種路線中…") +
             "（會再用道路等級複查，通常多 2～5 秒，最多約 15 秒）";
+          /* 規劃進度與看門狗：顯示目前階段與秒數；超過 60 秒當失敗處理，
+             可按重試（不會一直卡在「規劃中」） */
+          var baseStatus = navStatusEl.textContent;
+          nav.planStartedAt = Date.now();
+          nav.planStage = "查詢起訖座標";
+          if (nav.planTicker) clearInterval(nav.planTicker);
+          nav.planTicker = setInterval(function () {
+            if (nav.key !== key || !nav.fetching) {
+              clearInterval(nav.planTicker); nav.planTicker = null; return;
+            }
+            var sec = Math.round((Date.now() - nav.planStartedAt) / 1000);
+            if (sec >= 60) {
+              clearInterval(nav.planTicker); nav.planTicker = null;
+              nav.key = key + "#timeout";   /* 晚到的結果一律丟掉 */
+              nav.fetching = false;
+              nav.candidates = null;
+              renderRouteModeInfo();
+              navStatusEl.textContent = "規劃逾時：卡在「" + nav.planStage +
+                "」超過 60 秒（網路太慢或路線服務沒回應）。程式不會給未經掃描的路線，請按「重新規劃整段路線」或再按一次「規劃路線」。";
+              verdictBox.className = "verdict bad";
+              verdictBox.innerHTML = '<div class="verdict-title">✕ 路線規劃逾時，未提供路線</div>';
+              navStartBtn.disabled = true;
+              navStartBtn.textContent = "開始全螢幕導航";
+              navRetryBtn.hidden = false;
+              return;
+            }
+            if (sec >= 3) navStatusEl.textContent = baseStatus + "　目前：" + nav.planStage + "（" + sec + " 秒）";
+          }, 1000);
           (function () { var o = document.getElementById("vhStateNote"); if (o) o.remove(); })();
           Promise.all([
             resolveCoord(originEl.value.trim(), fromCity, selectedPlaces.origin),
@@ -7517,6 +7546,7 @@
                          .concat(plan.nodes.slice(1, -1))
                          .concat([coords[1]]) };
             });
+            nav.planStage = "向路線服務取得路線";
             return fetchAllCandidates(planPoints);
           }).then(function (candidates) {
             if (!candidates || nav.key !== key) return;
@@ -7569,7 +7599,9 @@
             (selectedPlaces.destination
               ? selectedPlaces.destination.lat.toFixed(5) + "," +
                 selectedPlaces.destination.lng.toFixed(5) : "");
-          if (key === nav.key && (nav.route || nav.fetching)) return true;
+          /* 同一組起訖正在規劃就不重送；但已經卡超過 25 秒，再按一次就重新規劃 */
+          if (key === nav.key && (nav.route ||
+              (nav.fetching && Date.now() - (nav.planStartedAt || 0) < 25000))) return true;
           if (nav.navigating) stopNavigation(false);
           nav.key = key;
           if (nav.timer) clearTimeout(nav.timer);
@@ -9898,7 +9930,7 @@
           window.addEventListener("resize", syncBannerH);
           syncBannerH();
         })();
-        var APP_VERSION = "2026-12-13.15";
+        var APP_VERSION = "2026-12-13.16";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
