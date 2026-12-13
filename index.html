@@ -4656,25 +4656,141 @@
           if (out[out.length - 1] !== last) out.push(last);
           return out;
         }
+        /* 只複查可疑路段：無路名無編號、匝道、指示牌指向國道/交流道、
+           高架/快速/聯絡道名稱。已有省道/快速道路編號（ref 為數字或
+           數字+甲乙丙丁）且無上述徵兆的路段，路名掃描已確認，跳過不查，
+           大幅減少送 Valhalla 的座標量（長途路線原本整條每60m一點）。 */
+        function vhStepSuspect(st) {
+          if (!(st.distance > 0)) return false;
+          if (st.type === "on ramp" || st.type === "off ramp") return true;
+          var dest = (st.destinations || "") + " " + (st.exits || "");
+          if (/國道|高速公路|交流道/.test(dest)) return true;
+          if (/高架|快速道路|聯絡道|匝道|環河|洲美/.test(st.name || "")) return true;
+          var ref = (st.ref || "").trim();
+          var numbered = ref && ref.split(";").every(function (r) {
+            return /^\d{1,3}[甲乙丙丁戊己庚辛壬癸]?$/.test(r.trim());
+          });
+          if (numbered) return false;
+          if (!st.name && !ref) return true;
+          if (!ref && /路$|街$|大道$/.test(st.name || "")) return false;
+          return !ref;
+        }
+        /* 可疑路段里程區間（公尺），前後各擴 300m 看銜接，合併重疊 */
+        function vhSuspectRanges(route) {
+          var ranges = [];
+          (route.steps || []).forEach(function (st) {
+            if (!vhStepSuspect(st)) return;
+            var a = Math.max(0, (st.cum || 0) - 300);
+            var b = (st.cum || 0) + (st.distance || 0) + 300;
+            var last = ranges[ranges.length - 1];
+            if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+            else ranges.push([a, b]);
+          });
+          return ranges;
+        }
+        function vhSampleRanges(route, ranges) {
+          var pts = [], latlngs = route.latlngs || [], cum = route.cum || [];
+          ranges.forEach(function (rg) {
+            var acc = 1e9;
+            for (var i = 0; i < latlngs.length; i++) {
+              if (cum[i] < rg[0] || cum[i] > rg[1]) continue;
+              if (acc >= 60) { pts.push(latlngs[i]); acc = 0; }
+              else if (i > 0) acc += haversineKm(latlngs[i-1], latlngs[i]) * 1000;
+            }
+          });
+          return pts;
+        }
+        /* 複查結果快取：座標格(約100m)+可疑路名為 key，localStorage 存 50 筆 */
+        var VH_CACHE_KEY = "vhCacheV1";
+        function vhCacheKey(route, pts) {
+          var names = (route.steps || []).filter(vhStepSuspect)
+            .map(function (st) { return st.name || st.ref || "?"; }).join("|");
+          var grid = pts.filter(function (_, i) { return i % 10 === 0; })
+            .map(function (q) { return q.lat.toFixed(3) + "," + q.lng.toFixed(3); }).join(";");
+          var h = 0, str = names + "#" + grid;
+          for (var i = 0; i < str.length; i++) h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+          return "vh" + h;
+        }
+        function vhCacheGet(key) {
+          try {
+            var c = JSON.parse(localStorage.getItem(VH_CACHE_KEY) || "{}");
+            return c[key] || null;
+          } catch (e) { return null; }
+        }
+        function vhCachePut(key, res) {
+          try {
+            var c = JSON.parse(localStorage.getItem(VH_CACHE_KEY) || "{}");
+            c[key] = { ok: res.ok, bad: res.bad, t: Date.now() };
+            var keys = Object.keys(c);
+            if (keys.length > 50) keys.sort(function (a, b) {
+              return (c[a].t || 0) - (c[b].t || 0);
+            }).slice(0, keys.length - 50).forEach(function (k) { delete c[k]; });
+            localStorage.setItem(VH_CACHE_KEY, JSON.stringify(c));
+          } catch (e) {}
+        }
+        /* 同步準備：無可疑路段或快取命中時直接給結果，不發請求 */
+        function vhPrepare(route) {
+          if (route._vh) return route._vh;
+          var ranges = vhSuspectRanges(route);
+          route._vhRanges = ranges;
+          if (!ranges.length) {
+            route._vh = { ok: true, bad: [], skipped: true };
+            return route._vh;
+          }
+          var pts = vhSampleRanges(route, ranges);
+          route._vhPts = pts;
+          route._vhKey = vhCacheKey(route, pts);
+          var hit = vhCacheGet(route._vhKey);
+          if (hit) { route._vh = { ok: hit.ok, bad: hit.bad || [], cached: true }; return route._vh; }
+          return null;
+        }
+        function vhPostRetry(body) {
+          return vhPost("/trace_attributes", body, 6000).catch(function () {
+            return vhPost("/trace_attributes", body, 6000);
+          });
+        }
+        /* 限流平行：最多 3 併發 */
+        function vhRunLimited(tasks, limit) {
+          return new Promise(function (resolve) {
+            var out = [], idx = 0, active = 0, failed = null;
+            function next() {
+              if (failed) return;
+              if (idx >= tasks.length && active === 0) { resolve(out); return; }
+              while (active < limit && idx < tasks.length) {
+                (function (i) {
+                  active++;
+                  tasks[i]().then(function (r) { out[i] = r; active--; next(); },
+                    function (e) { failed = e; resolve(Promise.reject(e)); });
+                })(idx++);
+              }
+            }
+            next();
+          });
+        }
         function vhVerifyRoute(route) {
-          if (route._vh) return Promise.resolve(route._vh);
-          var pts = vhSample(route.latlngs || []), chunks = [];
-          for (var s = 0; s < pts.length - 1; s += 1199) chunks.push(pts.slice(s, s + 1200));
-          /* 各段同時送出（手機網路逐段排隊太慢），結果依原順序接回 */
-          var parts = [];
-          var chain = Promise.all(chunks.map(function (ch, ci) {
-            return vhPost("/trace_attributes", {
-              shape: ch.map(function (p) { return { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6) }; }),
-              costing: "auto", shape_match: "map_snap",
-              filters: { attributes: ["edge.road_class", "edge.names", "edge.length", "edge.use"], action: "include" }
-            }, 12000).then(function (j) { parts[ci] = j.edges || []; });
-          }));
-          return chain.then(function () {
+          var ready = vhPrepare(route);
+          if (ready) return Promise.resolve(ready);
+          var pts = route._vhPts || [], chunks = [];
+          for (var s = 0; s < pts.length - 1; s += 399) chunks.push(pts.slice(s, s + 400));
+          if (!chunks.length) {
+            route._vh = { ok: true, bad: [], skipped: true };
+            return Promise.resolve(route._vh);
+          }
+          return vhRunLimited(chunks.map(function (ch) {
+            return function () {
+              return vhPostRetry({
+                shape: ch.map(function (q) { return { lat: +q.lat.toFixed(6), lon: +q.lng.toFixed(6) }; }),
+                costing: "auto", shape_match: "map_snap",
+                filters: { attributes: ["edge.road_class", "edge.names", "edge.length", "edge.use"], action: "include" }
+              }).then(function (j) { return j.edges || []; });
+            };
+          }), 3).then(function (parts) {
             var edges = [].concat.apply([], parts);
             var hits = vhScanEdges(edges);
             var res = { ok: true, edges: edges.length,
                         bad: hits.map(function (h) { return h.label + "（" + fmtDist(h.m) + "，道路等級複查）"; }) };
             route._vh = res;
+            vhCachePut(route._vhKey, res);
             return res;
           }).catch(function (err) {
             var res = { ok: false, bad: [], error: String(err && err.message || err) };
@@ -5919,42 +6035,67 @@
            每條路線只查一次（結果存在 route._vh）。 */
         /* 複查總時間上限：手機網路慢或 Valhalla 塞車時，不讓規劃卡住，
            超過就先給已通過路名掃描的路線，並註明複查未完成 */
-        var VH_BUDGET_MS = 15000;
+        /* 背景複查：先回傳已通過路名掃描的候選（可立即開始），
+           複查在背景跑；完成後更新 candidates 與徽章，抓到禁行就
+           標記該路線、重挑模式；騎乘中抓到則由呼叫端全螢幕警告。 */
         function vhVerifyCandidates(pools) {
-          var round = 0, deadline = Date.now() + VH_BUDGET_MS;
-          function step() {
-            var c = buildCandidatesFromPools(pools);
-            var chosen = [c.best, c.express, c.shortest].filter(function (r, i, a) {
+          var c = buildCandidatesFromPools(pools);
+          c._pools = pools;
+          var chosen = [c.best, c.express, c.shortest].filter(function (r, i, a) {
+            return r && a.indexOf(r) === i;
+          });
+          chosen.forEach(vhPrepare);
+          var pending = chosen.filter(function (r) { return !r._vh; });
+          function finalize(round) {
+            var cur = buildCandidatesFromPools(pools);
+            ["best","express","shortest","excluded","poolCount","blockedNames",
+             "fallback","blockedPreview","directionSummary","expressLabel",
+             "bestNote","shortestNote"].forEach(function (k) { c[k] = cur[k]; });
+            var now = [c.best, c.express, c.shortest].filter(function (r, i, a) {
               return r && a.indexOf(r) === i;
             });
-            var todo = chosen.filter(function (r) { return !r._vh; });
-            var left = deadline - Date.now();
-            if (!todo.length || round >= 4 || left <= 0) {
-              var checked = chosen.filter(function (r) { return r._vh; });
-              c.vhState = !chosen.length ? "none"
-                : checked.length === chosen.length && checked.every(function (r) { return r._vh.ok; }) ? "ok"
-                : checked.some(function (r) { return r._vh.ok; }) ? "partial" : "fail";
-              return c;
+            var todo = now.filter(function (r) { return !r._vh; });
+            if (todo.length && round < 4) {
+              todo.forEach(vhPrepare);
+              todo = todo.filter(function (r) { return !r._vh; });
+              if (todo.length) return runRound(todo, round + 1);
             }
-            round++;
-            var timer;
-            var timeout = new Promise(function (res) {
-              timer = setTimeout(function () { res(null); }, left);
-            });
-            return Promise.race([Promise.all(todo.map(vhVerifyRoute)), timeout]).then(function (results) {
-              clearTimeout(timer);
-              if (!results) { deadline = 0; return step(); }
+            var checked = now.filter(function (r) { return r._vh; });
+            c.vhState = !now.length ? "none"
+              : checked.length === now.length && checked.every(function (r) { return r._vh.ok; }) ? "ok"
+              : checked.some(function (r) { return r._vh.ok; }) ? "partial" : "fail";
+            return c;
+          }
+          function runRound(todo, round) {
+            return Promise.all(todo.map(vhVerifyRoute)).then(function (results) {
               results.forEach(function (res, i) {
                 if (res.ok && res.bad.length) {
                   res.bad.forEach(function (l) {
                     if (todo[i].blocked.indexOf(l) === -1) todo[i].blocked.push(l);
                   });
+                  c._vhBad = (c._vhBad || []).concat(res.bad);
                 }
               });
-              return step();
+              return finalize(round);
             });
           }
-          return step();
+          if (!pending.length) {
+            /* 全部無可疑路段/快取命中：同步完成，仍檢查 bad */
+            chosen.forEach(function (r) {
+              if (r._vh && r._vh.ok && r._vh.bad.length) {
+                r._vh.bad.forEach(function (l) {
+                  if (r.blocked.indexOf(l) === -1) r.blocked.push(l);
+                });
+                c._vhBad = (c._vhBad || []).concat(r._vh.bad);
+              }
+            });
+            finalize(4);
+            c._vhPromise = Promise.resolve(c);
+            return c;
+          }
+          c.vhState = "pending";
+          c._vhPromise = runRound(pending, 1);
+          return c;
         }
         function buildCandidatesFromPools(pools) {
           var modes = ["best", "express", "shortest"];
@@ -8068,10 +8209,12 @@
           p.className = "nav-status";
           p.style.marginTop = "6px";
           p.innerHTML = state === "ok"
-            ? "✅ <strong>道路等級複查通過</strong>：已用圖資的道路等級逐段比對（不靠路名，含無路名匝道），沒有國道等級路段。"
-            : state === "partial"
-              ? "⚠ <strong>道路等級複查部分完成</strong>：有路線沒查到（複查服務忙碌），沒查到的只做了路名掃描，出發前請自己再看一次路名。"
-              : "⚠ <strong>道路等級複查未完成</strong>（複查服務連不上或回應太慢），這次只做了路名掃描。出發前請展開轉彎步驟確認沒有國道編號。";
+            ? "✅ <strong>雙重檢查通過</strong>：路名掃描＋道路等級複查都完成（含無路名匝道），沒有國道等級路段，可以出發。"
+            : state === "pending"
+              ? "⏳ <strong>路名掃描已通過，道路等級複查進行中</strong>：只查無路名/匝道等可疑路段，通常幾秒完成，結果會自動更新在這裡。複查抓到禁行路段會立刻警告並換路線；等它變成綠色再出發最安心。"
+              : state === "partial"
+                ? "⚠ <strong>路名掃描已通過，道路等級複查只完成一部分</strong>（複查服務忙碌）：沒查到的可疑路段只靠路名判斷，出發前展開轉彎步驟看一眼，確認沒有國道編號即可。"
+                : "⚠ <strong>路名掃描已通過，道路等級複查沒連上服務</strong>：這是第二層複核沒做，不是路線有問題。出發前展開轉彎步驟確認沒有國道編號，或重新規劃一次讓它再查。";
           navStatusEl.insertAdjacentElement("afterend", p);
         }
         function planInAppRoute(plans, fromCity, toCity, key) {
@@ -8094,7 +8237,7 @@
           renderRouteModeInfo();
           navStatusEl.textContent = (plans[0] && plans[0].direction === "local"
             ? "市區路線規劃中，逐條掃描候選…" : "規劃最佳／快速道路／最短三種路線中…") +
-            "（會再用道路等級複查，通常多 2～5 秒，最多約 15 秒）";
+            "（路名掃描通過即可開始，道路等級複查在背景進行）";
           /* 規劃進度與看門狗：顯示目前階段與秒數；超過 60 秒當失敗處理，
              可按重試（不會一直卡在「規劃中」） */
           var baseStatus = navStatusEl.textContent;
@@ -8177,6 +8320,32 @@
             if (candidates[nav.routeMode]) {
               applyPlannedRoute(candidates[nav.routeMode]);
               showVhState(candidates.vhState);
+              if (candidates._vhPromise) candidates._vhPromise.then(function () {
+                if (nav.key !== key || nav.candidates !== candidates) return;
+                if (nav.navigating) {
+                  if (nav.route && nav.route._vh && nav.route._vh.bad.length) {
+                    showDangerOverlay("freeway", nav.route._vh.bad.join("、"));
+                  }
+                  return;
+                }
+                renderRouteModeInfo();
+                if (candidates[nav.routeMode]) {
+                  if (nav.route !== candidates[nav.routeMode]) {
+                    applyPlannedRoute(candidates[nav.routeMode]);
+                  }
+                  showVhState(candidates.vhState);
+                  if (candidates._vhBad && candidates._vhBad.length) {
+                    showNavAlert("<strong>⚠ 道路等級複查抓到禁行路段，已自動換成安全路線：</strong>" +
+                      candidates._vhBad.map(escapeHtml).join("、"), true);
+                  }
+                } else {
+                  navStartBtn.disabled = true;
+                  showVhState(candidates.vhState);
+                  showNavAlert("<strong>✕ 道路等級複查抓到禁行路段，不要出發：</strong>" +
+                    (candidates._vhBad || []).map(escapeHtml).join("、") +
+                    "，請重新規劃。", true);
+                }
+              });
             } else if (candidates.blockedPreview) {
               /* 三種模式全含禁行路段：畫出第一條供預覽，但擋下開始 */
               applyPlannedRoute(candidates.blockedPreview);
@@ -10111,6 +10280,12 @@
                   (route.steps[0] ? "。" + route.steps[0].instruction.replace(/^出發，?/, "") : ""), true);
             /* 新路線也要保存，切背景回來接續的是替代道路 */
             saveNavState();
+            if (picked._vhPromise) picked._vhPromise.then(function () {
+              if (nav.navigating && nav.route === route &&
+                  route._vh && route._vh.bad.length) {
+                showDangerOverlay("replan", "", route._vh.bad);
+              }
+            });
           }).catch(function (err) {
             replanFailed("<strong>自動重新規劃失敗</strong>（" +
               (err && err.message ? err.message : "網路錯誤") +
