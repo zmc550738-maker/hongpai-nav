@@ -4967,12 +4967,19 @@
            改為最多重試 2 次、退避等待；單次逾時放寬到 6 秒
            （複查在背景跑，不擋開始導航）。等待期間仍佔併發名額，
            順便幫公開服務降壓。 */
-        function vhPostRetry(body) {
+        function vhPostRetry(body, deadlineAt) {
           var attempt = 0;
           function tryOnce() {
-            return vhPost("/trace_attributes", body, 6000).catch(function (err) {
+            var remain = deadlineAt ? deadlineAt - Date.now() : 6000;
+            if (remain <= 300) {
+              var e0 = new Error("複查總時間上限"); e0.name = "AbortError";
+              return Promise.reject(e0);
+            }
+            return vhPost("/trace_attributes", body,
+                          Math.min(6000, remain)).catch(function (err) {
               if (attempt >= 2 || !vhIsRetryable(err)) throw err;
               var delay = vhRetryDelayMs(attempt, err.retryAfterMs);
+              if (deadlineAt && Date.now() + delay >= deadlineAt) throw err;
               attempt++;
               return vhDelay(delay).then(tryOnce);
             });
@@ -4985,8 +4992,13 @@
           return new Promise(function (resolve, reject) {
             function run() {
               vhActive++;
-              task().then(function (r) { vhActive--; vhPump(); resolve(r); },
-                          function (e) { vhActive--; vhPump(); reject(e); });
+              var tp;
+              try { tp = task(); } catch (e) {
+                vhActive--; vhPump(); reject(e); return;
+              }
+              Promise.resolve(tp).then(
+                function (r) { vhActive--; vhPump(); resolve(r); },
+                function (e) { vhActive--; vhPump(); reject(e); });
             }
             vhQueue.push(run); vhPump();
           });
@@ -5029,8 +5041,13 @@
             done++;
             if (route._vhOnProgress) route._vhOnProgress(done, total);
           }
+          /* 總時間上限：服務不回應時不能卡在「進行中」。
+             22 秒到就以已完成段結算，未完成段標部分完成，
+             交給導航中背景補查（底層請求續跑、結果進快取）。 */
+          var deadlineAt = Date.now() + (opts.deadlineMs || 22000);
+          var settled = {};
           route._vhVerifying = true;
-          route._vhPromise = Promise.all(idxs.map(function (idx) {
+          var allPromise = Promise.all(idxs.map(function (idx) {
             var pts = rangePts[idx];
             var key = vhRangeKey(pts), hit = vhRangeCacheGet(key);
             if (hit) { progress(); return Promise.resolve({ idx: idx, ok: true, bad: hit.bad || [] }); }
@@ -5049,7 +5066,7 @@
                   shape: ch.map(function (q) { return { lat: +q.lat.toFixed(6), lon: +q.lng.toFixed(6) }; }),
                   costing: "auto", shape_match: "map_snap",
                   filters: { attributes: ["edge.road_class", "edge.names", "edge.length", "edge.use"], action: "include" }
-                }).then(function (j) { return j.edges || []; });
+                }, deadlineAt).then(function (j) { return j.edges || []; });
               });
             })).then(function (parts) {
               var edges = [].concat.apply([], parts);
@@ -5065,9 +5082,22 @@
               return { idx: idx, ok: false, bad: [], error: String(err && err.message || err) };
             });
             vhInflight[key] = task;
-            task.then(function () { delete vhInflight[key]; });
+            task.then(function () { delete vhInflight[key]; },
+                      function () { delete vhInflight[key]; });
             return task;
-          })).then(function (results) {
+          }).map(function (pr, i2) {
+            return pr.then(function (r) { settled[idxs[i2]] = r; return r; });
+          }));
+          var timeoutPromise = new Promise(function (resolve) {
+            setTimeout(function () {
+              resolve(idxs.map(function (idx) {
+                return settled[idx] ||
+                  { idx: idx, ok: false, bad: [], error: "複查總時間上限" };
+              }));
+            }, Math.max(0, deadlineAt - Date.now()));
+          });
+          route._vhPromise = Promise.race([allPromise, timeoutPromise])
+            .then(function (results) {
             route._vhVerifying = false;
             /* 逐段結果留存：補查合併時不重複計已查段的 bad */
             var rangeBad = {};
@@ -10744,6 +10774,26 @@
             zones: nav.route.planZones || [],
             nodes: nav.nodes
           };
+          function replanBlockedAtStart() {
+            /* 新路線第一段就是禁行國道＝目前位置就在國道上，
+               直接當誤上國道，不要先跳「不要跟隨」等偵測 */
+            var bp = pickedRef.blockedPreview;
+            if (!bp || !bp.steps) return null;
+            for (var i = 0; i < bp.steps.length; i++) {
+              var st = bp.steps[i];
+              if (!(st.distance > 0)) continue;
+              var cls = classifyForbiddenRoad(
+                st.name, st.ref, st.destinations, st.exits, st.type);
+              if (cls.blocked) {
+                return (st.cum || 0) < 400
+                  ? { label: cls.blocked, kind: cls.kind || "freeway" }
+                  : null;
+              }
+              if ((st.cum || 0) > 400) return null;
+            }
+            return null;
+          }
+          var pickedRef = {};
           function replanFailed(alertHtml, voiceText, scanBlockedNames) {
             nav.replanBusy = false;
             navReplanBtn.disabled = false;
@@ -10754,7 +10804,14 @@
             nav.offSince = Date.now();
             nav.offFixes = 0;
             showNavAlert(alertHtml, true);
-            if (scanBlockedNames && scanBlockedNames.length &&
+            var atStart = scanBlockedNames && scanBlockedNames.length
+              ? replanBlockedAtStart() : null;
+            if (atStart && atStart.kind === "freeway" &&
+                !(nav.danger.active && nav.danger.kind === "freeway")) {
+              nav.danger.roadType = "freeway";
+              nav.danger.hits = 99;
+              showDangerOverlay("freeway", atStart.label);
+            } else if (scanBlockedNames && scanBlockedNames.length &&
                 !(nav.danger.active && nav.danger.kind === "freeway")) {
               /* 新路線掃描不過：全螢幕大字警告不要跟隨（語音重複） */
               showDangerOverlay("replan", "", scanBlockedNames);
@@ -10763,6 +10820,7 @@
             }
           }
           fetchAllCandidates([{ plan: replanPlan, points: points }], nav.routeMode).then(function (picked) {
+            pickedRef = picked;
             if (!picked[nav.routeMode]) {
               replanFailed("<strong>✕ 重新規劃的替代路線含禁行路段，不要跟隨：</strong>" +
                 picked.blockedNames.map(escapeHtml).join("、") +
@@ -11582,7 +11640,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-13.27";
+        var APP_VERSION = "2026-12-13.28";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
