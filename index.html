@@ -856,6 +856,24 @@
         right: max(var(--sa-right), 10px);
         top: calc(max(var(--sa-top), 10px) + 154px);
       }
+      .suggest-approx { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: #a15c00; line-height: 1.4; }
+      :root[data-theme="night"] .suggest-approx { color: #ffc861; }
+      /* 誤上國道偵測連續查詢失敗時的小標：讓騎士知道警告暫時沒在運作 */
+      #detectBadge[hidden] { display: none !important; }
+      #detectBadge {
+        display: inline-block; margin-top: 10px;
+        background: #ffb020; color: #231600; border: 2px solid #fff;
+        border-radius: 999px; padding: 6px 14px;
+        font-size: 16px; font-weight: 900; line-height: 1.3;
+      }
+      body.ride-mode #detectBadge {
+        position: fixed; z-index: 1165; margin: 0;
+        left: max(var(--sa-left), 10px);
+        top: calc(max(var(--sa-top), 10px) + 154px);
+      }
+      body.ride-mode #camBanner:not([hidden]) ~ #detectBadge {
+        top: calc(max(var(--sa-top), 10px) + 268px);
+      }
       /* ---------- 全螢幕騎乘介面（開始導航後） ---------- */
       #rideMenuBtn {
         appearance: none; font: inherit; cursor: pointer;
@@ -1674,6 +1692,7 @@
                 <div id="camBannerSub"></div>
               </div>
             </div>
+            <div id="detectBadge" hidden role="status">⚠ 國道偵測暫停（無網路）</div>
             <div id="navMap" role="img" aria-label="路線地圖"></div>
             <div class="nav-stats" id="navStats" hidden>
               <div class="nav-stat"><div class="k">剩餘距離</div><div class="v" id="statRemaining">—</div><div class="v-sub" id="statRemainingSub"></div></div>
@@ -1746,7 +1765,7 @@
         </div>
 
         <h3>測速照相提醒</h3>
-        <p class="detail-text">內建警政署固定式測速照相資料共 1,908 筆（座標、速限、拍攝方向、地址），其中地址或方向標示「區間測速」者 51 筆。規劃路線後，地圖會標示沿線（路線 130 公尺內）且拍攝方向與行進方向相符的測速點並顯示全程支數：雙向都提醒，單向只提醒同向，方向不明保守提醒。騎乘中前方約 500 公尺語音播報「前方500公尺測速照相，速限XX」並顯示橫幅，接近時再提醒一次，超速時橫幅變紅警告；區間測速以紫色標示並特別提醒保持速限內。提醒可在路線畫面或騎乘選單開關，預設開啟。資料以固定式為主、區間測速資料有限（區間起訖與平均速度無法由單點資料完整呈現），也可能有新增、移設或座標誤差，仍建議搭配神盾測速照相，並以現場標誌與速限為準。</p>
+        <p class="detail-text">內建警政署固定式測速照相資料共 1,908 筆（座標、速限、拍攝方向、地址），其中地址或方向標示「區間測速」者 51 筆。規劃路線後，地圖會標示沿線（路線 130 公尺內）且拍攝方向與行進方向相符的測速點並顯示全程支數：雙向都提醒，單向只提醒同向，方向不明保守提醒。騎乘中依車速約 20 秒前（至少 450 公尺）語音播報「前方XXX公尺測速照相，速限XX」並顯示橫幅，約 8 秒前再提醒一次，超速時橫幅變紅警告；偏離路線時改用目前位置與行進方向比對前方測速點，照常提醒。區間測速以紫色標示，通過時進入區間模式，顯示平均速度與剩餘距離，平均超速會警告。提醒可在路線畫面或騎乘選單開關，預設開啟。資料以固定式為主、區間測速資料有限（區間只有一個座標點，起訖位置是從地址里程推估，畫面標「估計」；判不出長度的追蹤 3 公里後請依現場標誌），也可能有新增、移設或座標誤差，仍建議搭配神盾測速照相，並以現場標誌與速限為準。</p>
         <div class="chips-head">
           <span>常用城市快速填入</span>
           <div class="segmented" role="group" aria-label="城市填入目標">
@@ -2472,27 +2491,141 @@
           });
           return out.slice(0, 7);
         }
-        function searchPlaces(q) {
-          var photonUrl = "https://photon.komoot.io/api/?limit=12" +
+        /* 台灣門牌地址拆解：縣市、區、（去掉里／村／鄰）、路街、巷弄、號。
+           公用地名服務（Photon／Nominatim，資料來自 OpenStreetMap）
+           台灣門牌資料很少，含「里」的完整地址常整筆查不到，
+           所以改成：原字串 → 去掉里鄰 → 只查路名（標示為路段近似）。 */
+        function parseTwAddress(q) {
+          var s = String(q || "").replace(/[０-９]/g, function (ch) {
+            return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+          }).replace(/\s+/g, "").replace(/^(台灣省|臺灣省|台灣|臺灣)/, "");
+          var out = { city: "", district: "", road: "", lane: "", alley: "", no: "" };
+          var m = s.match(/^([^\d]{2}[市縣])/);
+          if (m) { out.city = m[1]; s = s.slice(m[1].length); }
+          m = s.match(/^([^\d]{1,3}?[區鄉鎮市])(?=[^\d])/);
+          if (m && !/[路街道]/.test(m[1])) { out.district = m[1]; s = s.slice(m[1].length); }
+          /* 去掉村里與鄰（例如「導明里」「12鄰」），後面要接得上路名才算 */
+          m = s.match(/^([^\d路街道段巷弄號]{1,3}?[里村])(\d+鄰)?/);
+          if (m) {
+            var rest = s.slice(m[0].length);
+            if (/^[^\d]+?(大道|路|街)/.test(rest)) s = rest;
+          }
+          s = s.replace(/^\d+鄰/, "");
+          m = s.match(/^([^\d]+?(?:大道|路|街)(?:[一二三四五六七八九十\d]+段)?)/);
+          if (!m) return null;
+          out.road = m[1];
+          s = s.slice(m[1].length);
+          m = s.match(/(\d+)巷/); if (m) out.lane = m[1];
+          m = s.match(/(\d+)弄/); if (m) out.alley = m[1];
+          m = s.match(/(\d+(?:之\d+)?)號/) || s.match(/^(?:\d+巷)?(?:\d+弄)?(\d+)$/);
+          if (m) out.no = m[1];
+          /* 只有路名、沒有縣市區也沒有門牌（例如「全聯民族路」）不當地址處理 */
+          if (!out.city && !out.district && !out.no && !out.lane) return null;
+          return out;
+        }
+        function photonSearch(q) {
+          var url = "https://photon.komoot.io/api/?limit=12" +
             "&bbox=117.9,21.7,122.2,25.5&q=" + encodeURIComponent(q);
-          return fetchWithTimeout(photonUrl, 7000).then(function (r) {
+          return fetchWithTimeout(url, 7000).then(function (r) {
             if (!r.ok) throw new Error("photon http " + r.status);
             return r.json();
           }).then(function (data) {
-            var places = finalizePlaces(
-              ((data && data.features) || []).map(photonPlace), q);
-            if (places.length) return places;
-            throw new Error("photon empty");
-          }).catch(function () {
-            var url = "https://nominatim.openstreetmap.org/search" +
-              "?format=jsonv2&limit=8&countrycodes=tw&addressdetails=1" +
-              "&accept-language=zh-TW&q=" + encodeURIComponent(q);
-            return fetchWithTimeout(url, 8000).then(function (r) {
-              if (!r.ok) throw new Error("nominatim http " + r.status);
-              return r.json();
-            }).then(function (arr) {
-              return finalizePlaces((arr || []).map(nominatimPlace), q);
+            return ((data && data.features) || []).map(photonPlace);
+          });
+        }
+        function nominatimSearch(q) {
+          var url = "https://nominatim.openstreetmap.org/search" +
+            "?format=jsonv2&limit=8&countrycodes=tw&addressdetails=1" +
+            "&accept-language=zh-TW&q=" + encodeURIComponent(q);
+          return fetchWithTimeout(url, 8000).then(function (r) {
+            if (!r.ok) throw new Error("nominatim http " + r.status);
+            return r.json();
+          }).then(function (arr) {
+            return (arr || []).map(nominatimPlace);
+          });
+        }
+        /* 依序試每一種查法，前一種有結果就停（省得多打公用服務） */
+        function firstNonEmpty(tries) {
+          var i = 0, anyOk = false;
+          function next() {
+            if (i >= tries.length) {
+              return anyOk ? Promise.resolve([]) : Promise.reject(new Error("all failed"));
+            }
+            var fn = tries[i++];
+            return fn().then(function (list) {
+              anyOk = true;
+              return list && list.length ? list : next();
+            }, function () { return next(); });
+          }
+          return next();
+        }
+        var placeSearchCache = {};
+        function searchPlaces(q) {
+          if (placeSearchCache[q]) return Promise.resolve(placeSearchCache[q]);
+          var addr = parseTwAddress(q);
+          var city = addr && addr.city ? detectCity(addr.city) : null;
+          var cityPrefix = addr ? addr.city + addr.district : "";
+          var roadText = addr ? normalizePlaceText(addr.road) : "";
+          /* 地址查詢：結果要真的在那條路上（名稱或地址含路名）、
+             有寫縣市時要在同一個縣市，避免跳到別縣市的同名路 */
+          function addrFilter(list) {
+            return (list || []).filter(function (p) {
+              if (!p) return false;
+              if (city && p.cityName && p.cityName !== city.name) return false;
+              if (!roadText) return true;
+              return normalizePlaceText(p.name + p.address).indexOf(roadText) !== -1;
             });
+          }
+          var tries = [function () {
+            return photonSearch(q).then(function (list) {
+              /* 有門牌的完整地址才過濾，一般地名照原本排序 */
+              return finalizePlaces(addr && (addr.no || addr.lane) ? addrFilter(list) : list, q);
+            });
+          }];
+          if (addr) {
+            var houseTail = (addr.lane ? addr.lane + "巷" : "") +
+              (addr.alley ? addr.alley + "弄" : "") + (addr.no ? addr.no + "號" : "");
+            var exact = cityPrefix + addr.road + houseTail;
+            var exactNoDistrict = addr.city + addr.road + houseTail;
+            if (exact !== q) {
+              tries.push(function () {
+                return photonSearch(exact).then(function (l) { return finalizePlaces(addrFilter(l), exact); });
+              });
+            }
+            tries.push(function () {
+              return nominatimSearch(exactNoDistrict || exact).then(function (l) {
+                return finalizePlaces(addrFilter(l), exact);
+              });
+            });
+            /* 找不到門牌：退到只查路名，標示為路段近似位置 */
+            var roadOnly = cityPrefix + addr.road;
+            var markApprox = function (list) {
+              return list.map(function (p) {
+                p.approxNote = houseTail
+                  ? "找不到「" + houseTail + "」門牌，先定位到" + addr.road + "上（路段代表點，可能差幾百公尺），請在地圖上確認"
+                  : "路段代表點，請在地圖上確認";
+                return p;
+              });
+            };
+            tries.push(function () {
+              return photonSearch(roadOnly).then(function (l) {
+                return markApprox(finalizePlaces(addrFilter(l), addr.road));
+              });
+            });
+            tries.push(function () {
+              return nominatimSearch((addr.road + "," + (addr.district || "") + "," + addr.city)
+                .replace(/,+/g, ",").replace(/,$/, "")).then(function (l) {
+                return markApprox(finalizePlaces(addrFilter(l), addr.road));
+              });
+            });
+          } else {
+            tries.push(function () {
+              return nominatimSearch(q).then(function (l) { return finalizePlaces(l, q); });
+            });
+          }
+          return firstNonEmpty(tries).then(function (places) {
+            if (places.length) placeSearchCache[q] = places;
+            return places;
           });
         }
         /* 座標反查地址（目前位置／地圖選點用） */
@@ -2562,7 +2695,8 @@
             escapeHtml(place.address || place.name) +
             (city
               ? '<span class="city-tag">' + escapeHtml(city.name) + "</span>"
-              : '<span class="city-tag">不在本島支援縣市，無法排環島走廊</span>');
+              : '<span class="city-tag">不在本島支援縣市，無法排環島走廊</span>') +
+            (place.approxNote ? '<span class="suggest-approx">⚠ ' + escapeHtml(place.approxNote) + "</span>" : "");
         }
         function hideSuggest(target) {
           var els = placeEls[target];
@@ -2611,6 +2745,7 @@
               '<span class="suggest-name">' + escapeHtml(p.name) + "</span>" +
               '<span class="suggest-addr">' + escapeHtml(p.address || "") +
               (p.cityName ? "・" + escapeHtml(p.cityName) : "") + "</span>" +
+              (p.approxNote ? '<span class="suggest-approx">⚠ ' + escapeHtml(p.approxNote) + "</span>" : "") +
               "</span></button>";
           });
           els.box.innerHTML = html;
@@ -2691,7 +2826,9 @@
               if (!places.length) {
                 renderSuggestMessage(target,
                   "找不到「<strong>" + escapeHtml(q) + "</strong>」。" +
-                  "請換個關鍵字（例如加上路名），或直接在地圖上點選位置設為" +
+                  (parseTwAddress(q)
+                    ? "免費地名服務的台灣門牌資料很少，門牌和路名都查過了。請改打附近的地標或店名，或直接在地圖上點選位置設為"
+                    : "請換個關鍵字（例如加上路名），或直接在地圖上點選位置設為") +
                   (target === "origin" ? "起點" : "終點") + "。", true);
                 return;
               }
@@ -2702,7 +2839,7 @@
                 "地點搜尋服務暫時沒回應，請確認網路後再輸入一次，" +
                 "或直接在地圖上點選位置。", true);
             });
-          }, 320);
+          }, parseTwAddress(q) ? 650 : 320);
         }
         function handlePlaceInput(target) {
           var place = selectedPlaces[target];
@@ -3277,6 +3414,7 @@
         var navCamBtn = document.getElementById("navCamBtn");
         var camSummaryEl = document.getElementById("camSummary");
         var camBannerEl = document.getElementById("camBanner");
+        var detectBadgeEl = document.getElementById("detectBadge");
         var camLimitBadgeEl = document.getElementById("camLimitBadge");
         var camBannerTitleEl = document.getElementById("camBannerTitle");
         var camBannerSubEl = document.getElementById("camBannerSub");
@@ -3321,6 +3459,8 @@
           /* 測速照相提醒：預設開啟（偏好存 localStorage，與主題同作法）；
              camAnnounced 記每支測速點已播報的階段，避免重複播報 */
           camAlert: true, camAnnounced: {}, camActiveId: null, camBannerKey: "",
+          /* 區間測速追蹤：zone＝目前所在區間；zoneDone 記已進入過的區間 */
+          zone: null, zoneDone: {},
           offAnnounced: false, lastSeg: 0, lastS: 0, currentPos: null,
           map: null, layerGroup: null, tileLayer: null, tileLabelLayer: null,
           posMarker: null,
@@ -3365,8 +3505,9 @@
           /* 誤上國道即時偵測：騎乘中定期以目前座標查 OSRM nearest
              所在路名（節流、失敗不誤報）；active 時全螢幕紅色警告
              ＋語音重複，離開後自動解除並重新規劃合法路線 */
+          followResumeTimer: 0, autoRefollow: false,
           danger: {
-            active: false, kind: "", road: "", hits: 0, clearHits: 0,
+            active: false, kind: "", road: "", hits: 0, clearHits: 0, failCount: 0,
             lastCheckAt: 0, inFlight: false, suppressedUntil: 0,
             voiceTimer: 0, alertClearTimer: 0
           }
@@ -3610,6 +3751,28 @@
           if (min < 60) return min + " 分鐘";
           return Math.floor(min / 60) + " 小時 " + (min % 60) + " 分";
         }
+        /* 轉彎播報門檻（公尺）：依車速換算秒數，慢速用公尺下限，
+           車速未知時以時速 40 估算 */
+        function rideSpeedMs(speedKmh) {
+          return (speedKmh != null && speedKmh > 3 ? speedKmh : 40) / 3.6;
+        }
+        function turnAnnounceStages(speedKmh) {
+          var v = rideSpeedMs(speedKmh);
+          return [
+            { k: "far", d: Math.min(1500, Math.max(300, v * 30)) },
+            { k: "mid", d: Math.max(120, v * 12) },
+            { k: "near", d: Math.max(50, v * 5) }
+          ];
+        }
+        function turnNowDistance(speedKmh) {
+          return Math.max(30, rideSpeedMs(speedKmh) * 2);
+        }
+        /* 播報用距離取整：200 公尺以上取 50 的倍數，比較好聽懂 */
+        function announceDist(m) {
+          if (m >= 950) return fmtDist(m);
+          if (m >= 200) return Math.round(m / 50) * 50 + " 公尺";
+          return Math.max(10, Math.round(m / 10) * 10) + " 公尺";
+        }
         function bearingDeg(a, b) {
           var p1 = a.lat * Math.PI / 180, p2 = b.lat * Math.PI / 180;
           var dl = (b.lng - a.lng) * Math.PI / 180;
@@ -3755,55 +3918,249 @@
             (intervalCount ? "（含區間測速 " + intervalCount + " 支，紫色標示）" : "") +
             (nav.camAlert
               ? (cams.length ? "，地圖已標示速限；" : "；") +
-                "騎乘中前方約 500 公尺語音提醒、接近再提醒一次，超速變紅警告。"
+                "騎乘中依車速約 20 秒前語音提醒、約 8 秒前再提醒一次，超速變紅警告；" +
+                "區間測速會顯示平均速度。偏離路線時也照常比對前方測速。"
               : "，但<strong>測速提醒目前關閉</strong>（按下方「測速提醒」可開啟）。") +
             "資料以固定式為主、區間測速資料有限，仍建議搭配神盾，並以現場標誌為準。";
           camSummaryEl.hidden = false;
         }
+
+        /* 提醒距離（公尺）：依車速換算秒數，慢速用公尺下限 */
+        function camAlertDistances(speedKmh) {
+          var v = rideSpeedMs(speedKmh);
+          return {
+            far: Math.max(450, v * 20),
+            near: Math.max(150, v * 8),
+            over: Math.max(300, v * 12)
+          };
+        }
+
+        /* 全台測速點格網（約 1 公里一格），偏離路線時用目前位置＋
+           行進方向直接比對前方測速點；只建一次 */
+        var camGrid = null;
+        function buildCamGrid() {
+          camGrid = {};
+          for (var i = 0; i < CAMERAS.length; i++) {
+            var k = Math.floor(CAMERAS[i][0] / 0.01) + ":" + Math.floor(CAMERAS[i][1] / 0.01);
+            (camGrid[k] || (camGrid[k] = [])).push(i);
+          }
+        }
+        function cameraAheadOffRoute(pos, heading, speedKmh, maxAhead) {
+          if (!pos || heading == null || isNaN(heading) ||
+              speedKmh == null || speedKmh < 8) return null;
+          if (!camGrid) buildCamGrid();
+          var gx = Math.floor(pos.lat / 0.01), gy = Math.floor(pos.lng / 0.01);
+          var kx = 111320 * Math.cos(pos.lat * Math.PI / 180), ky = 110540;
+          var hr = heading * Math.PI / 180;
+          var hx = Math.sin(hr), hy = Math.cos(hr);
+          var best = null;
+          for (var dx = -1; dx <= 1; dx++) {
+            for (var dy = -1; dy <= 1; dy++) {
+              var list = camGrid[(gx + dx) + ":" + (gy + dy)];
+              if (!list) continue;
+              for (var n = 0; n < list.length; n++) {
+                var c = CAMERAS[list[n]];
+                var ex = (c[1] - pos.lng) * kx, ey = (c[0] - pos.lat) * ky;
+                var along = ex * hx + ey * hy;
+                var lateral = Math.abs(ex * hy - ey * hx);
+                if (along < -30 || along > maxAhead) continue;
+                /* 在行進方向正前方的窄帶內（遠一點容許道路微彎） */
+                if (lateral > 40 + Math.max(0, along) * 0.08) continue;
+                if (!cameraDirectionOk(c[3], heading)) continue;
+                if (!best || along < best.dist) {
+                  best = { dist: along, cam: {
+                    id: list[n], lat: c[0], lng: c[1], limit: c[2],
+                    dir: c[3], interval: !!c[4], addr: c[5]
+                  } };
+                }
+              }
+            }
+          }
+          return best;
+        }
+
+        /* ================= 區間測速：起點＋終點 =================
+           INTERVAL_ZONES：有可靠起訖座標的區間（[起點緯度, 起點經度,
+           終點緯度, 終點經度, 速限, 名稱]）。目前沒有可靠的官方起訖
+           座標，所以先留空，不編造座標；之後拿到各警察局公告的起訖
+           位置再填進來，就會用「到起點進入、到終點結束」的精確模式。
+           沒有起訖座標的 51 筆區間，改用「通過資料座標點時進入，
+           長度從地址里程推估（例如 68k+600m至56k+600m＝12 公里）」
+           的估計模式，畫面與語音都標「估計」；地址判不出長度的，
+           追蹤 3 公里後提示依現場標誌。 */
+        var INTERVAL_ZONES = [];
+        function parseIntervalLengthM(addr) {
+          var s = String(addr || "").replace(/[Ｋｋ]/g, "K").replace(/＋/g, "+");
+          var re = /(\d+(?:\.\d+)?)\s*(?:K|k|公里)?\s*(?:\+\s*(\d+)\s*m)?[^\d]{0,4}?(?:至|-|－|~|～)[^\d]{0,2}?(\d+(?:\.\d+)?)\s*(?:K|k|公里)?\s*(?:\+\s*(\d+)\s*m)?/;
+          var m = s.match(re);
+          if (!m || !/K|k|公里/.test(m[0])) return null;
+          var a = parseFloat(m[1]) + (m[2] ? parseInt(m[2], 10) / 1000 : 0);
+          var b = parseFloat(m[3]) + (m[4] ? parseInt(m[4], 10) / 1000 : 0);
+          var km = Math.abs(a - b);
+          if (!(km >= 0.2 && km <= 20)) return null;
+          return Math.round(km * 1000);
+        }
+        function startIntervalZone(z) {
+          nav.zone = {
+            key: z.key, limit: z.limit, name: z.name || "",
+            lenM: z.lenM || null, endPt: z.endPt || null,
+            estimated: !z.endPt, startT: Date.now(), traveled: 0,
+            lastPos: nav.currentPos, lastWarnAt: 0
+          };
+          nav.zoneDone[z.key] = true;
+          speak("進入區間測速" + (nav.zone.estimated ? "" : "路段") +
+                "，速限" + z.limit + "，請全程保持速限內",
+                false, VP.CAM, "zone");
+        }
+        function endIntervalZone(silent) {
+          var z = nav.zone;
+          nav.zone = null;
+          if (!z || silent) return;
+          speak(z.estimated ? "區間測速路段應已結束，請依現場標誌"
+                            : "區間測速結束", false, VP.CAM, "zone");
+        }
+        /* 每次定位更新：累計區間內行駛距離與平均速度 */
+        function updateIntervalZone(pos, fixDistM) {
+          if (!nav.camAlert || !nav.navigating || nav.arrived) {
+            if (nav.zone) endIntervalZone(true);
+            return;
+          }
+          /* 有精確起訖座標的區間：接近起點且朝終點方向就進入 */
+          if (!nav.zone && INTERVAL_ZONES.length && nav.heading != null) {
+            for (var i = 0; i < INTERVAL_ZONES.length; i++) {
+              var e = INTERVAL_ZONES[i];
+              var key = "Z" + i;
+              var start = { lat: e[0], lng: e[1] }, end = { lat: e[2], lng: e[3] };
+              if (haversineKm(pos, start) * 1000 > 60) { delete nav.zoneDone[key]; continue; }
+              if (nav.zoneDone[key]) continue;
+              if (angleDiffDeg(bearingDeg(start, end), nav.heading) > 60) continue;
+              startIntervalZone({ key: key, limit: e[4], name: e[5], endPt: end,
+                lenM: haversineKm(start, end) * 1000 });
+              break;
+            }
+          }
+          var z = nav.zone;
+          if (!z) return;
+          if (fixDistM != null && fixDistM > 0 && fixDistM < 400) z.traveled += fixDistM;
+          z.lastPos = pos;
+          var elapsed = (Date.now() - z.startT) / 1000;
+          z.avg = (elapsed >= 8 && z.traveled >= 150) ? z.traveled / elapsed * 3.6 : null;
+          z.remaining = z.endPt ? haversineKm(pos, z.endPt) * 1000
+                      : z.lenM ? Math.max(0, z.lenM - z.traveled) : null;
+          /* 剩餘路段建議速度：要把平均拉回速限內，剩下的路最多騎多快 */
+          z.suggest = null;
+          if (z.remaining != null && z.avg != null && z.avg > z.limit) {
+            var allowSec = (z.traveled + z.remaining) / (z.limit / 3.6);
+            var leftSec = allowSec - elapsed;
+            z.suggest = leftSec > 0 ? z.remaining / leftSec * 3.6 : 0;
+          }
+          var ended = z.endPt ? (z.remaining < 50 || z.traveled > z.lenM * 1.6 + 500)
+                    : z.lenM ? z.traveled >= z.lenM
+                    : z.traveled >= 3000;
+          if (ended) { endIntervalZone(false); return; }
+          var nowMs = Date.now();
+          if (z.avg != null && z.avg > z.limit && z.traveled >= 300 &&
+              nowMs - z.lastWarnAt > 60000) {
+            z.lastWarnAt = nowMs;
+            speak("區間平均速度" + Math.round(z.avg) + "，超過速限" + z.limit +
+                  "，請減速", true, VP.OVER, "over");
+          }
+        }
+        function renderZoneBanner(speedKmh) {
+          var z = nav.zone;
+          var over = z.avg != null && z.avg > z.limit;
+          var title = "區間測速中" + (z.estimated ? "（估計）" : "");
+          var parts = ["速限 " + z.limit];
+          parts.push(z.avg != null ? "平均 " + Math.round(z.avg) + " km/h" : "平均計算中");
+          if (z.remaining != null) {
+            parts.push("剩餘" + (z.estimated ? "約 " : " ") + fmtDist(z.remaining));
+          } else {
+            parts.push("長度不明，依現場標誌");
+          }
+          if (over) {
+            parts.push(z.suggest > 5 ? "剩餘路段保持 " + Math.floor(z.suggest) +
+                       " 以下可拉回平均" : "平均已超速，請保持速限");
+          }
+          var sub = parts.join("・");
+          var key = "zone|" + title + "|" + sub + "|" + over;
+          if (key !== nav.camBannerKey) {
+            nav.camBannerKey = key;
+            camLimitBadgeEl.textContent = z.limit;
+            camBannerTitleEl.textContent = title;
+            camBannerSubEl.textContent = sub;
+            camBannerEl.className = "interval" + (over ? " overspeed" : "");
+          }
+          nav.camActiveId = null;
+          camBannerEl.hidden = false;
+        }
+
         /* 騎乘中測速提醒（省電：只在已排序的沿線清單裡找前方下一支，
-           不掃全台資料）：約 500 公尺語音＋橫幅，接近（180 公尺內）
-           再提醒一次，超速橫幅變紅並語音請減速。 */
+           不掃全台資料）：依車速約 20 秒前語音＋橫幅、約 8 秒前再提醒
+           一次，超速橫幅變紅並語音請減速。偏離路線（離線 120 公尺以上
+           或已判定偏離）時改用目前位置＋行進方向比對前方測速點。 */
         function updateCameraAlert(s, speedKmh, projDist) {
           if (!nav.camAlert || !nav.navigating || nav.arrived ||
               nav.danger.active || !nav.route) {
             hideCamBanner();
             return;
           }
-          var cams = camerasAlongRoute(nav.route);
+          var D = camAlertDistances(speedKmh);
+          var showD = D.far + 80;
           var cam = null, dist = null;
-          for (var i = 0; i < cams.length; i++) {
-            var d = cams[i].s - s;
-            if (d < -40) continue; /* 已通過 */
-            if (d > 800) break;    /* 只看前方數百公尺，省電節流 */
-            /* 實際行進方向與拍攝方向明顯不符（例如騎反方向）就不提醒 */
-            if (nav.heading != null && speedKmh != null && speedKmh > 20 &&
-                !cameraDirectionOk(cams[i].dir, nav.heading)) continue;
-            cam = cams[i]; dist = d;
-            break;
+          if (projDist > 120 || nav.offRoute) {
+            var hit = cameraAheadOffRoute(nav.currentPos, nav.heading, speedKmh, showD);
+            if (hit) { cam = hit.cam; dist = hit.dist; }
+          } else {
+            var cams = camerasAlongRoute(nav.route);
+            for (var i = 0; i < cams.length; i++) {
+              var d = cams[i].s - s;
+              if (d < -40) continue; /* 已通過 */
+              if (d > showD + 200) break; /* 只看前方一小段，省電節流 */
+              /* 實際行進方向與拍攝方向明顯不符（例如騎反方向）就不提醒 */
+              if (nav.heading != null && speedKmh != null && speedKmh > 20 &&
+                  !cameraDirectionOk(cams[i].dir, nav.heading)) continue;
+              cam = cams[i]; dist = d;
+              break;
+            }
           }
-          if (!cam || dist > 600 || projDist > 120) {
-            hideCamBanner();
+          if (cam && dist > showD) cam = null;
+          if (!cam) {
+            if (nav.zone) renderZoneBanner(speedKmh);
+            else hideCamBanner();
             return;
           }
           var over = speedKmh != null && speedKmh > cam.limit;
           var st = nav.camAnnounced[cam.id] ||
                    (nav.camAnnounced[cam.id] = {});
-          if (dist <= 180) {
+          if (dist <= D.near) {
             if (!st.near) {
               st.near = true; st.far = true;
-              speak(cameraVoiceText(cam, dist, speedKmh, "near"), over);
+              speak(cameraVoiceText(cam, dist, speedKmh, "near"), over,
+                    over ? VP.OVER : VP.CAM, over ? "over" : "cam");
               if (over) st.over = true;
             }
-          } else if (!st.far && dist <= 520) {
+          } else if (!st.far && dist <= D.far) {
             st.far = true;
-            speak(cameraVoiceText(cam, dist, speedKmh, "far"), false);
+            speak(cameraVoiceText(cam, dist, speedKmh, "far"), false, VP.CAM, "cam");
             if (over) st.over = true;
           }
-          if (over && !st.over && dist <= 300) {
+          if (over && !st.over && dist <= D.over) {
             st.over = true;
             speak("注意超速，前方" + (cam.interval ? "區間測速" : "測速照相") +
                   "，速限" + cam.limit + "，目前速度" +
-                  Math.round(speedKmh) + "，請減速", true);
+                  Math.round(speedKmh) + "，請減速", true, VP.OVER, "over");
+          }
+          /* 區間測速（估計模式）：通過資料座標點時進入區間 */
+          var passD = Math.max(20, rideSpeedMs(speedKmh) * 1.5);
+          if (cam.interval && dist <= passD && !nav.zone &&
+              !nav.zoneDone["C" + cam.id]) {
+            startIntervalZone({ key: "C" + cam.id, limit: cam.limit,
+              name: cam.addr, lenM: parseIntervalLengthM(cam.addr) });
+          }
+          if (nav.zone && dist > D.near) {
+            /* 區間中而下一支固定測速還遠：先顯示區間平均速度 */
+            renderZoneBanner(speedKmh);
+            return;
           }
           nav.camActiveId = cam.id;
           var distText = dist <= 30 ? "就在前方"
@@ -4779,10 +5136,16 @@
           setRideScale(document.body.classList.contains("ride-mode"));
           nav.map.on("dragstart", function () {
             if (nav.navigating && nav.follow) {
-              nav.follow = false;
-              navFollowBtn.setAttribute("aria-pressed", "false");
-              navFollowBtn.textContent = "◎ 回到目前位置";
+              setFollow(false, { byDrag: true });
+            } else {
+              noteMapTouched();
             }
+          });
+          nav.map.on("drag zoomstart", function () { noteMapTouched(); });
+          var mapEl = nav.map.getContainer();
+          ["pointerdown", "touchstart", "wheel"].forEach(function (ev) {
+            mapEl.addEventListener(ev, function () { noteMapTouched(); },
+              { passive: true });
           });
           nav.map.on("zoomstart", function () {
             /* 手動捏合縮放後 20 秒內不被速度自動縮放蓋掉 */
@@ -5558,19 +5921,111 @@
           return best;
         }
 
-        function speak(text, urgent) {
-          /* 誤上國道警告中，一般轉彎播報先讓路，避免蓋掉警告 */
-          if (nav.danger.active) return;
-          if (!nav.voice || !("speechSynthesis" in window)) return;
-          if (urgent) window.speechSynthesis.cancel();
-          var u = new SpeechSynthesisUtterance(text);
-          u.lang = "zh-TW";
-          u.rate = 1.05;
+        /* ================= 語音佇列與優先順序 =================
+           誤上國道（4）＞即將轉彎（3）＞超速（2）＞測速預告／區間（1）＞其他（0）。
+           高優先只打斷「比它低」的播報；低優先的排在後面等，
+           同一類（tag）新的取代舊的，排太久（過時）就丟掉，
+           避免超速提醒把「前方右轉」取消掉。 */
+        var VP = { INFO: 0, CAM: 1, OVER: 2, TURN: 3, DANGER: 4 };
+        var voiceQ = { cur: null, queue: [], watchdog: 0, kickTimer: 0 };
+        function voicePickZh(u) {
           var voices = window.speechSynthesis.getVoices();
           for (var i = 0; i < voices.length; i++) {
             if (voices[i].lang && voices[i].lang.indexOf("zh") === 0) { u.voice = voices[i]; break; }
           }
-          window.speechSynthesis.speak(u);
+        }
+        function voiceAllowed(item) {
+          if (item.force) return true;
+          return nav.voice && !nav.danger.active;
+        }
+        function voiceFinish(item) {
+          if (voiceQ.cur !== item) return;
+          if (voiceQ.watchdog) { clearTimeout(voiceQ.watchdog); voiceQ.watchdog = 0; }
+          voiceQ.cur = null;
+          voiceKick(0);
+        }
+        function voiceKick(delay) {
+          if (voiceQ.kickTimer) return;
+          voiceQ.kickTimer = setTimeout(function () {
+            voiceQ.kickTimer = 0;
+            voiceNext();
+          }, delay || 0);
+        }
+        function voiceNext() {
+          if (voiceQ.cur || !("speechSynthesis" in window)) return;
+          var now = Date.now();
+          voiceQ.queue = voiceQ.queue.filter(function (it) {
+            return voiceAllowed(it) && now - it.at <= it.ttl;
+          });
+          if (!voiceQ.queue.length) return;
+          voiceQ.queue.sort(function (a, b) {
+            return b.prio - a.prio || a.at - b.at;
+          });
+          var item = voiceQ.queue.shift();
+          var u = new SpeechSynthesisUtterance(item.text);
+          u.lang = "zh-TW";
+          u.rate = item.prio === VP.DANGER ? 1.0 : 1.05;
+          u.volume = 1;
+          voicePickZh(u);
+          voiceQ.cur = item;
+          u.onend = function () { voiceFinish(item); };
+          u.onerror = function () { voiceFinish(item); };
+          /* iOS 偶爾不觸發 onend：依字數估計時間，逾時當作播完 */
+          voiceQ.watchdog = setTimeout(function () { voiceFinish(item); },
+            2500 + item.text.length * 330);
+          try { window.speechSynthesis.speak(u); }
+          catch (e) { voiceFinish(item); }
+        }
+        function voiceSay(text, prio, opts) {
+          if (!("speechSynthesis" in window) || !text) return;
+          opts = opts || {};
+          var item = {
+            text: text, prio: prio, at: Date.now(),
+            tag: opts.tag || ("p" + prio), force: !!opts.force,
+            ttl: opts.ttl || (prio >= VP.TURN ? 7000 : prio === VP.OVER ? 5000 : 8000)
+          };
+          if (!voiceAllowed(item)) return;
+          /* 同一類只留最新的一句 */
+          voiceQ.queue = voiceQ.queue.filter(function (it) { return it.tag !== item.tag; });
+          var cur = voiceQ.cur;
+          var interrupt = cur && (prio > cur.prio ||
+            (opts.urgent && prio === cur.prio) || (cur.tag === item.tag && opts.urgent));
+          voiceQ.queue.push(item);
+          if (interrupt) {
+            voiceQ.cur = null;
+            if (voiceQ.watchdog) { clearTimeout(voiceQ.watchdog); voiceQ.watchdog = 0; }
+            try { window.speechSynthesis.cancel(); } catch (e) { /* 忽略 */ }
+            /* 被打斷的低優先句子若還沒過時，排回去之後再播 */
+            if (cur.prio < prio && cur.tag !== item.tag && !cur.requeued) {
+              cur.requeued = true;
+              voiceQ.queue.push(cur);
+            }
+            /* iOS 在 cancel 之後馬上 speak 偶爾會吞掉，稍等一下 */
+            voiceKick(80);
+          } else if (!cur) {
+            voiceKick(0);
+          }
+        }
+        function voiceClear(keepDanger) {
+          voiceQ.queue = keepDanger ? voiceQ.queue.filter(function (it) {
+            return it.prio === VP.DANGER;
+          }) : [];
+          if (voiceQ.cur && !(keepDanger && voiceQ.cur.prio === VP.DANGER)) {
+            voiceQ.cur = null;
+            if (voiceQ.watchdog) { clearTimeout(voiceQ.watchdog); voiceQ.watchdog = 0; }
+            if ("speechSynthesis" in window) {
+              try { window.speechSynthesis.cancel(); } catch (e) { /* 忽略 */ }
+            }
+            voiceKick(80);
+          }
+        }
+        /* speak(text, urgent, prio, tag)：一般播報，受語音開關控制；
+           誤上國道警告中一般播報先讓路 */
+        function speak(text, urgent, prio, tag) {
+          if (nav.danger.active) return;
+          if (!nav.voice) return;
+          voiceSay(text, prio == null ? VP.INFO : prio,
+            { urgent: !!urgent, tag: tag });
         }
 
         /* ================= 誤上國道即時偵測與全螢幕警告 =================
@@ -5580,17 +6035,9 @@
            查詢失敗、無網路、路名空白或吸附太遠都不誤報。
            連續 2 次查到合法道路才解除，並自動重新規劃回合法路線。 */
         function speakDanger(text) {
-          if (!("speechSynthesis" in window)) return;
-          try { window.speechSynthesis.cancel(); } catch (e) { /* 忽略 */ }
-          var u = new SpeechSynthesisUtterance(text);
-          u.lang = "zh-TW";
-          u.rate = 1.0;
-          u.volume = 1;
-          var voices = window.speechSynthesis.getVoices();
-          for (var i = 0; i < voices.length; i++) {
-            if (voices[i].lang && voices[i].lang.indexOf("zh") === 0) { u.voice = voices[i]; break; }
-          }
-          window.speechSynthesis.speak(u);
+          /* 最高優先、不受語音開關影響：打斷所有其他播報 */
+          voiceQ.queue = voiceQ.queue.filter(function (it) { return it.prio === VP.DANGER; });
+          voiceSay(text, VP.DANGER, { urgent: true, force: true, tag: "danger", ttl: 15000 });
         }
         function dangerVoiceText() {
           if (nav.danger.kind === "replan") {
@@ -5670,6 +6117,12 @@
             setTimeout(function () { autoReplan(true); }, 600);
           }
         }
+        function setDetectFailed(failed) {
+          var d = nav.danger;
+          d.failCount = failed ? d.failCount + 1 : 0;
+          var show = d.failCount >= 3 && nav.navigating;
+          if (detectBadgeEl && detectBadgeEl.hidden === show) detectBadgeEl.hidden = !show;
+        }
         function maybeCheckCurrentRoad(pos, accuracy, projDist) {
           var d = nav.danger;
           if (!nav.navigating || nav.arrived || d.inFlight) return;
@@ -5690,6 +6143,7 @@
           }).then(function (data) {
             d.inFlight = false;
             if (!nav.navigating || !data.waypoints || !data.waypoints.length) return;
+            setDetectFailed(false);
             var first = data.waypoints[0];
             var cls = classifyNearestRoad(first.name || "", pos);
             var next = nextDangerState(
@@ -5711,8 +6165,10 @@
               dangerRoadEl.textContent = "目前所在道路：" + cls.label;
             }
           }).catch(function () {
-            /* 偵測失敗或無網路：不誤報、不解除既有警告，下一輪再查 */
+            /* 偵測失敗或無網路：不誤報、不解除既有警告，下一輪再查；
+               連續失敗 3 次顯示「國道偵測暫停」小標，恢復就消失 */
             d.inFlight = false;
+            if (nav.navigating) setDetectFailed(true);
           });
         }
         dangerDismissBtn.addEventListener("click", function () {
@@ -6192,7 +6648,8 @@
           maybeCheckCurrentRoad(pos, c.accuracy || 0, proj.dist);
           var s = Math.max(nav.lastS - 30, proj.s);
           nav.lastS = s;
-          /* 測速照相提醒：前方約 500 公尺語音＋橫幅（見 updateCameraAlert） */
+          /* 區間測速平均速度追蹤＋測速照相提醒（依車速約 20／8 秒前，見 updateCameraAlert） */
+          updateIntervalZone(pos, fixDist);
           updateCameraAlert(s, speedKmh, proj.dist);
           var remaining = Math.max(0, nav.route.distance - s);
           var remainSec = nav.route.duration * (nav.route.distance ? remaining / nav.route.distance : 0);
@@ -6219,22 +6676,26 @@
           scheduleSmooth(0);
           preloadTilesAhead();
 
-          /* 語音播報：1000／500／200／80 公尺門檻 */
+          /* 語音播報：依車速換算成「約 30 秒、12 秒、5 秒前」各一次，
+             慢速時用公尺下限（300／120／50），最後「現在轉」約 2 秒前 */
           if (next.type !== "arrive" && !nav.offRoute) {
-            var thresholds = [1000, 500, 200, 80];
+            var stages = turnAnnounceStages(speedKmh);
             var crossed = false;
-            thresholds.forEach(function (t) {
-              var k = nextIdx + "-" + t;
-              if (distToNext <= t && !nav.announced[k]) {
+            stages.forEach(function (st) {
+              var k = nextIdx + "-" + st.k;
+              if (distToNext <= st.d && !nav.announced[k]) {
                 nav.announced[k] = true;
                 crossed = true;
               }
             });
-            if (crossed && distToNext > 35) {
-              speak("前方" + fmtDist(distToNext) + "，" + next.instruction);
-            } else if (distToNext <= 35 && !nav.announced[nextIdx + "-now"]) {
+            var nowD = turnNowDistance(speedKmh);
+            if (crossed && distToNext > nowD) {
+              speak("前方" + announceDist(distToNext) + "，" + next.instruction,
+                    false, VP.TURN, "turn");
+            } else if (distToNext <= nowD && !nav.announced[nextIdx + "-now"]) {
               nav.announced[nextIdx + "-now"] = true;
-              speak("現在" + next.instruction, true);
+              stages.forEach(function (st) { nav.announced[nextIdx + "-" + st.k] = true; });
+              speak("現在" + next.instruction, true, VP.TURN, "turn");
             }
           }
 
@@ -6267,7 +6728,7 @@
               "，正在自動重新規劃替代道路…</strong>不用操作手機，繼續依語音與畫面指示騎乘；若覺得指示不對，先靠邊停車確認。", false);
             if (!nav.offAnnounced) {
               nav.offAnnounced = true;
-              speak("已偏離路線，正在自動重新規劃", true);
+              speak("已偏離路線，正在自動重新規劃", true, VP.TURN, "turn");
             }
             autoReplan(false);
           } else if (nav.offRoute && !nav.replanBusy && nav.offSince &&
@@ -6284,8 +6745,8 @@
             navInstructionEl.textContent = "抵達目的地・停好車再操作手機";
             navArrowEl.textContent = "⚑";
             navDistanceEl.textContent = "完成";
-            speak("已抵達目的地，導航結束", true);
             stopNavigation(true);
+            if (nav.voice) voiceSay("已抵達目的地，導航結束", VP.TURN, { urgent: true, tag: "turn" });
           }
           /* 定期保存進度：突然切背景或頁面被回收也能接續 */
           maybeSaveNavState();
@@ -6444,9 +6905,7 @@
           stopSmoothLoop();
           stopDangerVoiceRepeat();
           saveNavState();
-          if ("speechSynthesis" in window) {
-            try { window.speechSynthesis.cancel(); } catch (e) { /* 忽略 */ }
-          }
+          voiceClear(false);
           if (nav.wakeLockWanted) {
             nav.wakeLockStatus = "background";
             renderWakeLockStatus();
@@ -6622,6 +7081,9 @@
             nav.follow = true;
             nav.announced = {};
             nav.camAnnounced = {}; hideCamBanner();
+            nav.zone = null; nav.zoneDone = {};
+          nav.danger.failCount = 0;
+          if (detectBadgeEl) detectBadgeEl.hidden = true;
             nav.lastS = 0; nav.lastSeg = 0;
             nav.speedKmh = null; nav.heading = null;
           }
@@ -6702,7 +7164,7 @@
           } else {
             var first = nav.route.steps[0];
             speak("開始導航，已確認全程無國道。" + routeModeLabel() + "，全程" + fmtDist(nav.route.distance) +
-                  (nav.camAlert ? "，沿線測速照相共" + camerasAlongRoute(nav.route).length + "支，前方500公尺會提醒" : "") + "，約" +
+                  (nav.camAlert ? "，沿線測速照相共" + camerasAlongRoute(nav.route).length + "支，約20秒前會提醒" : "") + "，約" +
                   fmtDuration(nav.route.duration) + "。" + (first ? first.instruction : "") +
                   "。請保持此畫面在前景、螢幕開啟，背景或鎖屏會暫停定位與語音。", true);
           }
@@ -6719,6 +7181,9 @@
         function stopNavigation(keepBanner) {
           hideDangerOverlay();
           hideCamBanner();
+          nav.zone = null; nav.zoneDone = {};
+          nav.danger.failCount = 0;
+          if (detectBadgeEl) detectBadgeEl.hidden = true;
           nav.navigating = false;
           nav.backgroundedAt = 0;
           nav.resumeAnnouncePending = false;
@@ -6737,7 +7202,7 @@
           /* 結束導航：釋放螢幕常亮，並清除接續快照（不再自動接續） */
           releaseWakeLock();
           clearSavedNavState();
-          if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+          voiceClear(false);
           navStartBtn.classList.remove("stop");
           if (nav.route && !nav.route.blocked.length) {
             navStartBtn.disabled = false;
@@ -6809,7 +7274,7 @@
           nav.voice = !nav.voice;
           navVoiceBtn.setAttribute("aria-pressed", nav.voice ? "true" : "false");
           navVoiceBtn.textContent = "語音播報：" + (nav.voice ? "開" : "關");
-          if (!nav.voice && "speechSynthesis" in window) window.speechSynthesis.cancel();
+          if (!nav.voice) voiceClear(true);
           if (nav.voice) speak("語音播報已開啟", true);
           saveNavState();
         });
@@ -6827,10 +7292,18 @@
           if (nav.camAlert) speak("測速提醒已開啟", true);
           saveNavState();
         });
-        navFollowBtn.addEventListener("click", function () {
-          nav.follow = !nav.follow;
+        /* 跟隨開關：拖動地圖會暫停跟隨，15 秒沒再碰地圖就自動回到跟隨
+           （騎車時不必記得按「回到目前位置」）；在選單裡手動關掉跟隨的
+           不自動恢復 */
+        var FOLLOW_RESUME_MS = 15000;
+        function setFollow(on, opts) {
+          opts = opts || {};
+          nav.follow = !!on;
+          if (nav.followResumeTimer) { clearTimeout(nav.followResumeTimer); nav.followResumeTimer = 0; }
+          nav.autoRefollow = !on && !!opts.byDrag;
           navFollowBtn.setAttribute("aria-pressed", nav.follow ? "true" : "false");
-          navFollowBtn.textContent = nav.follow ? "跟隨目前位置：開" : "◎ 回到目前位置";
+          navFollowBtn.textContent = nav.follow ? "跟隨目前位置：開"
+            : nav.autoRefollow ? "◎ 回到目前位置（15 秒後自動）" : "◎ 回到目前位置";
           if (nav.follow) {
             nav.manualZoomUntil = 0;
             nav.lastZoomAt = 0;
@@ -6840,9 +7313,28 @@
               followView(nav.currentPos, autoZoom(nav.speedKmh, null), true);
               scheduleSmooth(0);
             }
-            closeRideMenu();
+            if (!opts.auto) closeRideMenu();
+          } else if (nav.autoRefollow) {
+            noteMapTouched();
           }
           saveNavState();
+        }
+        /* 手指碰到地圖（拖動、捏合、按住）就把自動回到跟隨往後延 */
+        function noteMapTouched() {
+          if (!nav.autoRefollow || nav.follow || !nav.navigating) return;
+          if (nav.followResumeTimer) clearTimeout(nav.followResumeTimer);
+          nav.followResumeTimer = setTimeout(function () {
+            nav.followResumeTimer = 0;
+            if (nav.navigating && !nav.follow && nav.autoRefollow &&
+                !document.body.classList.contains("ride-menu-open")) {
+              setFollow(true, { auto: true });
+            } else if (nav.navigating && !nav.follow && nav.autoRefollow) {
+              noteMapTouched();
+            }
+          }, FOLLOW_RESUME_MS);
+        }
+        navFollowBtn.addEventListener("click", function () {
+          setFollow(!nav.follow);
         });
         navRetryBtn.addEventListener("click", function () {
           nav.key = "";
@@ -6962,6 +7454,13 @@
         }
         navReplanBtn.addEventListener("click", function () { autoReplan(true); });
 
+        function placeFieldPending(target, text) {
+          if (!text || selectedPlaces[target]) return false;
+          if (/^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/.test(text)) return false;
+          /* 只打縣市名（例：台中、嘉義市）照舊可直接規劃 */
+          if (detectCity(text) && text.replace(/[市縣]$/, "").length <= 3) return false;
+          return true;
+        }
         function renderSegments() {
           var originText = originEl.value.trim();
           var destText = destEl.value.trim();
@@ -6985,6 +7484,20 @@
                          detectCity(originText);
           var toCity = cityForPlace(selectedPlaces.destination) ||
                        detectCity(destText);
+          /* 欄位只打了字、還沒從候選清單選定（也不是縣市名或座標）時，
+             先顯示中性的「請先選定」，不要在打字途中就跳紅色
+             「無法確認安全」 */
+          var pendingTarget = placeFieldPending("origin", originText) ? "起點"
+            : placeFieldPending("destination", destText) ? "終點" : "";
+          if (pendingTarget &&
+              (!fromCity || !toCity || fromCity.name === toCity.name)) {
+            clearInAppRoute();
+            segSummary.textContent = "還沒選定" + pendingTarget + "。";
+            setVerdict("wait", "請先選定" + pendingTarget,
+              "請在" + pendingTarget + "欄下方的候選地點點一個；找不到時按「改在地圖上點選位置」。" +
+              "選定之後才會判斷縣市、排走廊並檢查路線安全。");
+            return;
+          }
           if (!fromCity || !toCity) {
             clearInAppRoute();
             var badTarget = !fromCity ? "起點" : "終點";
