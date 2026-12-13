@@ -2616,7 +2616,13 @@
                 { label: "中正北路", lat: 25.068, lng: 121.485, road: "市區平面道路" },
                 { label: "台64三重段", lat: 25.076, lng: 121.455, road: "台64線" }
               ] },
+              /* 台北市區→新店改走辛亥路→辛亥隧道→興隆路→景美：
+                 原本只釘景美，OSRM 會從基隆路四段切進羅斯福路公館段的
+                 大客車專用道（掃描擋下），整組北宜候選被排除，
+                 台北→宜蘭被迫繞台64（138 公里）。 */
               { node: "新店", connector: [
+                { label: "辛亥路四段", lat: 25.00861, lng: 121.55817, road: "辛亥路平面" },
+                { label: "興隆路二段", lat: 25.00056, lng: 121.54953, road: "興隆路" },
                 { label: "景美", lat: 24.99463, lng: 121.54163, road: "羅斯福路平面" }
               ] }
             ] },
@@ -11204,7 +11210,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-13.25";
+        var APP_VERSION = "2026-12-13.26";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
