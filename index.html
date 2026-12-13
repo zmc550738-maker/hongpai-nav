@@ -5599,8 +5599,7 @@
           Object.keys(infos).forEach(function (mode) {
             if (c[mode]) {
               infos[mode].textContent = fmtDist(c[mode].distance) +
-                "\n約 " + fmtDuration(c[mode].duration) +
-                (c[mode].directionLabel ? "\n" + c[mode].directionLabel : "");
+                "\n約 " + fmtDuration(c[mode].duration);
               btns[mode].disabled = false;
             } else {
               infos[mode].textContent = "含禁行路段\n已擋下";
@@ -5617,14 +5616,12 @@
           }
           var note = "";
           if (c.directionSummary && c.directionSummary.length) {
-            note += "兩方向比較：" + c.directionSummary.map(function (d) {
+            note += "路線：" + c.directionSummary.map(function (d) {
               return "<strong>" + d.directionLabel + "</strong>約 " +
                 fmtDist(d.distance) + "・" + fmtDuration(d.duration) +
                 (d.viaLabel ? "（經 " + escapeHtml(d.viaLabel) + "）" : "");
             }).join("；") + "。";
-            if (c.directionSummary.length === 1) {
-              note += "另一方向繞島大半圈、明顯不合理，已不列入比較。";
-            }
+
           }
           note += "共比較 " + c.poolCount + " 條候選" +
             (c.excluded ? "，已排除 " + c.excluded + " 條含禁行路段的" : "") +
@@ -7421,7 +7418,6 @@
           preloadTilesAhead();
           renderStepsList();
           var summary = routeModeLabel() +
-            (route.directionLabel ? "・" + route.directionLabel : "") +
             "・" + fmtDist(route.distance) +
             "・約 " + fmtDuration(route.duration);
           if (route.viaLabel) {
