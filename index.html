@@ -8906,9 +8906,13 @@
                      (offForMs >= ((nav.speedKmh || 0) >= 30 ? 1800 : 3500) || proj.dist > 80)) {
             nav.offRoute = true;
             closeRideMenu();
+            if (notStartedYet()) {
+              showNavAlert("<strong>定位離路線約 " + fmtDist(proj.dist) +
+                "（還沒出發，可能是室內 GPS 飄移）</strong>：騎上路線後會自動校正，真的偏離才會重新規劃。", false);
+            } else
             showNavAlert("<strong>⚠ 已偏離規劃路線約 " + fmtDist(proj.dist) +
               "，正在自動重新規劃替代道路…</strong>不用操作手機，繼續依語音與畫面指示騎乘；若覺得指示不對，先靠邊停車確認。", false);
-            if (!nav.offAnnounced) {
+            if (!nav.offAnnounced && !notStartedYet()) {
               nav.offAnnounced = true;
               speak("已偏離路線，重新規劃中", true, VP.TURN, "turn");
             }
@@ -9551,14 +9555,19 @@
            （三種模式候選一併更新，騎乘中不切換、結束後可比較）；
            結果同樣要通過安全掃描，掃描不過或請求失敗就保留原路線
            並語音提醒回到原路線。force=true 為手動按鈕觸發（跳過冷卻）。 */
+        /* 還沒出發：停在起點附近、幾乎沒速度（室內 GPS 飄移常被當成偏離） */
+        function notStartedYet() {
+          return (nav.speedKmh == null || nav.speedKmh < 6) && (nav.lastS || 0) < 500 &&
+            !!nav.originCoord && !!nav.currentPos &&
+            haversineKm(nav.currentPos, nav.originCoord) < 0.4;
+        }
         function autoReplan(force) {
           if (!nav.route || !nav.currentPos || !nav.destCoord || nav.replanBusy) return;
           var nowMs = Date.now();
           if (!force && nowMs - nav.lastAutoReplanAt < 15000) return;
           /* 還沒出發（停在起點附近、幾乎沒速度）：室內 GPS 飄移常被當成偏離，
              不自動重新規劃，等真的騎起來再說 */
-          if (!force && (nav.speedKmh == null || nav.speedKmh < 6) && (nav.lastS || 0) < 500 &&
-              nav.originCoord && haversineKm(nav.currentPos, nav.originCoord) < 0.4) return;
+          if (!force && notStartedYet()) return;
           nav.lastAutoReplanAt = nowMs;
           closeRideMenu();
           nav.replanBusy = true;
