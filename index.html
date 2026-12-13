@@ -5037,7 +5037,9 @@
             idxs = prev.failedIdx.slice();
           }
           var total = idxs.length, done = 0;
+          var raceSettled = false;
           function progress() {
+            if (raceSettled) return;
             done++;
             if (route._vhOnProgress) route._vhOnProgress(done, total);
           }
@@ -5098,6 +5100,7 @@
           });
           route._vhPromise = Promise.race([allPromise, timeoutPromise])
             .then(function (results) {
+            raceSettled = true;
             route._vhVerifying = false;
             /* 逐段結果留存：補查合併時不重複計已查段的 bad */
             var rangeBad = {};
@@ -6528,6 +6531,8 @@
               : checked.length === now.length && checked.every(function (r) { return r._vh.ok; }) ? "ok"
               : checked.some(function (r) { return r._vh.ok || r._vh.partial; }) ? "partial" : "fail";
             c.vhProgress = 100;
+            c._vhDone = true;
+            now.forEach(function (r) { r._vhOnProgress = null; });
             return c;
           }
           function runRound(todo, round) {
@@ -8819,7 +8824,8 @@
                 candidates[nav.routeMode]._vh &&
                 candidates[nav.routeMode]._vh.failedLabels);
               candidates._vhOnProgress = function (pct) {
-                if (nav.key === key && nav.candidates === candidates && !nav.navigating) {
+                if (nav.key === key && nav.candidates === candidates && !nav.navigating &&
+                    candidates.vhState === "pending" && !candidates._vhDone) {
                   showVhState("pending", pct);
                 }
               };
@@ -11640,7 +11646,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-13.28";
+        var APP_VERSION = "2026-12-13.29";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
