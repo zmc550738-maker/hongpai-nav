@@ -7273,7 +7273,7 @@
         function safeConfirmHtml(route) {
           var html = "<strong>✅ 已確認全程無國道</strong>：逐段掃描 " +
             (route.scannedSteps || route.steps.length) +
-            " 個路段的路名與道路類別，未含國道本線／支線、雪山隧道、台76八卦山隧道" +
+            " 個路段的路名與指示牌，未含國道本線／支線、雪山隧道、台76八卦山隧道" +
             "或禁行機車高架。";
           if (route.note3jia > 0) {
             html += "含約 " + fmtDist(route.note3jia) +
