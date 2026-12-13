@@ -2238,7 +2238,7 @@
           sc.async = true;
           sc.src = "https://maps.googleapis.com/maps/api/js?key=" +
             encodeURIComponent(gmaps.key) +
-            "&v=weekly&libraries=marker&language=zh-TW&region=TW&loading=async&callback=__hpGmReady";
+            "&v=weekly&libraries=marker,places&language=zh-TW&region=TW&loading=async&callback=__hpGmReady";
           sc.onerror = function () { onGoogleFailed("連不到 Google 地圖"); };
           document.head.appendChild(sc);
           setTimeout(function () {
@@ -2998,14 +2998,60 @@
             });
           });
         }
+        /* Google 地點關鍵字搜尋（店名、地標，例如「花蓮麥當勞」）：
+           需要金鑰也允許 Places API (New)；沒開或失敗就退回門牌查詢＋免費地名服務。 */
+        var gPlacesState = { failed: false };
+        function googleTextSearch(q) {
+          var P = window.google && google.maps && google.maps.places && google.maps.places.Place;
+          if (gPlacesState.failed || !P || !P.searchByText) return Promise.resolve(null);
+          var req = {
+            textQuery: q,
+            fields: ["displayName", "formattedAddress", "location"],
+            language: "zh-TW", region: "tw", maxResultCount: 8,
+            locationRestriction: { north: 25.35, south: 21.85, east: 122.05, west: 119.95 }
+          };
+          var timeout = new Promise(function (res) { setTimeout(function () { res(null); }, 8000); });
+          return Promise.race([P.searchByText(req), timeout]).then(function (r) {
+            if (!r) return null;
+            return (r.places || []).map(function (pl) {
+              if (!pl.location) return null;
+              var addr = String(pl.formattedAddress || "").replace(/^\d{3,6}\s*/, "")
+                .replace(/^(台灣|臺灣)\s*/, "").replace(/^\d{3,6}\s*/, "");
+              return { name: pl.displayName || addr, address: addr,
+                       lat: pl.location.lat(), lng: pl.location.lng(),
+                       osmValue: "", osmKey: "", hasExtent: false, src: "google",
+                       preciseNote: "Google 地點" };
+            }).filter(Boolean);
+          }, function (err) {
+            /* 多半是金鑰沒允許 Places API (New)：這次工作階段不再試 */
+            gPlacesState.failed = true;
+            try { console.warn("Google Places 搜尋失敗：", err && err.message); } catch (e) { /* 略過 */ }
+            return null;
+          });
+        }
         function searchPlaces(q) {
           if (useGoogleGeocoder()) {
             var gq = "g:" + q;
             if (placeSearchCache[gq]) return Promise.resolve(placeSearchCache[gq]);
-            return googleGeocode(q).then(function (list) {
-              if (list.length) { placeSearchCache[gq] = list; return list; }
-              return searchPlacesOsm(q);
-            }, function () { return searchPlacesOsm(q); });
+            var isAddr = !!parseTwAddress(q);
+            var geo = function () {
+              return googleGeocode(q).then(function (list) {
+                /* 只有「部分符合」的門牌結果不可靠：一併查免費地名服務 */
+                var good = list.filter(function (p) { return !/部分符合/.test(p.approxNote || ""); });
+                if (good.length) { placeSearchCache[gq] = good; return good; }
+                return Promise.resolve(searchPlacesOsm(q)).then(function (osm) {
+                  var out = (osm && osm.length) ? osm : list;
+                  if (out.length) placeSearchCache[gq] = out;
+                  return out;
+                });
+              }, function () { return searchPlacesOsm(q); });
+            };
+            if (isAddr) return geo();
+            /* 不是門牌（店名、地標）：先用 Google 地點搜尋 */
+            return googleTextSearch(q).then(function (list) {
+              if (list && list.length) { placeSearchCache[gq] = list; return list; }
+              return geo();
+            });
           }
           return searchPlacesOsm(q);
         }
@@ -10383,7 +10429,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-13.22";
+        var APP_VERSION = "2026-12-13.23";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
