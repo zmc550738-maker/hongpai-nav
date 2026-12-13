@@ -1059,6 +1059,8 @@
         pointer-events: none;
       }
       body.ride-mode #ridePanel .nav-controls { margin: 0; pointer-events: none; }
+      body:not(.ride-mode) #navClearBtn,
+      body.ride-mode #navClearBtn,
       body.ride-mode #navStartBtn,
       body.ride-mode #navVoiceBtn,
       body.ride-mode #navCamBtn,
@@ -1100,6 +1102,7 @@
       body.ride-mode.ride-menu-open #navToolControls {
         margin-top: 10px; flex-direction: column; flex-wrap: nowrap;
       }
+      body.ride-mode.ride-menu-open #navClearBtn,
       body.ride-mode.ride-menu-open #navVoiceBtn,
       body.ride-mode.ride-menu-open #navCamBtn,
       body.ride-mode.ride-menu-open #navFollowBtn,
@@ -1495,6 +1498,7 @@
         box-shadow: 0 8px 20px rgba(10, 84, 143, 0.3);
       }
       .btn-plan:active { filter: brightness(0.88); }
+      .btn-clear { color: var(--red); border-color: var(--red); }
       #navCard[hidden] { display: none !important; }
       body.ride-mode #navCard { display: block !important; }
       body.ride-mode .steps-bar, body.ride-mode #detailBox { display: none !important; }
@@ -1715,22 +1719,11 @@
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
             用目前位置
           </button>
-          <button class="btn-ghost" id="pickMapBtn" type="button" aria-expanded="false" aria-controls="pickPanel">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.4-6.5-10.2A6.5 6.5 0 0 1 12 4a6.5 6.5 0 0 1 6.5 6.8C18.5 15.6 12 21 12 21Z"/><circle cx="12" cy="10.6" r="2.3"/></svg>
-            在地圖上選點
+          <button class="btn-ghost btn-clear" id="clearRouteBtn" type="button">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            清除路線
           </button>
           <span class="locate-status" id="locateStatus" role="status"></span>
-        </div>
-        <div class="pick-panel" id="pickPanel" hidden>
-          <div class="pick-head">
-            <span>在地圖上點選位置</span>
-            <div class="segmented pick-target" role="group" aria-label="地圖選點要設為起點或終點">
-              <button type="button" id="pickOriginBtn" aria-pressed="true">設為起點</button>
-              <button type="button" id="pickDestBtn" aria-pressed="false">設為終點</button>
-            </div>
-          </div>
-          <div id="pickMap" role="application" aria-label="選點地圖，點一下設定位置"></div>
-          <p class="pick-status" id="pickStatus">先拖曳、縮放地圖找到位置，再<strong>點一下地圖</strong>，就會設為起點；搜尋不到的地點也可以這樣設定。</p>
         </div>
         <button type="button" class="btn-plan" id="planBtn">規劃路線</button>
       </section>
@@ -1787,6 +1780,7 @@
                 <button type="button" class="btn-ghost" id="navFollowBtn" aria-pressed="true">跟隨目前位置：開</button>
                 <button type="button" class="btn-replan" id="navReplanBtn" hidden>手動重新規劃路線</button>
                 <button type="button" class="btn-ghost" id="navRetryBtn" hidden>重新規劃整段路線</button>
+                <button type="button" class="btn-ghost btn-clear" id="navClearBtn">清除路線（結束導航）</button>
               </div>
               <div class="orient-row" id="rideOrientRow">
                 <span class="orient-label">螢幕方向</span>
@@ -1891,7 +1885,7 @@
           </div>
         </div>
           <h3>運作原理</h3>
-          <p class="detail-text">輸入起點和終點（像 Google 地圖一樣打地名、點選候選即可，不必先加縣市名；也可以用目前位置或在地圖上點選），程式只用查證過的環島合法走廊排路線——西部台61＋台82／台64／台78接駁、南部台17／台1、南迴台9草埔森永隧道、東部台11海岸與台9縱谷、蘇花改、北宜台9、北部台2／台64接回台61——任一起訖縣市都沿順／逆時針兩方向規劃比較，在這個頁面裡直接導航：按開始後地圖全螢幕、頂部大字轉彎指示、底部顯示剩餘距離與速度、語音播報轉彎，<strong>A 點到 B 點一次完成，中間不停站、不分段</strong>。路線可選三種、產生方式真正不同：<strong>最佳路線</strong>（兩方向比較、看時間）、<strong>快速路線</strong>（密集經由點鎖走廊、優先快速道路，名稱依實際走廊顯示如台61快速／北宜＋蘇花改／南迴台9）、<strong>最短路線</strong>（兩方向比較、看距離，可走台1／台17等省道），三種都逐段通過禁行路段掃描（國道、雪隧、台76八卦山隧道、禁行高架、快速接國道末端段一律排除；南迴改與蘇花改紅牌可走並標示）；騎乘中偏離路線會依目前選的模式<strong>自動重新規劃替代道路</strong>，不用邊騎邊操作。本程式不提供 Google 地圖連結：Google 把經由點當停靠站，也沒有經過禁行路段掃描，可能把你帶上國道，所以已移除。真的無法確認安全時（同縣市短程、地點不在本島支援縣市、候選全含禁行路段），會明確顯示「無法確認安全」與原因，不給未檢查的路線。</p>
+          <p class="detail-text">輸入起點和終點（像 Google 地圖一樣打地名、點選候選即可，不必先加縣市名；也可以用目前位置或貼上座標），程式只用查證過的環島合法走廊排路線——西部台61＋台82／台64／台78接駁、南部台17／台1、南迴台9草埔森永隧道、東部台11海岸與台9縱谷、蘇花改、北宜台9、北部台2／台64接回台61——任一起訖縣市都沿順／逆時針兩方向規劃比較，在這個頁面裡直接導航：按開始後地圖全螢幕、頂部大字轉彎指示、底部顯示剩餘距離與速度、語音播報轉彎，<strong>A 點到 B 點一次完成，中間不停站、不分段</strong>。路線可選三種、產生方式真正不同：<strong>最佳路線</strong>（兩方向比較、看時間）、<strong>快速路線</strong>（密集經由點鎖走廊、優先快速道路，名稱依實際走廊顯示如台61快速／北宜＋蘇花改／南迴台9）、<strong>最短路線</strong>（兩方向比較、看距離，可走台1／台17等省道），三種都逐段通過禁行路段掃描（國道、雪隧、台76八卦山隧道、禁行高架、快速接國道末端段一律排除；南迴改與蘇花改紅牌可走並標示）；騎乘中偏離路線會依目前選的模式<strong>自動重新規劃替代道路</strong>，不用邊騎邊操作。本程式不提供 Google 地圖連結：Google 把經由點當停靠站，也沒有經過禁行路段掃描，可能把你帶上國道，所以已移除。真的無法確認安全時（同縣市短程、地點不在本島支援縣市、候選全含禁行路段），會明確顯示「無法確認安全」與原因，不給未檢查的路線。</p>
       <section class="card" id="whyCard" aria-label="運作原理">
         <h2>為什麼這樣排路線？</h2>
         <div class="setting-rows">
@@ -2980,19 +2974,9 @@
           placeSearchState[target].items = [];
           placeSearchState[target].active = -1;
           els.box.innerHTML = '<div class="suggest-msg">' + html + "</div>" +
-            (showPickAction
-              ? '<button type="button" class="suggest-action">改在地圖上點選位置</button>'
-              : "");
+            "";
           els.box.hidden = false;
           els.input.setAttribute("aria-expanded", "true");
-          var btn = els.box.querySelector(".suggest-action");
-          if (btn) {
-            btn.addEventListener("pointerdown", function (e) {
-              e.preventDefault();
-              hideSuggest(target);
-              openPickPanel(target);
-            });
-          }
         }
         function showRecentPlaces(target) {
           var recent = loadRecentPlaces();
@@ -3023,9 +3007,10 @@
                 renderSuggestMessage(target,
                   "找不到「<strong>" + escapeHtml(q) + "</strong>」。" +
                   (parseTwAddress(q)
-                    ? "免費地名服務的台灣門牌資料很少，門牌和路名都查過了。請改打附近的地標或店名，或直接在地圖上點選位置設為"
-                    : "請換個關鍵字（例如加上路名），或直接在地圖上點選位置設為") +
-                  (target === "origin" ? "起點" : "終點") + "。", true);
+                    ? "免費地名服務的台灣門牌資料很少，門牌和路名都查過了。請改打附近的地標或店名，"
+                    : "請換個關鍵字（例如加上路名），") +
+                  "或貼上座標（例：23.4801, 120.4491）設為" +
+                  (target === "origin" ? "起點" : "終點") + "。", false);
                 return;
               }
               renderSuggestItems(target, places, "", false);
@@ -3033,7 +3018,7 @@
               if (seq !== state.seq) return;
               renderSuggestMessage(target,
                 "地點搜尋服務暫時沒回應，請確認網路後再輸入一次，" +
-                "或直接在地圖上點選位置。", true);
+                "或貼上座標（例：23.4801, 120.4491）。", false);
             });
           }, parseTwAddress(q) ? 650 : 320);
         }
@@ -3087,123 +3072,29 @@
           });
         });
 
-        /* ---------- 地圖選點：搜不到時直接點地圖設起訖 ---------- */
-        var pickPanelEl = document.getElementById("pickPanel");
-        var pickStatusEl = document.getElementById("pickStatus");
-        var pickMapBtn = document.getElementById("pickMapBtn");
-        var pickOriginBtn = document.getElementById("pickOriginBtn");
-        var pickDestBtn = document.getElementById("pickDestBtn");
-        var pickTarget = "origin";
-        var pickMap = null, pickLayer = null, pickTileLayer = null,
-            pickTileLabelLayer = null;
-        function setPickTarget(target) {
-          pickTarget = target;
-          pickOriginBtn.setAttribute("aria-pressed",
-            target === "origin" ? "true" : "false");
-          pickDestBtn.setAttribute("aria-pressed",
-            target === "destination" ? "true" : "false");
-          pickStatusEl.innerHTML = "先拖曳、縮放地圖找到位置，再<strong>點一下地圖</strong>，" +
-            "就會設為" + (target === "origin" ? "起點" : "終點") +
-            "；搜尋不到的地點也可以這樣設定。";
-        }
-        function updatePickMarkers() {
-          if (!pickMap || !pickLayer || typeof L === "undefined") return;
-          pickLayer.clearLayers();
-          [["origin", "#0f6b3e", "起點"], ["destination", "#b30d28", "終點"]]
-            .forEach(function (cfg) {
-              var p = selectedPlaces[cfg[0]];
-              if (!p) return;
-              L.circleMarker([p.lat, p.lng], {
-                radius: 10, color: "#fff", weight: 3,
-                fillColor: cfg[1], fillOpacity: 1
-              }).bindTooltip(cfg[2] + "：" + escapeHtml(p.name)).addTo(pickLayer);
-            });
-        }
-        function ensurePickMap() {
-          if (pickMap || typeof L === "undefined") return pickMap;
-          pickMap = L.map("pickMap", {
-            fadeAnimation: false, zoomAnimation: false,
-            markerZoomAnimation: false,
-            /* 起訖點標記同樣用 SVG，避免 Canvas 在 iPhone 上不畫 */
-            renderer: L.svg({ padding: 0.5 })
-          }).setView([23.75, 120.95], 7);
-          var pickTiles = createTileLayers(pickMap);
-          pickTileLayer = pickTiles[0];
-          pickTileLabelLayer = pickTiles[1];
-          pickLayer = L.layerGroup().addTo(pickMap);
-          pickMap.on("click", function (e) {
-            var target = pickTarget;
-            var lat = e.latlng.lat, lng = e.latlng.lng;
-            pickStatusEl.textContent = "正在確認這個位置的地址…";
-            reversePlace(lat, lng).then(function (place) {
-              if (place.osmKey === "highway" || !place.name ||
-                  place.name === "地圖選點") {
-                place.name = place.address &&
-                  place.address.indexOf(",") === -1
-                  ? place.address : "地圖選點";
-              }
-              setSelectedPlace(target, place, {});
-              updatePickMarkers();
-              var city = cityForPlace(place);
-              pickStatusEl.innerHTML = "已設為" +
-                (target === "origin" ? "起點" : "終點") + "：<strong>" +
-                escapeHtml(place.name) + "</strong>（" +
-                escapeHtml(place.address || "") +
-                (city ? "・" + escapeHtml(city.name) : "") +
-                "）。再點地圖可改位置" +
-                (target === "origin" && !selectedPlaces.destination
-                  ? "，或直接點選終點位置。" : "。");
-              if (target === "origin" && !selectedPlaces.destination) {
-                setPickTarget("destination");
-                pickStatusEl.innerHTML += " 現在點地圖會設為<strong>終點</strong>。";
-              }
-            });
-          });
-          updatePickMarkers();
-          return pickMap;
-        }
-        function openPickPanel(target) {
-          pickPanelEl.hidden = false;
-          pickMapBtn.setAttribute("aria-expanded", "true");
-          setPickTarget(target || pickTarget);
-          ensurePickMap();
-          var focusPlace = selectedPlaces[pickTarget] ||
-                           selectedPlaces.origin || selectedPlaces.destination;
-          setTimeout(function () {
-            if (!pickMap) return;
-            pickMap.invalidateSize();
-            if (focusPlace) pickMap.setView([focusPlace.lat, focusPlace.lng], 14);
-            updatePickMarkers();
-          }, 80);
-          pickPanelEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
-        pickMapBtn.addEventListener("click", function () {
-          if (pickPanelEl.hidden) {
-            openPickPanel(selectedPlaces.origin && !selectedPlaces.destination
-              ? "destination" : "origin");
-          } else {
-            pickPanelEl.hidden = true;
-            pickMapBtn.setAttribute("aria-expanded", "false");
+        /* ---------- 清除路線：清掉起點、終點、路線與導航狀態 ---------- */
+        function clearAllRoute() {
+          if (nav.navigating &&
+              !window.confirm("正在導航中。確定要結束導航，並清除起點、終點和路線嗎？")) {
+            return;
           }
-        });
-        pickOriginBtn.addEventListener("click", function () {
-          setPickTarget("origin");
-        });
-        pickDestBtn.addEventListener("click", function () {
-          setPickTarget("destination");
-        });
-        window.addEventListener("resize", function () {
-          if (pickMap && !pickPanelEl.hidden) {
-            setTimeout(function () { pickMap.invalidateSize(); }, 120);
-          }
-        });
-        document.querySelectorAll(".orient-btn").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            setTimeout(function () {
-              if (pickMap && !pickPanelEl.hidden) pickMap.invalidateSize();
-            }, 380);
+          if (nav.navigating) stopNavigation(false);
+          ["origin", "destination"].forEach(function (t) {
+            placeEls[t].input.value = "";
+            clearSelectedPlace(t);
+            hideSuggest(t);
           });
-        });
+          locateStatus.textContent = "";
+          locateStatus.className = "locate-status";
+          if (typeof setFillTarget === "function") setFillTarget("origin");
+          clearSavedNavState();
+          showNavAlert("");
+          refresh();
+          try { window.scrollTo(0, 0); } catch (e) { /* 忽略 */ }
+          showOrientToast("已清除起點、終點和路線", 2500);
+        }
+        document.getElementById("clearRouteBtn").addEventListener("click", clearAllRoute);
+        document.getElementById("navClearBtn").addEventListener("click", clearAllRoute);
 
         /* ================= 環島走廊圖 =================
            把全台紅牌合法走廊建成一張圖：西部台61（八里→七股）＋
@@ -8482,7 +8373,7 @@
               (!destText && !originText
                 ? "還沒輸入起訖點。"
                 : !destText ? "還沒輸入終點。" : "還沒輸入起點（也可以按上面的「用目前位置」）。") +
-              "直接輸入地名或地址、點選跳出來的候選地點就好，不必加縣市名（例：<strong>嘉義高工 → 實踐大學</strong>）；也可以按「用目前位置」或「在地圖上選點」。選好後就會沿環島走廊順／逆時針兩方向排出整段路線、逐段檢查道路清單，並在頁面內一次導航到終點。");
+              "直接輸入地名或地址、點選跳出來的候選地點就好，不必加縣市名（例：<strong>嘉義高工 → 實踐大學</strong>）；也可以按「用目前位置」。選好後就會沿環島走廊順／逆時針兩方向排出整段路線、逐段檢查道路清單，並在頁面內一次導航到終點。");
             return;
           }
           /* 縣市優先從選定候選的地址自動判斷，不必使用者打縣市名 */
@@ -8500,7 +8391,7 @@
             clearInAppRoute();
             segSummary.textContent = "還沒選定" + pendingTarget + "。";
             setVerdict("wait", "請先選定" + pendingTarget,
-              "請在" + pendingTarget + "欄下方的候選地點點一個；找不到時按「改在地圖上點選位置」。" +
+              "請在" + pendingTarget + "欄下方的候選地點點一個；找不到時改打附近地標，或貼上座標（例：23.4801, 120.4491）。" +
               "選定之後才會判斷縣市、排走廊並檢查路線安全。");
             return;
           }
@@ -8518,7 +8409,7 @@
                   "」不在環島走廊支援的縣市內（例如離島），無法逐段確認合法性，所以不提供導航按鈕。請改選本島縣市內的地點。"
                 : "還沒從候選清單選定" + badTarget +
                   "，程式就不知道確切座標與所屬縣市，無法沿環島走廊規劃，所以先不提供導航按鈕。請在" +
-                  badTarget + "欄輸入地名或地址（例：嘉義高工、實踐大學），點選跳出來的候選地點；搜不到時按「在地圖上選點」直接點位置" +
+                  badTarget + "欄輸入地名或地址（例：嘉義高工、實踐大學），點選跳出來的候選地點；搜不到時改輸入路名加門牌、附近地標，或貼上座標（例：23.4801, 120.4491）" +
                   (!fromCity ? "，或按「用目前位置」" : "") + "。");
             return;
           }
@@ -8532,7 +8423,7 @@
               segSummary.textContent = "起訖點在同一個縣市（" + fromCity.name + "）。";
               setVerdict("wait", !oP || !dP ? "請選定確切的起點和終點" : "起點和終點太近",
                 !oP || !dP
-                  ? "起訖在同一個縣市時，需要從候選清單選定確切地點（或用目前位置、在地圖上選點），程式才能規劃市區路線。"
+                  ? "起訖在同一個縣市時，需要從候選清單選定確切地點（或用目前位置、貼上座標），程式才能規劃市區路線。"
                   : "起點和終點相距不到 200 公尺，不需要導航。");
               return;
             }
@@ -8716,7 +8607,7 @@
         /* 目前位置 */
         document.getElementById("locateBtn").addEventListener("click", function () {
           if (!navigator.geolocation) {
-            locateStatus.textContent = "此裝置不支援定位，請輸入地名選候選，或在地圖上選點。";
+            locateStatus.textContent = "此裝置不支援定位，請輸入地名選候選，或貼上座標（例：23.4801, 120.4491）。";
             return;
           }
           locateStatus.textContent = "定位中…";
@@ -8740,7 +8631,7 @@
               });
             },
             function () {
-              locateStatus.textContent = "定位失敗，請輸入地名選候選，或在地圖上選點。";
+              locateStatus.textContent = "定位失敗，請輸入地名選候選，或貼上座標（例：23.4801, 120.4491）。";
               locateStatus.className = "locate-status";
             },
             { timeout: 8000, maximumAge: 60000 }
