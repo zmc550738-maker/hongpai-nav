@@ -6361,6 +6361,13 @@
             if (!e.touches || !e.touches.length) touching = 0;
           }, { passive: true });
           el.addEventListener("wheel", function () { wheelAt = Date.now(); }, { passive: true });
+          var pinchAt = 0;
+          el.addEventListener("touchstart", function (e) {
+            if (e.touches && e.touches.length >= 2) pinchAt = Date.now();
+          }, { passive: true });
+          el.addEventListener("touchmove", function (e) {
+            if (e.touches && e.touches.length >= 2) pinchAt = Date.now();
+          }, { passive: true });
           gm.addListener("dragstart", function () {
             stopAnim();
             fire("dragstart"); fire("drag");
@@ -6368,7 +6375,7 @@
           gm.addListener("dragend", resyncFromMap);
           gm.addListener("zoom_changed", function () {
             if (inApply) return;
-            if (!(touching > 0 || Date.now() - wheelAt < 400)) return;
+            if (!(Date.now() - pinchAt < 1200 || Date.now() - wheelAt < 400)) return;
             stopAnim();
             if (!userZooming) { userZooming = true; fire("zoomstart"); }
             resyncFromMap();
@@ -8447,12 +8454,14 @@
                （最新定位＋車速×經過時間，最多推 1.5 秒），箭頭與地圖連續前進；
                偏離路線或停車就直接用定位點。 */
             var target = nav.currentPos, predicting = false;
-            if (nav.fixOn && nav.fixV > 0 && nav.route && nav.route.cum) {
+            if (nav.fixOn && nav.route && nav.route.cum) {
+              /* 在路線上（離路線 30 公尺內）：箭頭一律畫在藍線上，
+                 移動中再往前推算；停車時就停在藍線上最接近的位置 */
               var ePred = Math.min(1.5, (nowMs - (nav.fixAt || nowMs)) / 1000);
               nav.predS = Math.min(nav.route.cum[nav.route.cum.length - 1],
-                                   nav.fixS + nav.fixV * ePred);
+                                   nav.fixS + (nav.fixV || 0) * ePred);
               target = pointAtS(nav.predS);
-              predicting = true;
+              predicting = (nav.fixV || 0) > 0;
             } else {
               nav.predS = nav.lastS;
             }
@@ -9863,7 +9872,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.11";
+        var APP_VERSION = "2026-12-13.12";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
