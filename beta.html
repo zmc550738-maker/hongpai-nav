@@ -1682,6 +1682,16 @@
       body.force-landscape .g3-guide { font-size: 20px; margin-top: 8px; line-height: 1.45; }
       body.force-landscape #g3OverlayClose { margin-top: 12px; min-height: 48px; }
       body.force-landscape .g3-main { font-size: 30px; }
+      #updateBar {
+        position: fixed; z-index: 2800; left: 50%; transform: translateX(-50%);
+        top: calc(10px + var(--sa-top));
+        appearance: none; font: inherit; cursor: pointer;
+        background: #0a548f; color: #fff; border: 2px solid #fff;
+        border-radius: 999px; padding: 10px 18px; min-height: 48px;
+        font-size: 16px; font-weight: 900; box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+      }
+      #updateBar[hidden] { display: none !important; }
+      body.ride-mode #updateBar { top: auto; bottom: calc(var(--ride-bottom-h) + var(--sa-bottom) + 140px); }
     </style>
   </head>
   <body>
@@ -1978,6 +1988,7 @@
         </div>
       </details>
     </main>
+    <button type="button" id="updateBar" hidden>🔄 有新版本，點這裡更新</button>
     <div id="orientToast" role="status" aria-live="polite" hidden></div>
     <div id="g3Banner" role="status" aria-live="assertive" hidden>
       <div class="g3-dist" id="g3BannerDist"></div>
@@ -8692,6 +8703,69 @@
           refresh();
           if (navCardEl) navCardEl.scrollIntoView({ behavior: "smooth", block: "start" });
         });
+        /* ================= 自動更新到最新正式版 =================
+           主畫面 App 會沿用手機上的舊頁面（GitHub Pages 允許瀏覽器快取約 10 分鐘，
+           iPhone 也會把 App 留在背景不重新載入）。開啟與回到前景時，
+           不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
+           就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
+           不打斷騎乘，按下或結束導航後再更新。 */
+        var APP_VERSION = "2026-12-13.3";
+        var updateBarEl = document.getElementById("updateBar");
+        var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
+        function goLatestVersion(v) {
+          try { sessionStorage.setItem("hongpai-update-tried", v); } catch (e) { /* 忽略 */ }
+          var base = location.pathname.replace(/[^\/]*$/, "");
+          location.replace(base + "?v=" + encodeURIComponent(v));
+        }
+        function checkForUpdate(force) {
+          var nowMs = Date.now();
+          if (updateState.checking) return;
+          if (!force && nowMs - updateState.lastAt < 60000) return;
+          updateState.lastAt = nowMs;
+          updateState.checking = true;
+          fetch("version.json?t=" + nowMs, { cache: "no-store" }).then(function (r) {
+            if (!r.ok) throw new Error("version http " + r.status);
+            return r.json();
+          }).then(function (data) {
+            updateState.checking = false;
+            var v = data && data.v ? String(data.v) : "";
+            if (!v || v === APP_VERSION) return;
+            updateState.latest = v;
+            var tried = "";
+            try { tried = sessionStorage.getItem("hongpai-update-tried") || ""; } catch (e) { /* 忽略 */ }
+            var fresh = Date.now() - updateState.loadedAt < 15000;
+            var idle = !nav.navigating && !nav.route &&
+              !originEl.value.trim() && !destEl.value.trim();
+            if (fresh && !nav.navigating && tried !== v) {
+              goLatestVersion(v);
+              return;
+            }
+            if (idle && tried !== v) {
+              goLatestVersion(v);
+              return;
+            }
+            if (updateBarEl) updateBarEl.hidden = false;
+          }).catch(function () {
+            updateState.checking = false;
+          });
+        }
+        if (updateBarEl) {
+          updateBarEl.addEventListener("click", function () {
+            if (nav.navigating &&
+                !window.confirm("正在導航中。要結束導航並更新到新版嗎？")) return;
+            if (nav.navigating) stopNavigation(false);
+            goLatestVersion(updateState.latest || String(Date.now()));
+          });
+        }
+        document.addEventListener("visibilitychange", function () {
+          if (document.visibilityState === "visible") checkForUpdate(false);
+        });
+        window.addEventListener("pageshow", function (e) {
+          if (e && e.persisted) updateState.loadedAt = Date.now();
+          checkForUpdate(true);
+        });
+        setTimeout(function () { checkForUpdate(true); }, 1200);
+
         refresh();
         renderWakeLockStatus();
         /* 上次導航中切背景後頁面被回收：自動接續原路線與進度 */
