@@ -1814,7 +1814,7 @@
           </div>
           <div class="setting-row">
             <span class="mark no" aria-hidden="true">✕</span>
-            <span><b>無法確認，就不給路線</b><span class="why">環島走廊涵蓋本島全部縣市，跨區（例如高雄→台東、嘉義→花蓮、屏東→宜蘭）都能順／逆時針規劃。只有真的無法確認時才擋下：起訖同縣市短程、地點不在本島支援縣市（例如離島）、還沒選定候選地點，或三種模式候選全含禁行路段；程式會顯示「無法確認安全」與原因，不會給一條看似可走、其實未檢查的路線。</span></span>
+            <span><b>無法確認，就不給路線</b><span class="why">環島走廊涵蓋本島全部縣市，跨區（例如高雄→台東、嘉義→花蓮、屏東→宜蘭）都能順／逆時針規劃。同縣市市區路線改為起訖直接規劃，照樣逐段掃描、含禁行就排除。只有真的無法確認時才擋下：地點不在本島支援縣市（例如離島）、還沒選定候選地點，或三種模式候選全含禁行路段；程式會顯示「無法確認安全」與原因，不會給一條看似可走、其實未檢查的路線。</span></span>
           </div>
         </div>
         <p class="note"><strong>先說清楚：</strong>沒有任何導航有紅牌專用模式，經由點鎖走廊是目前最可靠的作法，但<strong>仍不能保證 100%</strong>——圖資誤差、重新規劃都可能出錯。程式內導航開始前先預覽整條路線、掃一遍路名確認沒有國道編號；偏離路線時程式會自動重新規劃，不要邊騎邊操作手機；若語音提醒保留原路線、回到原路線，先靠邊停車確認，不要盲目跟著指示走。</p>
@@ -3121,6 +3121,7 @@
           return total >= 0 ? "ccw" : "cw";
         }
         function directionLabel(dir) {
+          if (dir === "local") return "市區";
           return dir === "cw" ? "順時針" : "逆時針";
         }
 
@@ -3231,6 +3232,15 @@
            依順／逆時針分組，每方向保留估計最短的一條與
            一條分支不同（台11↔縱谷、台1↔台17海岸、北宜↔台2）的，
            最多 4 個方案送去實際規劃比較。 */
+        /* 同縣市市區路線方案：只有起訖兩點，不經走廊節點 */
+        function buildLocalPlan(city) {
+          var plan = { labels: [], edges: [], fromAccess: {}, toAccess: {},
+                       estimateKm: 0, direction: "local", zones: [],
+                       viaLabel: "", signature: "local", primary: true,
+                       directionLabel: "市區" };
+          plan.nodes = buildPlanNodes(plan, city, city);
+          return plan;
+        }
         function buildRingPlans(fromCity, toCity) {
           var all = [];
           (fromCity.access || []).forEach(function (fromAccess) {
@@ -3293,7 +3303,7 @@
         /* ---------- 路線安全確認 ----------
            每一段都產生檢查結果：走的道路編號、紅牌是否合法、
            避開了哪些禁行路段。環島走廊圖涵蓋全台縣市，
-           真的無法確認（同縣市短程、地點不在支援縣市）才顯示
+           真的無法確認（地點不在支援縣市、候選全含禁行）才顯示
            「無法確認安全」與原因，不產生任何導航按鈕。 */
         function setVerdict(state, title, body) {
           /* 主畫面只顯示判定一行，明細收進「詳細資訊」 */
@@ -5796,7 +5806,8 @@
           verdictBox.innerHTML =
             '<div class="verdict-title">路線掃描確認中…</div>';
           renderRouteModeInfo();
-          navStatusEl.textContent = "順／逆時針兩方向規劃三種路線中…";
+          navStatusEl.textContent = plans[0] && plans[0].direction === "local"
+            ? "市區路線規劃中，逐條掃描候選…" : "順／逆時針兩方向規劃三種路線中…";
           Promise.all([
             resolveCoord(originEl.value.trim(), fromCity, selectedPlaces.origin),
             resolveCoord(destEl.value.trim(), toCity, selectedPlaces.destination)
@@ -7517,10 +7528,41 @@
             return;
           }
           if (fromCity.name === toCity.name) {
-            clearInAppRoute();
-            segSummary.textContent = "起訖點在同一個縣市（" + fromCity.name + "）。";
-            setVerdict("bad", "✕ 無法確認安全",
-              "起訖點在同一個縣市，沒有走廊可以鎖定，路由服務規劃的市區路線可能帶上市區高架或快速道路接國道的末端禁行段，本工具無法逐段確認，所以不提供導航按鈕。短程請自行用地圖程式預覽整條路線，確認沒有國道編號與禁行機車路段再出發。");
+            /* 同縣市（使用者選擇放寬）：不走環島走廊，起訖直接請求
+               路線與替代路線，照樣逐段掃描路名與道路類別，
+               含國道或禁行快速道路的候選一律排除，全部含禁行就擋下 */
+            var oP = selectedPlaces.origin, dP = selectedPlaces.destination;
+            if (!oP || !dP || haversineKm(oP, dP) < 0.2) {
+              clearInAppRoute();
+              segSummary.textContent = "起訖點在同一個縣市（" + fromCity.name + "）。";
+              setVerdict("wait", !oP || !dP ? "請選定確切的起點和終點" : "起點和終點太近",
+                !oP || !dP
+                  ? "起訖在同一個縣市時，需要從候選清單選定確切地點（或用目前位置、在地圖上選點），程式才能規劃市區路線。"
+                  : "起點和終點相距不到 200 公尺，不需要導航。");
+              return;
+            }
+            var localPlan = buildLocalPlan(fromCity);
+            nav.corridor = "local";
+            nav.plans = [localPlan];
+            nav.expressLabel = "快速路線";
+            segSummary.textContent = fromCity.name + "市區路線・起訖直接規劃";
+            setVerdict("wait", "市區路線，路線掃描確認中…",
+              "起訖都在" + escapeHtml(fromCity.name) + "，沒有環島走廊可以鎖定，" +
+              "程式直接請求起訖之間的路線與替代路線，再逐條掃描路名與道路類別：" +
+              "含國道、禁行機車高架或快速道路的候選一律排除。" +
+              "要等下方顯示「已確認全程無國道」才能開始導航；所有候選都含禁行路段時不提供路線。");
+            var localList = document.createElement("div");
+            localList.className = "road-list";
+            localList.innerHTML =
+              "<h3>市區路線檢查方式</h3>" +
+              '<span class="check-line"><span class="ck">規劃：</span>起訖直接規劃，最多比較 4 條候選。</span>' +
+              '<span class="check-line"><span class="avoid-label">排除：</span>國道1／2／3／4／5／6／8／10號、雪山隧道、台76八卦山隧道、市區禁行機車高架與快速道路。</span>' +
+              '<span class="check-line caution">市區快速道路的禁行標示不一定都在圖資裡，出發前仍請預覽整條路線，現場看到「禁行機車」或國道標誌就不要上去。</span>';
+            roadListArea.appendChild(localList);
+            modeArea.hidden = false;
+            rebuildMapIfNeeded(false);
+            var sameLocalTrip = scheduleInAppRoute(nav.plans, fromCity, toCity);
+            if (sameLocalTrip === true && !nav.fetching && nav.route) verdictFromRoute(nav.route);
             return;
           }
           /* 環島走廊圖：任一起訖縣市都沿順／逆時針兩方向規劃比較 */
