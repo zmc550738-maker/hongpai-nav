@@ -4,6 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <!-- 加入主畫面後以全螢幕（獨立模式）開啟，內容延伸到狀態列下方，靠 safe-area 內距避開瀏海／動態島 -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="紅牌導航" />
+    <meta name="theme-color" content="#111111" />
+    <link rel="manifest" href="manifest.json" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <script>
       /* 日間／黑夜主題：先在畫面繪製前決定，避免閃一下。
          選擇存 localStorage（auto／day／night）；auto 依當地時間
@@ -20,7 +28,7 @@
         document.documentElement.setAttribute("data-theme-mode", mode);
       })();
     </script>
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/png" href="icon-192.png" />
     <title>紅牌重機導航</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
