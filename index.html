@@ -7687,8 +7687,8 @@
           if (prio === VP.DANGER) return "danger";
           if (prio === VP.OVER || /超速/.test(text)) return "over";
           if (prio === VP.CAM || /測速/.test(text)) return "cam";
-          if (prio === VP.TURN) return /^現在|現在[左右靠迴直進]/.test(text) ? "turnNow" : "turn";
-          return "info";
+          /* 提示音模式只響「測速照相／超速／誤上國道」，轉彎與一般訊息不響（看畫面） */
+          return null;
         }
         var voiceQ = { cur: null, queue: [], watchdog: 0, kickTimer: 0 };
         function voicePickZh(u) {
@@ -7751,7 +7751,8 @@
           if (!text) return;
           opts = opts || {};
           if (nav.voiceMode === "tone") {
-            if (opts.force || (nav.voice && !nav.danger.active)) playTone(toneKindFor(text, prio));
+            var tk = toneKindFor(text, prio);
+            if (tk && (opts.force || (nav.voice && !nav.danger.active))) playTone(tk);
             return;
           }
           if (!("speechSynthesis" in window)) return;
@@ -9219,7 +9220,7 @@
         }
         function syncVoiceBtn() {
           navVoiceBtn.setAttribute("aria-pressed", nav.voice ? "true" : "false");
-          navVoiceBtn.textContent = nav.voiceMode === "tone" ? "播報：提示音（可聽音樂）"
+          navVoiceBtn.textContent = nav.voiceMode === "tone" ? "播報：只響測速（可聽音樂）"
             : nav.voiceMode === "off" ? "播報：關" : "播報：語音";
         }
         navVoiceBtn.addEventListener("click", function () {
@@ -9229,7 +9230,7 @@
           writePref(VOICE_MODE_KEY, nav.voiceMode);
           syncVoiceBtn();
           voiceClear(true);
-          if (nav.voiceMode === "tone") { primeTone(); setTimeout(function () { playTone("info"); }, 250); }
+          if (nav.voiceMode === "tone") { primeTone(); setTimeout(function () { playTone("cam"); }, 250); }
           if (nav.voiceMode === "speech") speak("語音播報已開啟", true);
           saveNavState();
         });
@@ -9872,7 +9873,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.12";
+        var APP_VERSION = "2026-12-13.13";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
