@@ -3555,24 +3555,29 @@
           var bound = Math.min(all[0].estimateKm * 2.3,
                                all[0].estimateKm + 520);
           all = all.filter(function (p) { return p.estimateKm <= bound; });
-          var plans = [];
-          ["ccw", "cw"].forEach(function (dir) {
+          /* 只規劃估計較短的那個方向（不再順／逆時針都算，請求量少一半、快很多）；
+             另一方向留作備援：主方向三種模式全被擋下時才改算 */
+          function pickDir(dir) {
             var inDir = all.filter(function (p) { return p.direction === dir; });
-            if (!inDir.length) return;
-            plans.push(inDir[0]);
+            var out = [];
+            if (!inDir.length) return out;
+            out.push(inDir[0]);
             for (var i = 1; i < inDir.length; i++) {
               if (inDir[i].signature !== inDir[0].signature) {
-                plans.push(inDir[i]);
+                out.push(inDir[i]);
                 break;
               }
             }
-          });
-          plans.sort(function (a, b) { return a.estimateKm - b.estimateKm; });
-          plans.forEach(function (plan, i) {
-            plan.primary = i === 0;
-            plan.directionLabel = directionLabel(plan.direction);
-            plan.nodes = buildPlanNodes(plan, fromCity, toCity);
-          });
+            out.forEach(function (plan, i) {
+              plan.primary = i === 0;
+              plan.directionLabel = directionLabel(plan.direction);
+              plan.nodes = buildPlanNodes(plan, fromCity, toCity);
+            });
+            return out;
+          }
+          var mainDir = all[0].direction;
+          var plans = pickDir(mainDir);
+          plans.fallback = pickDir(mainDir === "cw" ? "ccw" : "cw");
           return plans;
         }
 
@@ -7512,7 +7517,7 @@
             '<div class="verdict-title">路線掃描確認中…</div>';
           renderRouteModeInfo();
           navStatusEl.textContent = (plans[0] && plans[0].direction === "local"
-            ? "市區路線規劃中，逐條掃描候選…" : "順／逆時針兩方向規劃三種路線中…") +
+            ? "市區路線規劃中，逐條掃描候選…" : "規劃最佳／快速道路／最短三種路線中…") +
             "（會再用道路等級複查，通常多 2～5 秒，最多約 15 秒）";
           /* 規劃進度與看門狗：顯示目前階段與秒數；超過 60 秒當失敗處理，
              可按重試（不會一直卡在「規劃中」） */
@@ -7556,14 +7561,24 @@
             nav.approxNote = approx.length
               ? approx.join("與") + "查不到確切位置，先以縣市中心近似，市區段請自行對照路名。"
               : "";
-            var planPoints = plans.map(function (plan) {
-              return { plan: plan,
-                       points: [coords[0]]
-                         .concat(plan.nodes.slice(1, -1))
-                         .concat([coords[1]]) };
-            });
+            function toPoints(list) {
+              return list.map(function (plan) {
+                return { plan: plan,
+                         points: [coords[0]]
+                           .concat(plan.nodes.slice(1, -1))
+                           .concat([coords[1]]) };
+              });
+            }
             nav.planStage = "向路線服務取得路線";
-            return fetchAllCandidates(planPoints);
+            return fetchAllCandidates(toPoints(plans)).then(function (c) {
+              /* 主方向三種都沒有安全路線，才改算另一方向 */
+              if (c && (c.best || c.express || c.shortest)) return c;
+              if (!plans.fallback || !plans.fallback.length || nav.key !== key) return c;
+              nav.planStage = "主方向全被擋下，改算另一方向";
+              return fetchAllCandidates(toPoints(plans.fallback)).then(function (c2) {
+                return (c2 && (c2.best || c2.express || c2.shortest)) ? c2 : c;
+              });
+            });
           }).then(function (candidates) {
             if (!candidates || nav.key !== key) return;
             nav.fetching = false;
@@ -9594,7 +9609,7 @@
             }
           });
           segSummary.textContent = fromCity.name + " → " + toCity.name +
-            "・環島走廊" + dirNames.join("／") + "比較・主方案" +
+            "・環島走廊" +
             primaryPlan.directionLabel + "經 " + primaryPlan.viaLabel;
 
           /* 整段路線的道路清單檢查（主方案走廊） */
@@ -9602,7 +9617,7 @@
           /* 走廊排定只是第一步：真正的「已確認全程無國道」要等
              程式內路線逐段掃描通過後由 applyPlannedRoute 顯示 */
           setVerdict("wait", "走廊已排定，路線掃描確認中…",
-            "程式沿環島走廊" + dirNames.join("與") + "兩方向都規劃再比較" +
+            "程式沿環島走廊較近的方向（" + dirNames.join("") + "）規劃三種路線" +
             "（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、" +
             "台2／台64），主方案為" + primaryPlan.directionLabel + "經 " +
             primaryPlan.viaLabel + "：" + wholeCheck.roads.join("、") +
@@ -9946,7 +9961,7 @@
           window.addEventListener("resize", syncBannerH);
           syncBannerH();
         })();
-        var APP_VERSION = "2026-12-13.17";
+        var APP_VERSION = "2026-12-13.18";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
