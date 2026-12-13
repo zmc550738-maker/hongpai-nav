@@ -5042,10 +5042,26 @@
 
         /* 解析一條 OSRM 路線：幾何、累計距離、轉彎步驟與安全掃描
            （路名含國道、雪隧、禁行機車高架等就記入 blocked） */
+        /* OSRM polyline6 解碼（比 GeoJSON 小很多，手機 4G 規劃快很多） */
+        function decodePolyline6(str) {
+          var out = [], idx = 0, lat = 0, lng = 0, len = str.length;
+          while (idx < len) {
+            var b, shift = 0, res = 0;
+            do { b = str.charCodeAt(idx++) - 63; res |= (b & 31) << shift; shift += 5; } while (b >= 32);
+            lat += (res & 1) ? ~(res >> 1) : (res >> 1);
+            shift = 0; res = 0;
+            do { b = str.charCodeAt(idx++) - 63; res |= (b & 31) << shift; shift += 5; } while (b >= 32);
+            lng += (res & 1) ? ~(res >> 1) : (res >> 1);
+            out.push({ lat: lat / 1e6, lng: lng / 1e6 });
+          }
+          return out;
+        }
         function parseOsrmRoute(r0) {
-          var latlngs = r0.geometry.coordinates.map(function (c) {
-            return { lat: c[1], lng: c[0] };
-          });
+          var latlngs = typeof r0.geometry === "string"
+            ? decodePolyline6(r0.geometry)
+            : r0.geometry.coordinates.map(function (c) {
+                return { lat: c[1], lng: c[0] };
+              });
           var cum = [0];
           for (var i = 1; i < latlngs.length; i++) {
             cum.push(cum[i - 1] + haversineKm(latlngs[i - 1], latlngs[i]) * 1000);
@@ -5113,7 +5129,7 @@
             return Math.round(bearingDeg(points[i - 1], points[i + 1])) + ",60";
           }).join(";");
           var url = "https://router.project-osrm.org/route/v1/driving/" + coords +
-                    "?overview=full&geometries=geojson&steps=true&alternatives=3&bearings=" + bearings;
+                    "?overview=full&geometries=polyline6&steps=true&alternatives=3&bearings=" + bearings;
           return fetchWithTimeout(url, 30000).then(function (r) {
             if (!r.ok) throw new Error("OSRM HTTP " + r.status);
             return r.json();
@@ -9930,7 +9946,7 @@
           window.addEventListener("resize", syncBannerH);
           syncBannerH();
         })();
-        var APP_VERSION = "2026-12-13.16";
+        var APP_VERSION = "2026-12-13.17";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
