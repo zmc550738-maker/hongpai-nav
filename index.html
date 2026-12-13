@@ -38,6 +38,8 @@
     />
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css"
+      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="" />
     <style>
       /* 配色原則（戶外強光可讀）：
          --red／--blue／--ok 是「文字色」，日間用深色、黑夜用亮色，
@@ -315,6 +317,13 @@
         margin-top: 14px;
       }
       .orient-label { font-weight: 700; font-size: 15px; }
+      .segmented.view-toggle button:disabled { opacity: 0.45; }
+      /* 向量地圖：標記與控制項配合主題 */
+      #navMap .maplibregl-marker { will-change: transform; }
+      #navMap .cam-marker-wrap, #pickMap .cam-marker-wrap { display: flex; align-items: center; justify-content: center; }
+      .maplibregl-popup-content { color: #111; font-size: 14px; line-height: 1.5; }
+      html[data-theme="night"] .maplibregl-ctrl-attrib { background: rgba(20,20,20,0.75); color: #ccc; }
+      html[data-theme="night"] .maplibregl-ctrl-attrib a { color: #9cc3ff; }
       .segmented.orient-toggle button,
       .segmented.theme-toggle button {
         display: inline-flex;
@@ -923,7 +932,13 @@
         height: 100vh; height: 100dvh; min-height: 0;
         margin: 0; border: 0; border-radius: 0;
       }
-      body.ride-mode .leaflet-control-zoom { display: none; }
+      body.ride-mode .leaflet-control-zoom,
+      body.ride-mode #navMap .maplibregl-ctrl-group { display: none; }
+      body.ride-mode #navMap .maplibregl-ctrl-bottom-right {
+        margin-bottom: calc(var(--ride-bottom-h) + var(--sa-bottom) + 4px);
+      }
+      :root[data-theme="night"] .maplibregl-ctrl-attrib.maplibregl-compact-show,
+      :root[data-theme="night"] .maplibregl-ctrl-attrib-button { background-color: rgba(16, 24, 32, 0.92); }
       /* 騎乘中省電精簡：精度圈不畫、比例尺移除（見 setRideScale），
          浮動元件改平面（不加陰影），定位精度只在不準時才顯示 */
       body.ride-mode .pos-accuracy { display: none; }
@@ -1049,6 +1064,7 @@
       body.ride-mode #navCamBtn,
       body.ride-mode #navRetryBtn,
       body.ride-mode #rideOrientRow,
+      body.ride-mode #rideViewRow,
       body.ride-mode #rideThemeRow,
       body.ride-mode #preCheck,
       body.ride-mode #bgLimit { display: none; }
@@ -1061,12 +1077,15 @@
         padding: 11px 13px; pointer-events: auto;
       }
       body.ride-mode.ride-menu-open #rideOrientRow,
+      body.ride-mode.ride-menu-open #rideViewRow,
       body.ride-mode.ride-menu-open #rideThemeRow {
         display: flex; margin-top: 12px; pointer-events: auto;
       }
       body.ride-mode.ride-menu-open #rideOrientRow .orient-toggle,
+      body.ride-mode.ride-menu-open #rideViewRow .theme-toggle,
       body.ride-mode.ride-menu-open #rideThemeRow .theme-toggle { flex: 1; }
       body.ride-mode.ride-menu-open #rideOrientRow .segmented.orient-toggle button,
+      body.ride-mode.ride-menu-open #rideViewRow .segmented.theme-toggle button,
       body.ride-mode.ride-menu-open #rideThemeRow .segmented.theme-toggle button {
         flex: 1; min-width: 0; min-height: 54px;
       }
@@ -1227,6 +1246,7 @@
           min-height: 48px; font-size: 15.5px;
         }
         body.ride-mode.ride-menu-open #rideOrientRow .segmented.orient-toggle button,
+        body.ride-mode.ride-menu-open #rideViewRow .segmented.theme-toggle button,
         body.ride-mode.ride-menu-open #rideThemeRow .segmented.theme-toggle button { min-height: 48px; }
         body.ride-mode #navFollowBtn[aria-pressed="false"] {
           left: max(var(--sa-left), 12px);
@@ -1415,6 +1435,7 @@
         min-height: 48px; font-size: 15.5px;
       }
       body.force-landscape.ride-mode.ride-menu-open #rideOrientRow .segmented.orient-toggle button,
+      body.force-landscape.ride-mode.ride-menu-open #rideViewRow .segmented.theme-toggle button,
       body.force-landscape.ride-mode.ride-menu-open #rideThemeRow .segmented.theme-toggle button { min-height: 48px; }
       body.force-landscape.ride-mode #navFollowBtn[aria-pressed="false"] {
         left: max(var(--sa-left), 12px);
@@ -1500,6 +1521,7 @@
       body:not(.ride-mode) #navVoiceBtn,
       body:not(.ride-mode) #navFollowBtn,
       body:not(.ride-mode) #rideOrientRow,
+      body:not(.ride-mode) #rideViewRow,
       body:not(.ride-mode) #rideThemeRow,
       body:not(.ride-mode) #bgLimit { display: none !important; }
       body:not(.ride-mode) #navToolControls { margin-top: 0; }
@@ -1726,6 +1748,13 @@
                 <button type="button" class="theme-btn" data-theme-mode="night" aria-pressed="false"><svg class="theme-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z"/></svg>黑夜</button>
                 </div>
               </div>
+              <div class="orient-row" id="rideViewRow">
+                <span class="orient-label">視角</span>
+                <div class="segmented theme-toggle view-toggle" role="group" aria-label="地圖視角">
+                <button type="button" class="view-btn" data-view="heading" aria-pressed="true">車頭朝上</button>
+                <button type="button" class="view-btn" data-view="3d" aria-pressed="true">3D</button>
+                </div>
+              </div>
               <div class="bg-limit" id="bgLimit" role="note">
                 <strong>背景執行限制（iPhone 網頁程式）：</strong>無法在背景、縮小或鎖屏時持續定位與語音播報。騎乘時請保持此畫面在前景、螢幕開啟（建議插電）。開始導航後會啟用螢幕常亮（Screen Wake Lock）防止自動熄滅；若切到其他 App、縮小或鎖屏，定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續、不需重新規劃。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。
                 <span class="wake-status" id="wakeLockStatus" role="status">螢幕常亮：按開始導航後自動啟用，防止螢幕自動熄滅</span>
@@ -1762,6 +1791,21 @@
             <button type="button" class="theme-btn" data-theme-mode="night" aria-pressed="false"><svg class="theme-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z"/></svg>黑夜</button>
           </div>
           <span class="locate-status" id="themeStatus" role="status"></span>
+        </div>
+        <div class="orient-row">
+          <span class="orient-label">地圖</span>
+          <div class="segmented theme-toggle engine-toggle" role="group" aria-label="地圖樣式">
+            <button type="button" class="engine-btn" data-engine="vector" aria-pressed="true">新版</button>
+            <button type="button" class="engine-btn" data-engine="classic" aria-pressed="false">經典（省電）</button>
+          </div>
+          <span class="locate-status" id="engineStatus" role="status"></span>
+        </div>
+        <div class="orient-row">
+          <span class="orient-label">導航視角</span>
+          <div class="segmented theme-toggle view-toggle" role="group" aria-label="導航視角">
+            <button type="button" class="view-btn" data-view="heading" aria-pressed="true">車頭朝上</button>
+            <button type="button" class="view-btn" data-view="3d" aria-pressed="true">3D</button>
+          </div>
         </div>
 
         <h3>測速照相提醒</h3>
@@ -1881,7 +1925,7 @@
         </ul>
       </section>
 
-      <footer>主要模式為程式內導航：依你選定起訖地點的地址自動判斷縣市，沿環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64）順／逆時針兩方向規劃比較，以座標經由點向 OSRM 公開服務取得整段路線，在頁面地圖（Leaflet＋OpenStreetMap）上一次導航到終點，不停站、不分段；可選最佳（看時間）、快速路線（優先快速道路走廊）或最短（看距離）三種路線，偏離時依目前模式自動重新規劃替代道路，三種都逐段通過禁行路段掃描，南迴改與蘇花改紅牌可走並標示。路線服務沒有回應或掃描不通過時不提供路線，也不改用其他地圖程式。真的無法確認安全時不提供路線並說明原因。地圖與路線資料 © OpenStreetMap contributors。</footer>
+      <footer>主要模式為程式內導航：依你選定起訖地點的地址自動判斷縣市，沿環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64）順／逆時針兩方向規劃比較，以座標經由點向 OSRM 公開服務取得整段路線，在頁面地圖（新版 MapLibre＋OpenFreeMap 向量地圖，可切換經典 Leaflet 圖磚）上一次導航到終點，不停站、不分段；可選最佳（看時間）、快速路線（優先快速道路走廊）或最短（看距離）三種路線，偏離時依目前模式自動重新規劃替代道路，三種都逐段通過禁行路段掃描，南迴改與蘇花改紅牌可走並標示。路線服務沒有回應或掃描不通過時不提供路線，也不改用其他地圖程式。真的無法確認安全時不提供路線並說明原因。地圖與路線資料 © OpenStreetMap contributors；新版地圖圖磚 OpenFreeMap © OpenMapTiles。</footer>
         </div>
       </details>
     </main>
@@ -1905,6 +1949,12 @@
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
       integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <!-- 新版向量地圖（車頭朝上、3D）：MapLibre GL＋OpenFreeMap 圖磚。
+         載入失敗或手機不支援 WebGL 時自動改用經典圖磚地圖。 -->
+    <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"
+      integrity="sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL" crossorigin=""></script>
+    <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/dist/leaflet-maplibre-gl.js"
+      integrity="sha384-tXYNKOHx4T02jMP7YYCtBxPIv1B5gaA5mcVPBzqMp6d7VzWzxJgI2aWF/nJLrQdS" crossorigin=""></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -1933,9 +1983,81 @@
             ? "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
             : "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
         }
+        /* ---------- 新版向量地圖（MapLibre GL＋OpenFreeMap） ----------
+           OpenFreeMap 免費、免 API key、無瀏覽量上限、可商用，
+           需標示「OpenFreeMap © OpenMapTiles Data from OpenStreetMap」
+           （由圖磚來源自動帶入右下角資訊）。日間 liberty、黑夜 dark。
+           中文字用手機內建字型繪製（localIdeographFontFamily）。
+           設定存 localStorage：地圖引擎 vector／classic、
+           車頭朝上、3D；不支援 WebGL 或程式庫載入失敗時一律用經典圖磚。 */
+        var MAP_ENGINE_KEY = "hongpai-map-engine";
+        var HEADING_UP_KEY = "hongpai-heading-up";
+        var VIEW_3D_KEY = "hongpai-view-3d";
+        var CJK_FONT_STACK = '"PingFang TC","Heiti TC","Noto Sans TC","Microsoft JhengHei",sans-serif';
+        function readPref(key, fallback) {
+          try {
+            var v = window.localStorage.getItem(key);
+            return v === null ? fallback : v;
+          } catch (e) { return fallback; }
+        }
+        function writePref(key, value) {
+          try { window.localStorage.setItem(key, value); } catch (e) { /* 存不了就只套用這次 */ }
+        }
+        var mapPrefs = {
+          engine: readPref(MAP_ENGINE_KEY, "vector") === "classic" ? "classic" : "vector",
+          headingUp: readPref(HEADING_UP_KEY, "1") === "1",
+          view3d: readPref(VIEW_3D_KEY, "1") === "1"
+        };
+        var webglOk = null;
+        function webglSupported() {
+          if (webglOk !== null) return webglOk;
+          try {
+            var c = document.createElement("canvas");
+            webglOk = !!(c.getContext && (c.getContext("webgl2") || c.getContext("webgl")));
+          } catch (e) { webglOk = false; }
+          return webglOk;
+        }
+        var vectorFailed = false;
+        function useVectorMap() {
+          return mapPrefs.engine === "vector" && !vectorFailed &&
+            typeof window.maplibregl !== "undefined" && webglSupported();
+        }
+        function styleUrlFor(theme) {
+          return "https://tiles.openfreemap.org/styles/" +
+            (theme === "night" ? "dark" : "liberty");
+        }
+        /* 去掉門牌與小地標：導航中全部 POI 都隱藏，選點地圖保留 POI
+           方便認地點、只隱藏門牌 */
+        function trimVectorStyle(glMap, hidePoi) {
+          var style;
+          try { style = glMap.getStyle(); } catch (e) { return; }
+          if (!style || !style.layers) return;
+          style.layers.forEach(function (layer) {
+            var id = layer.id || "";
+            if (/housenumber/i.test(id) || (hidePoi && /^poi|aerialway|^airport/i.test(id))) {
+              try { glMap.setLayoutProperty(id, "visibility", "none"); } catch (e) { /* 圖層不支援就略過 */ }
+            }
+          });
+        }
         /* 建立一組圖磚層：底圖＋（黑夜才加的）地名標籤層。
            回傳 [底圖層, 標籤層]，呼叫端存起來供主題切換用。 */
         function createTileLayers(map, extraOpts) {
+          if (useVectorMap() && L.maplibreGL) {
+            try {
+              var gl = L.maplibreGL({
+                style: styleUrlFor(currentTheme),
+                localIdeographFontFamily: CJK_FONT_STACK,
+                fadeDuration: 0
+              });
+              gl.addTo(map);
+              gl._isVector = true;
+              var inner = gl.getMaplibreMap();
+              if (inner) inner.on("style.load", function () { trimVectorStyle(inner, false); });
+              return [gl, null];
+            } catch (e) {
+              vectorFailed = true;
+            }
+          }
           var night = currentTheme === "night";
           var baseOpts = {
             maxZoom: 19,
@@ -1961,6 +2083,11 @@
            （兩者都在 tilePane，路線在 overlayPane 不受影響）。 */
         function applyTileTheme(map, base, labels) {
           if (!map || !base) return;
+          if (base._isVector) {
+            var inner = base.getMaplibreMap && base.getMaplibreMap();
+            if (inner) inner.setStyle(styleUrlFor(currentTheme));
+            return;
+          }
           var night = currentTheme === "night";
           base.options.maxNativeZoom = night ? 16 : 19;
           base.options.attribution =
@@ -2001,6 +2128,9 @@
           }
           if (typeof nav !== "undefined" && nav && nav.tileLayer) {
             applyTileTheme(nav.map, nav.tileLayer, nav.tileLabelLayer);
+          }
+          if (typeof nav !== "undefined" && nav && nav.gl) {
+            glApplyTheme();
           }
           if (typeof pickTileLayer !== "undefined" && pickTileLayer) {
             applyTileTheme(pickMap, pickTileLayer, pickTileLabelLayer);
@@ -3904,10 +4034,7 @@
             text = "前方" + fmtDist(Math.max(50, dist)) + kind +
                    "，速限" + cam.limit;
           }
-          if (cam.interval) text += "，請保持速限內行駛";
-          if (speedKmh != null && speedKmh > cam.limit) {
-            text += "，目前速度" + Math.round(speedKmh) + "，請減速";
-          }
+          if (speedKmh != null && speedKmh > cam.limit) text += "，請減速";
           return text;
         }
         /* CAMERA-ALERT-END */
@@ -4018,16 +4145,14 @@
             lastPos: nav.currentPos, lastWarnAt: 0
           };
           nav.zoneDone[z.key] = true;
-          speak("進入區間測速" + (nav.zone.estimated ? "" : "路段") +
-                "，速限" + z.limit + "，請全程保持速限內",
+          speak("進入區間測速，速限" + z.limit,
                 false, VP.CAM, "zone");
         }
         function endIntervalZone(silent) {
           var z = nav.zone;
           nav.zone = null;
           if (!z || silent) return;
-          speak(z.estimated ? "區間測速路段應已結束，請依現場標誌"
-                            : "區間測速結束", false, VP.CAM, "zone");
+          speak(z.estimated ? "區間測速應已結束" : "區間測速結束", false, VP.CAM, "zone");
         }
         /* 每次定位更新：累計區間內行駛距離與平均速度 */
         function updateIntervalZone(pos, fixDistM) {
@@ -4072,8 +4197,7 @@
           if (z.avg != null && z.avg > z.limit && z.traveled >= 300 &&
               nowMs - z.lastWarnAt > 60000) {
             z.lastWarnAt = nowMs;
-            speak("區間平均速度" + Math.round(z.avg) + "，超過速限" + z.limit +
-                  "，請減速", true, VP.OVER, "over");
+            speak("區間平均" + Math.round(z.avg) + "，請減速", true, VP.OVER, "over");
           }
         }
         function renderZoneBanner(speedKmh) {
@@ -4156,9 +4280,7 @@
           }
           if (over && !st.over && dist <= D.over) {
             st.over = true;
-            speak("注意超速，前方" + (cam.interval ? "區間測速" : "測速照相") +
-                  "，速限" + cam.limit + "，目前速度" +
-                  Math.round(speedKmh) + "，請減速", true, VP.OVER, "over");
+            speak("超速，前方測速，速限" + cam.limit + "，請減速", true, VP.OVER, "over");
           }
           /* 區間測速（估計模式）：通過資料座標點時進入區間 */
           var passD = Math.max(20, rideSpeedMs(speedKmh) * 1.5);
@@ -5116,8 +5238,362 @@
             el ? el.clientHeight : 0
           ].join(":");
         }
+        /* ---------- 導航地圖：向量引擎（車頭朝上、3D、平滑跟隨） ----------
+           nav.gl 是 MapLibre 地圖；nav.map 換成相容轉接層，原本用
+           Leaflet 寫的縮放、置中、fit 路線、手勢事件不必改。
+           只轉發使用者手勢觸發的事件（有 originalEvent），程式自己
+           移動視角不會被當成「手動拖動地圖」。 */
+        function toLngLat(c) {
+          if (Array.isArray(c)) return [c[1], c[0]];
+          return [c.lng, c.lat];
+        }
+        function angleDiff(a, b) {
+          return ((a - b + 540) % 360) - 180;
+        }
+        function glAdapter(m) {
+          var a = {
+            _gl: m, _loaded: true,
+            getZoom: function () { return m.getZoom(); },
+            setZoom: function (z) { m.jumpTo({ zoom: z }); return a; },
+            setView: function (c, z, o) {
+              var opt = { center: toLngLat(c) };
+              if (z != null) opt.zoom = z;
+              if (o && o.animate) {
+                opt.duration = (o.duration || 0.5) * 1000;
+                m.easeTo(opt);
+              } else {
+                m.jumpTo(opt);
+              }
+              return a;
+            },
+            fitBounds: function (b, o) {
+              var sw = b.getSouthWest(), ne = b.getNorthEast();
+              var pad = o && o.padding ? o.padding[0] : 20;
+              m.jumpTo({ bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+              m.fitBounds([[sw.lng, sw.lat], [ne.lng, ne.lat]],
+                          { padding: pad, duration: 0, maxZoom: 17 });
+              return a;
+            },
+            invalidateSize: function () { m.resize(); return a; },
+            getCenter: function () {
+              var c = m.getCenter();
+              return { lat: c.lat, lng: c.lng };
+            },
+            getSize: function () {
+              var el = m.getContainer();
+              return { x: el.clientWidth, y: el.clientHeight };
+            },
+            getContainer: function () { return m.getContainer(); },
+            on: function (evts, fn) {
+              evts.split(/\s+/).forEach(function (ev) {
+                if (!ev) return;
+                m.on(ev, function (e) { if (e && e.originalEvent) fn(e); });
+              });
+              return a;
+            },
+            hasLayer: function () { return false; },
+            removeControl: function (c) {
+              try { m.removeControl(c); } catch (e) { /* 已移除 */ }
+              return a;
+            },
+            remove: function () { m.remove(); }
+          };
+          return a;
+        }
+        var GL_ROUTE_SRC = "hp-route", GL_PTS_SRC = "hp-route-pts";
+        function glRouteColor() {
+          return currentTheme === "night" ? "#3f8fe0" : "#005ce6";
+        }
+        function glEmptyData() {
+          return {
+            line: { type: "FeatureCollection", features: [] },
+            pts: { type: "FeatureCollection", features: [] }
+          };
+        }
+        /* 樣式載入完成（style.load）才能加圖層；換主題時先標成未完成 */
+        function glStyleReady(m) {
+          return !!(m && m._hpStyleOk);
+        }
+        /* 路線畫在第一個文字標籤圖層之下：路名、地名仍壓在路線上 */
+        function glAddRouteLayers() {
+          var m = nav.gl;
+          if (!glStyleReady(m)) return;
+          var data = nav.glRouteData || glEmptyData();
+          if (m.getSource(GL_ROUTE_SRC)) return;
+          var before;
+          var layers = m.getStyle().layers;
+          for (var i = 0; i < layers.length; i++) {
+            if (layers[i].type === "symbol") { before = layers[i].id; break; }
+          }
+          m.addSource(GL_ROUTE_SRC, { type: "geojson", data: data.line });
+          m.addSource(GL_PTS_SRC, { type: "geojson", data: data.pts });
+          m.addLayer({
+            id: "hp-route-casing", type: "line", source: GL_ROUTE_SRC,
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: { "line-color": "#ffffff",
+                     "line-width": ["interpolate", ["linear"], ["zoom"], 7, 5, 13, 11, 17, 20, 20, 30] }
+          }, before);
+          m.addLayer({
+            id: "hp-route-line", type: "line", source: GL_ROUTE_SRC,
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: { "line-color": glRouteColor(),
+                     "line-width": ["interpolate", ["linear"], ["zoom"], 7, 3, 13, 7, 17, 13, 20, 20] }
+          }, before);
+          m.addLayer({
+            id: "hp-route-pts", type: "circle", source: GL_PTS_SRC,
+            paint: { "circle-radius": ["get", "r"], "circle-color": ["get", "fill"],
+                     "circle-stroke-color": ["get", "stroke"],
+                     "circle-stroke-width": ["get", "sw"],
+                     "circle-pitch-alignment": "map" }
+          });
+        }
+        function glSetRouteData(data) {
+          nav.glRouteData = data;
+          var m = nav.gl;
+          if (!glStyleReady(m)) return;
+          if (!m.getSource(GL_ROUTE_SRC)) { glAddRouteLayers(); return; }
+          m.getSource(GL_ROUTE_SRC).setData(data.line);
+          m.getSource(GL_PTS_SRC).setData(data.pts);
+          try { m.setPaintProperty("hp-route-line", "line-color", glRouteColor()); }
+          catch (e) { /* 圖層還沒建好 */ }
+        }
+        function glClearCamMarkers() {
+          (nav.glCamMarkers || []).forEach(function (mk) { mk.remove(); });
+          nav.glCamMarkers = [];
+        }
+        function glClearRoute() {
+          glClearCamMarkers();
+          glSetRouteData(glEmptyData());
+        }
+        function glPointFeature(lat, lng, r, fill, stroke, sw) {
+          return { type: "Feature",
+                   geometry: { type: "Point", coordinates: [lng, lat] },
+                   properties: { r: r, fill: fill, stroke: stroke, sw: sw } };
+        }
+        function glDrawRoute(pts, viaPts) {
+          var color = glRouteColor();
+          var features = viaPts.map(function (n) {
+            return glPointFeature(n.lat, n.lng, 3.5, "#ffffff", color, 2);
+          });
+          features.push(glPointFeature(pts[0][0], pts[0][1], 9, "#0f6b3e", "#ffffff", 3));
+          var last = pts[pts.length - 1];
+          features.push(glPointFeature(last[0], last[1], 9, "#b30d28", "#ffffff", 3));
+          glSetRouteData({
+            line: { type: "Feature", properties: {},
+                    geometry: { type: "LineString",
+                                coordinates: pts.map(function (p) { return [p[1], p[0]]; }) } },
+            pts: { type: "FeatureCollection", features: features }
+          });
+        }
+        function glAddCamMarker(cam, html, size, popupHtml) {
+          var el = document.createElement("div");
+          el.className = "cam-marker-wrap";
+          el.style.width = size[0] + "px";
+          el.style.height = size[1] + "px";
+          el.innerHTML = html;
+          var mk = new maplibregl.Marker({ element: el, anchor: "center" })
+            .setLngLat([cam.lng, cam.lat])
+            .setPopup(new maplibregl.Popup({ offset: 16, maxWidth: "280px" }).setHTML(popupHtml))
+            .addTo(nav.gl);
+          nav.glCamMarkers.push(mk);
+        }
+        /* 位置標記：向量地圖用貼地的標記，箭頭角度＝行進方向減地圖
+           旋轉角（車頭朝上時箭頭固定朝上） */
+        function makePosMarker(pos) {
+          if (nav.gl) {
+            var el = document.createElement("div");
+            el.style.width = "34px";
+            el.style.height = "34px";
+            el.innerHTML = '<div class="pos-marker"><div class="pos-arrow"></div></div>';
+            var mk = new maplibregl.Marker({ element: el, rotationAlignment: "map",
+                                             pitchAlignment: "map" })
+              .setLngLat([pos.lng, pos.lat]).addTo(nav.gl);
+            return {
+              setLatLng: function (ll) { mk.setLngLat([ll[1], ll[0]]); },
+              getElement: function () { return el; },
+              remove: function () { mk.remove(); }
+            };
+          }
+          return L.marker([pos.lat, pos.lng], {
+            icon: L.divIcon({ className: "",
+                              html: '<div class="pos-marker"><div class="pos-arrow"></div></div>',
+                              iconSize: [34, 34], iconAnchor: [17, 17] })
+          }).addTo(nav.map);
+        }
+        /* 精度圈：向量地圖不畫（騎乘中本來就不畫），留空物件 */
+        function makePosCircle(pos) {
+          if (nav.gl) {
+            return { setLatLng: function () {}, setRadius: function () {}, remove: function () {} };
+          }
+          return L.circle([pos.lat, pos.lng], {
+            radius: nav.lastAccuracy || 0, color: "#1a73e8", weight: 1, className: "pos-accuracy",
+            opacity: 0.35, fillColor: "#1a73e8", fillOpacity: 0.12
+          }).addTo(nav.map);
+        }
+        function glInitNavMap() {
+          var el = document.getElementById("navMap");
+          if (!el) return false;
+          var m;
+          try {
+            m = new maplibregl.Map({
+              container: el,
+              style: styleUrlFor(currentTheme),
+              center: [120.95, 23.75], zoom: 7,
+              localIdeographFontFamily: CJK_FONT_STACK,
+              fadeDuration: 0,
+              attributionControl: { compact: true },
+              dragRotate: false, pitchWithRotate: false, touchPitch: false,
+              keyboard: false, maxPitch: 60, renderWorldCopies: false
+            });
+          } catch (e) {
+            vectorFailed = true;
+            el.innerHTML = "";
+            return false;
+          }
+          try { m.touchZoomRotate.disableRotation(); } catch (e) { /* 舊版沒有 */ }
+          nav.gl = m;
+          nav.glCamMarkers = [];
+          nav.map = glAdapter(m);
+          nav.layerGroup = { clearLayers: glClearRoute };
+          nav.glNavControl = new maplibregl.NavigationControl({ showCompass: false });
+          m.addControl(nav.glNavControl, "top-left");
+          m.on("style.load", function () {
+            m._hpStyleOk = true;
+            trimVectorStyle(m, true);
+            glAddRouteLayers();
+          });
+          /* GPU 資源被系統收回且 4 秒內沒恢復：改用經典圖磚地圖，
+             導航不中斷 */
+          m.on("webglcontextlost", function () {
+            nav.glLostAt = Date.now();
+            setTimeout(function () {
+              if (nav.glLostAt && nav.gl === m) {
+                vectorFailed = true;
+                rebuildMap(false, true);
+                showOrientToast("新版地圖無法繪製，已改用經典地圖");
+              }
+            }, 4000);
+          });
+          m.on("webglcontextrestored", function () { nav.glLostAt = 0; });
+          glWatchStyle(m);
+          return true;
+        }
+        /* 樣式 10 秒內沒載入（沒網路、圖磚服務沒回應）：路線會畫不出來，
+           改用經典圖磚地圖，路線與導航照常 */
+        function glWatchStyle(m) {
+          if (nav.glStyleTimer) clearTimeout(nav.glStyleTimer);
+          nav.glStyleTimer = setTimeout(function () {
+            nav.glStyleTimer = 0;
+            if (nav.gl === m && !m._hpStyleOk) {
+              vectorFailed = true;
+              rebuildMap(!nav.navigating, true);
+              syncMapPrefButtons();
+              showOrientToast("新版地圖載入不了，已改用經典地圖");
+            }
+          }, 10000);
+        }
+        /* 主題切換：換向量底圖樣式，style.load 後把路線圖層加回 */
+        function glApplyTheme() {
+          if (!nav.gl) return;
+          nav.gl._hpStyleOk = false;
+          nav.gl.setStyle(styleUrlFor(currentTheme));
+          glWatchStyle(nav.gl);
+        }
+        /* 視角（車頭朝上／3D）只在騎乘導航跟隨時套用，預覽一律北朝上平面 */
+        function glViewActive() {
+          return !!(nav.gl && nav.navigating &&
+                    document.body.classList.contains("ride-mode"));
+        }
+        function glTargetBearing() {
+          return glViewActive() && mapPrefs.headingUp && nav.displayBearing != null
+            ? nav.displayBearing : 0;
+        }
+        function glTargetPitch() {
+          return glViewActive() && mapPrefs.view3d ? 50 : 0;
+        }
+        /* 立即把車頭朝上／3D 的變更套到地圖（平滑過去） */
+        function glApplyViewNow() {
+          if (!nav.gl) return;
+          if (mapPrefs.headingUp && nav.heading != null && nav.displayBearing == null) {
+            nav.displayBearing = nav.heading;
+          }
+          var opt = { bearing: glTargetBearing(), pitch: glTargetPitch(), duration: 600 };
+          nav.programmaticView = true;
+          nav.gl.easeTo(opt);
+          nav.lastFollowBearing = opt.bearing;
+          setTimeout(function () { nav.programmaticView = false; }, 700);
+        }
+        function syncMapPrefButtons() {
+          var vecAvail = typeof window.maplibregl !== "undefined" &&
+            webglSupported() && !vectorFailed;
+          var vecOn = useVectorMap();
+          document.querySelectorAll(".view-btn").forEach(function (btn) {
+            var heading = btn.getAttribute("data-view") === "heading";
+            var on = heading ? mapPrefs.headingUp : mapPrefs.view3d;
+            btn.setAttribute("aria-pressed", on && vecOn ? "true" : "false");
+            btn.textContent = heading ? (on ? "車頭朝上" : "北朝上") : (on ? "3D" : "2D");
+            btn.disabled = !vecOn;
+            btn.title = vecOn ? "" : "經典地圖只能北朝上平面顯示";
+          });
+          document.querySelectorAll(".engine-btn").forEach(function (btn) {
+            var e = btn.getAttribute("data-engine");
+            btn.setAttribute("aria-pressed",
+              (vecOn ? "vector" : "classic") === e ? "true" : "false");
+            if (e === "vector") btn.disabled = !vecAvail;
+          });
+          var st = document.getElementById("engineStatus");
+          if (st) {
+            st.textContent = !vecAvail
+              ? "這支手機或目前網路載入不了新版地圖，已用經典地圖"
+              : vecOn ? "新版：清楚的道路配色、可車頭朝上與 3D，較耗電"
+                      : "經典：圖磚地圖較省電，只能北朝上平面顯示";
+          }
+        }
+        /* 切換地圖樣式：導航地圖與選點地圖都換，導航中也不中斷 */
+        function switchMapEngine() {
+          if (nav.map) rebuildMap(!nav.navigating, true);
+          if (typeof pickMap !== "undefined" && pickMap && pickTileLayer) {
+            pickMap.removeLayer(pickTileLayer);
+            if (pickTileLabelLayer && pickMap.hasLayer(pickTileLabelLayer)) {
+              pickMap.removeLayer(pickTileLabelLayer);
+            }
+            var pt = createTileLayers(pickMap);
+            pickTileLayer = pt[0];
+            pickTileLabelLayer = pt[1];
+          }
+        }
+        document.querySelectorAll(".view-btn").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            if (btn.getAttribute("data-view") === "heading") {
+              mapPrefs.headingUp = !mapPrefs.headingUp;
+              writePref(HEADING_UP_KEY, mapPrefs.headingUp ? "1" : "0");
+            } else {
+              mapPrefs.view3d = !mapPrefs.view3d;
+              writePref(VIEW_3D_KEY, mapPrefs.view3d ? "1" : "0");
+            }
+            syncMapPrefButtons();
+            glApplyViewNow();
+          });
+        });
+        document.querySelectorAll(".engine-btn").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var e = btn.getAttribute("data-engine");
+            if (e === mapPrefs.engine && (e === "classic" || useVectorMap())) return;
+            mapPrefs.engine = e;
+            writePref(MAP_ENGINE_KEY, e);
+            if (e === "vector") vectorFailed = false;
+            syncMapPrefButtons();
+            switchMapEngine();
+            syncMapPrefButtons();
+          });
+        });
+        syncMapPrefButtons();
+
         function ensureMap() {
-          if (nav.map || typeof L === "undefined") return nav.map;
+          if (nav.map) return nav.map;
+          var glReady = useVectorMap() && glInitNavMap();
+          if (!glReady) {
+          if (typeof L === "undefined") return nav.map;
           /* 關掉淡入與縮放動畫：iOS WebView 在 rotate 容器內做
              translate3d／opacity 動畫時，圖磚可能停在透明或不重繪，
              整片地圖變黑；直接顯示最可靠，騎乘中也不需要動畫。 */
@@ -5142,6 +5618,7 @@
           nav.tileLayer = navTiles[0];
           nav.tileLabelLayer = navTiles[1];
           nav.layerGroup = L.layerGroup().addTo(nav.map);
+          }
           nav.scaleControl = null;
           setRideScale(document.body.classList.contains("ride-mode"));
           nav.map.on("dragstart", function () {
@@ -5183,21 +5660,14 @@
           if (!nav.map || !nav.currentPos || !nav.map._loaded) return;
           var pos = nav.displayPos || nav.currentPos;
           if (!nav.posMarker) {
-            nav.posMarker = L.marker([pos.lat, pos.lng], {
-              icon: L.divIcon({ className: "",
-                                html: '<div class="pos-marker"><div class="pos-arrow"></div></div>',
-                                iconSize: [34, 34], iconAnchor: [17, 17] })
-            }).addTo(nav.map);
+            nav.posMarker = makePosMarker(pos);
           } else {
             nav.posMarker.setLatLng([pos.lat, pos.lng]);
           }
           if (document.body.classList.contains("ride-mode")) {
             /* 騎乘中不畫精度圈 */
           } else if (!nav.posCircle) {
-            nav.posCircle = L.circle([pos.lat, pos.lng], {
-              radius: nav.lastAccuracy || 0, color: "#1a73e8", weight: 1, className: "pos-accuracy",
-              opacity: 0.35, fillColor: "#1a73e8", fillOpacity: 0.12
-            }).addTo(nav.map);
+            nav.posCircle = makePosCircle(pos);
           } else {
             nav.posCircle.setLatLng([pos.lat, pos.lng]);
             nav.posCircle.setRadius(nav.lastAccuracy || 0);
@@ -5263,7 +5733,7 @@
               applyMapView(center, zoom, refit);
               /* 尺寸安定後重畫一次路線，確保旋轉／全螢幕切換後
                  SVG 路線依新尺寸畫出來、不停留在舊尺寸的空白 */
-              if (nav.route) drawRoute(false);
+              if (nav.route && !nav.gl) drawRoute(false);
               restorePosMarker();
               if (ms === 500 && relayoutRedrawTiles && nav.tileLayer) {
                 relayoutRedrawTiles = false;
@@ -5284,10 +5754,16 @@
            pane transform，iOS WebView 可能因此整片不繪圖磚與路線
            （截圖的黑地圖）。重建讓 Leaflet 以旋轉後的新寬高重新量測、
            重新請求圖磚，再重畫路線與位置標記並還原視角。 */
-        function rebuildMap(refit) {
-          if (typeof L === "undefined" || !nav.map) return false;
+        function rebuildMap(refit, force) {
+          if (!nav.map) return false;
+          /* 向量地圖不必重建（重建要重新建立 GPU 資源），只重算尺寸 */
+          if (nav.gl && !force) {
+            scheduleMapRelayout(refit);
+            return true;
+          }
+          if (typeof L === "undefined" && !useVectorMap()) return false;
           var el = mapContainerEl();
-          if (!el || el.clientWidth < 10 || el.clientHeight < 10) {
+          if (!force && (!el || el.clientWidth < 10 || el.clientHeight < 10)) {
             /* 容器隱藏中先不重建，
                簽名保持舊的，切回顯示時 rebuildMapIfNeeded 會補做 */
             scheduleMapRelayout(refit);
@@ -5305,8 +5781,16 @@
           nav.tileLabelLayer = null;
           nav.posMarker = null;
           nav.posCircle = null;
+          if (nav.gl) glClearCamMarkers();
+          nav.gl = null;
+          nav.glRouteData = null;
+          nav.scaleControl = null;
           try { oldMap.remove(); } catch (e) { /* 已移除就算了 */ }
-          el.innerHTML = "";
+          if (el) {
+            el.innerHTML = "";
+            /* 換地圖引擎時清掉上一個引擎留在容器上的 class */
+            el.className = el.className.replace(/(^|\s)(leaflet|maplibregl)-\S+/g, "").trim();
+          }
           if (!ensureMap()) return false;
           if (nav.route) drawRoute(false);
           nav.map.invalidateSize({ pan: false });
@@ -5353,7 +5837,8 @@
         var orientToastTimer = null;
         var orientToastFadeTimer = null;
         /* 方向提示只出現約 2.8 秒就自動淡出消失，不擋地圖與路線 */
-        function showOrientToast(text) {
+        function showOrientToast(text, ms) {
+          ms = ms || 2750;
           orientToastEl.textContent = text;
           orientToastEl.hidden = false;
           orientToastEl.classList.remove("fading");
@@ -5361,11 +5846,11 @@
           if (orientToastFadeTimer) clearTimeout(orientToastFadeTimer);
           orientToastFadeTimer = setTimeout(function () {
             orientToastEl.classList.add("fading");
-          }, 2300);
+          }, ms - 450);
           orientToastTimer = setTimeout(function () {
             orientToastEl.hidden = true;
             orientToastEl.classList.remove("fading");
-          }, 2750);
+          }, ms);
         }
         function hideOrientHint() {
           orientToastEl.hidden = true;
@@ -5603,6 +6088,10 @@
           if (!pts || pts.length < 2) return;
           nav.layerGroup.clearLayers();
           var routeColor = currentTheme === "night" ? "#3f8fe0" : "#005ce6";
+          if (nav.gl) {
+            glDrawRoute(pts, nav.route.viaPoints ||
+              (nav.nodes ? nav.nodes.slice(1, -1) : []));
+          } else {
           /* 白外框＋藍線兩層 SVG polyline，日間黑夜都清楚 */
           L.polyline(pts, { color: "#ffffff", weight: 15, opacity: 1, lineCap: "round", lineJoin: "round", smoothFactor: 1.8, interactive: false }).addTo(nav.layerGroup);
           L.polyline(pts, { color: routeColor, weight: 9, opacity: 1, lineCap: "round", lineJoin: "round", smoothFactor: 1.8, interactive: false }).addTo(nav.layerGroup);
@@ -5618,6 +6107,7 @@
             .bindTooltip("起點").addTo(nav.layerGroup);
           L.circleMarker(pts[pts.length - 1], { radius: 9, color: "#fff", weight: 3, fillColor: "#b30d28", fillOpacity: 1 })
             .bindTooltip("終點").addTo(nav.layerGroup);
+          }
           /* 沿線測速照相點：白底紅框速限牌（區間測速紫底），
              點一下看地址／速限／拍攝方向；提醒關閉時不標示 */
           if (nav.camAlert) {
@@ -5630,14 +6120,19 @@
                 iconSize: cam.interval ? [72, 26] : [56, 26],
                 iconAnchor: cam.interval ? [36, 13] : [28, 13]
               });
-              L.marker([cam.lat, cam.lng], { icon: icon, keyboard: false })
-                .bindPopup('<div class="cam-popup"><b>' +
+              var popupHtml = '<div class="cam-popup"><b>' +
                   (cam.interval ? "區間測速" : "測速照相") +
                   "・速限 " + cam.limit + " km/h</b><br>" +
                   escapeHtml(cam.addr) + "<br>拍攝方向：" +
                   cameraDirLabel(cam.dir) +
                   (cam.interval ? "<br>區間測速請全程保持速限內（資料僅標示單點，起訖以現場標誌為準）" : "") +
-                  "</div>")
+                  "</div>";
+              if (nav.gl) {
+                glAddCamMarker(cam, icon.options.html, icon.options.iconSize, popupHtml);
+                return;
+              }
+              L.marker([cam.lat, cam.lng], { icon: icon, keyboard: false })
+                .bindPopup(popupHtml)
                 .addTo(nav.layerGroup);
             });
           }
@@ -6052,9 +6547,9 @@
         }
         function dangerVoiceText() {
           if (nav.danger.kind === "replan") {
-            return "警告，重新規劃的路線含禁行路段，不要跟隨。已保留原路線，請回到原路線，或靠邊停車確認。";
+            return "警告，新路線含禁行路段，不要跟隨，請回到原路線。";
           }
-          return "警告，您已誤上國道，請立即駛離國道以免發生危險。保持冷靜，靠右行駛，由最近交流道駛離，切勿停車或逆向。";
+          return "警告，您已誤上國道。靠右行駛，由最近交流道駛離，切勿停車或逆向。";
         }
         function startDangerVoiceRepeat() {
           stopDangerVoiceRepeat();
@@ -6123,7 +6618,7 @@
           nav.offFixes = 0;
           showNavAlert("<strong>✅ 已離開國道／禁行路段。</strong>" +
             "正在自動重新規劃合法路線，請依新指示騎乘。", "ok");
-          speakDanger("已離開國道，正在重新規劃合法路線，請保持冷靜，依指示騎乘。");
+          speakDanger("已離開國道，正在重新規劃路線。");
           if (!nav.arrived && nav.navigating) {
             setTimeout(function () { autoReplan(true); }, 600);
           }
@@ -6233,6 +6728,7 @@
           if (!nav.map) return;
           nav.manualZoomUntil = 0;
           nav.lastZoomAt = Date.now();
+          nav.glZoomTarget = null;
           if (nav.follow && nav.currentPos) {
             followView(nav.displayPos || nav.currentPos,
                        autoZoom(nav.speedKmh, nav.latestDistToNext), false);
@@ -6252,7 +6748,12 @@
             nav.map.removeControl(nav.scaleControl);
             nav.scaleControl = null;
           } else if (!ride && !nav.scaleControl) {
-            nav.scaleControl = L.control.scale({ imperial: false, position: "bottomleft" }).addTo(nav.map);
+            if (nav.gl) {
+              nav.scaleControl = new maplibregl.ScaleControl({ unit: "metric" });
+              nav.gl.addControl(nav.scaleControl, "bottom-left");
+            } else {
+              nav.scaleControl = L.control.scale({ imperial: false, position: "bottomleft" }).addTo(nav.map);
+            }
           }
         }
 
@@ -6299,6 +6800,26 @@
           /* 橫式可視高度小，位置稍微上移一點，避免貼著底部資訊列 */
           var targetY = topH + visibleH * (landscape ? 0.64 : 0.68);
           var dy = targetY - size.y / 2;
+          if (nav.gl) {
+            /* 向量地圖：用 padding 把位置放在可視區下方，同時套用
+               車頭朝上的旋轉角與 3D 傾斜；動畫用 easeTo，其餘直接跳 */
+            var opt = {
+              center: [pos.lng, pos.lat], zoom: zoom,
+              bearing: glTargetBearing(), pitch: glTargetPitch(),
+              padding: { top: Math.max(0, 2 * dy), bottom: Math.max(0, -2 * dy),
+                         left: 0, right: 0 }
+            };
+            nav.programmaticView = true;
+            if (animate) {
+              opt.duration = 500;
+              nav.gl.easeTo(opt);
+            } else {
+              nav.gl.jumpTo(opt);
+            }
+            nav.lastFollowBearing = opt.bearing;
+            setTimeout(function () { nav.programmaticView = false; }, animate ? 650 : 80);
+            return;
+          }
           var centerPoint = nav.map.project([pos.lat, pos.lng], zoom).subtract([0, dy]);
           var center = nav.map.unproject(centerPoint, zoom);
           nav.programmaticView = true;
@@ -6357,7 +6878,7 @@
           }
         }
         function preloadTilesAhead() {
-          if (!nav.route || typeof L === "undefined") return;
+          if (!nav.route || typeof L === "undefined" || nav.gl) return;
           var conn = navigator.connection;
           if (conn && (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || ""))) return;
           var nowMs = Date.now();
@@ -6460,11 +6981,7 @@
           if (!ensureMap() || !nav.displayPos) return;
           var pos = nav.displayPos;
           if (!nav.posMarker) {
-            nav.posMarker = L.marker([pos.lat, pos.lng], {
-              icon: L.divIcon({ className: "",
-                                html: '<div class="pos-marker"><div class="pos-arrow"></div></div>',
-                                iconSize: [34, 34], iconAnchor: [17, 17] })
-            }).addTo(nav.map);
+            nav.posMarker = makePosMarker(pos);
             nav.lastMarkerPos = { lat: pos.lat, lng: pos.lng };
           } else if (!nav.lastMarkerPos ||
                      haversineKm(nav.lastMarkerPos, pos) * 1000 > 0.3) {
@@ -6474,10 +6991,7 @@
           if (document.body.classList.contains("ride-mode")) {
             /* 騎乘中不畫精度圈（省一條 SVG 路徑的重算） */
           } else if (!nav.posCircle) {
-            nav.posCircle = L.circle([pos.lat, pos.lng], {
-              radius: nav.lastAccuracy || 0, color: "#1a73e8", weight: 1, className: "pos-accuracy",
-              opacity: 0.35, fillColor: "#1a73e8", fillOpacity: 0.12
-            }).addTo(nav.map);
+            nav.posCircle = makePosCircle(pos);
             nav.lastCirclePos = { lat: pos.lat, lng: pos.lng };
             nav.lastCircleAt = nowMs;
           } else if (nowMs - nav.lastCircleAt > 600 &&
@@ -6503,6 +7017,40 @@
             ? nav.map.getZoom()
             : autoZoom(nav.speedKmh, nav.latestDistToNext);
           var curZoom = nav.map.getZoom() || 16;
+          if (nav.gl) {
+            /* 向量地圖：縮放與旋轉都逐格平滑趨近，每格用 jumpTo 一次
+               更新位置／角度／傾斜／縮放；幀率依省電模式限制
+               （巡航約 5fps、一般約 15fps、接近轉彎約 30fps） */
+            if (nav.glZoomTarget == null || Date.now() < nav.manualZoomUntil) {
+              nav.glZoomTarget = Date.now() < nav.manualZoomUntil ? curZoom : desiredZoom;
+            } else if (desiredZoom !== nav.glZoomTarget &&
+                       Date.now() - nav.lastZoomAt > 5000) {
+              nav.glZoomTarget = desiredZoom;
+              nav.lastZoomAt = Date.now();
+            }
+            var zDiff = nav.glZoomTarget - curZoom;
+            var zNext = curZoom;
+            nav.glZooming = Math.abs(zDiff) > 0.01;
+            if (nav.glZooming) {
+              zNext = curZoom + zDiff * Math.min(1, (nav.lastDt || 16) / 900);
+            } else {
+              zNext = nav.glZoomTarget;
+            }
+            var glInterval = nav.powerMode === "cruise" ? 200
+                           : nav.powerMode === "near" ? 33 : 66;
+            var glMoved = nav.lastFollowPos
+              ? haversineKm(nav.lastFollowPos, pos) * 1000 : 999;
+            var bearingDue = Math.abs(angleDiff(glTargetBearing(),
+                                                nav.lastFollowBearing || 0)) > 0.6;
+            var pitchDue = Math.abs(nav.gl.getPitch() - glTargetPitch()) > 0.5;
+            if ((nav.glZooming || bearingDue || pitchDue || glMoved > 1) &&
+                (forceFollow || nowMs - nav.lastFollowAt >= glInterval)) {
+              followView(pos, zNext, false);
+              nav.lastFollowAt = nowMs;
+              nav.lastFollowPos = { lat: pos.lat, lng: pos.lng };
+            }
+            return;
+          }
           var zoomDue = desiredZoom !== curZoom &&
                         Date.now() - nav.lastZoomAt > 5000;
           var interval = nav.powerMode === "cruise" ? 900
@@ -6557,8 +7105,23 @@
           var dt = nav.lastTickAt
             ? Math.min(1000, Math.max(1, nowMs - nav.lastTickAt)) : 16;
           nav.lastTickAt = nowMs;
+          nav.lastDt = dt;
           flushPendingRender();
           var settled = true;
+          /* 車頭朝上：顯示角度平滑追行進方向（停車時 heading 不更新，
+             角度就停住不動畫） */
+          if (nav.gl && mapPrefs.headingUp && nav.heading != null) {
+            if (nav.displayBearing == null) nav.displayBearing = nav.heading;
+            var bDiff = angleDiff(nav.heading, nav.displayBearing);
+            if (Math.abs(bDiff) > 0.5) {
+              settled = false;
+              var bTau = nav.powerMode === "cruise" ? 1100 : 450;
+              nav.displayBearing = (nav.displayBearing +
+                bDiff * (1 - Math.exp(-dt / bTau)) + 360) % 360;
+            } else {
+              nav.displayBearing = nav.heading;
+            }
+          }
           if (nav.currentPos) {
             if (!nav.displayPos) {
               nav.displayPos = { lat: nav.currentPos.lat, lng: nav.currentPos.lng };
@@ -6576,11 +7139,16 @@
               nav.displayPos.lng = nav.currentPos.lng;
             }
             updateMarkerAndMap(nowMs, settled);
+            if (nav.gl && nav.follow && (nav.glZooming ||
+                Math.abs(nav.gl.getPitch() - glTargetPitch()) > 0.5)) {
+              settled = false;
+            }
           }
           if (!settled) {
             /* 巡航約 3fps、一般約 20fps、接近轉彎全速，省電又順暢 */
-            scheduleSmooth(nav.powerMode === "cruise" ? 320
-                         : nav.powerMode === "near" ? 0 : 50);
+            scheduleSmooth(nav.gl
+              ? (nav.powerMode === "cruise" ? 200 : nav.powerMode === "near" ? 0 : 66)
+              : (nav.powerMode === "cruise" ? 320 : nav.powerMode === "near" ? 0 : 50));
           } else {
             nav.lastTickAt = 0;
           }
@@ -6739,7 +7307,7 @@
               "，正在自動重新規劃替代道路…</strong>不用操作手機，繼續依語音與畫面指示騎乘；若覺得指示不對，先靠邊停車確認。", false);
             if (!nav.offAnnounced) {
               nav.offAnnounced = true;
-              speak("已偏離路線，正在自動重新規劃", true, VP.TURN, "turn");
+              speak("已偏離路線，重新規劃中", true, VP.TURN, "turn");
             }
             autoReplan(false);
           } else if (nav.offRoute && !nav.replanBusy && nav.offSince &&
@@ -6953,9 +7521,7 @@
           if (awayMs >= 3000 || nav.resumeAnnouncePending) {
             showOrientToast("已回到前景：自動接續原路線與進度，不需重新規劃。請保持此畫面在前景、螢幕開啟");
             var next = nextStepAt(nav.lastS);
-            var remaining = nav.route
-              ? Math.max(0, nav.route.distance - nav.lastS) : 0;
-            speak("已接續導航，剩餘" + fmtDist(remaining) +
+            speak("已接續導航" +
                   (next && next.step.type !== "arrive"
                     ? "。前方" + fmtDist(next.dist) + "，" + next.step.instruction
                     : ""), true);
@@ -7148,10 +7714,9 @@
             }
           }
           if (resuming) {
-            speak("已自動接續導航，" + routeModeLabel() + "，剩餘" +
-                  fmtDist(remaining0) + "，約" + fmtDuration(remainSec0) + "。" +
-                  (next0 ? next0.step.instruction : "") +
-                  "。請保持此畫面在前景、螢幕開啟，背景或鎖屏會暫停定位與語音。", true);
+            speak("已接續導航，剩餘" + fmtDist(remaining0) +
+                  (next0 && next0.step.type !== "arrive"
+                    ? "。前方" + fmtDist(next0.dist) + "，" + next0.step.instruction : ""), true);
             if (resumeState.autoRestored) {
               /* 自動還原沒有使用者手勢，iOS 可能擋語音：
                  點一下畫面就重新啟用語音與螢幕常亮 */
@@ -7165,8 +7730,7 @@
                   try { window.speechSynthesis.resume(); } catch (e) { /* 忽略 */ }
                 }
                 var next = nextStepAt(nav.lastS);
-                speak("語音已啟用，剩餘" +
-                      fmtDist(Math.max(0, nav.route.distance - nav.lastS)) +
+                speak("語音已啟用" +
                       (next && next.step.type !== "arrive"
                         ? "。前方" + fmtDist(next.dist) + "，" + next.step.instruction
                         : ""), true);
@@ -7174,17 +7738,19 @@
             }
           } else {
             var first = nav.route.steps[0];
-            speak("開始導航，已確認全程無國道。" + routeModeLabel() + "，全程" + fmtDist(nav.route.distance) +
-                  (nav.camAlert ? "，沿線測速照相共" + camerasAlongRoute(nav.route).length + "支，約20秒前會提醒" : "") + "，約" +
-                  fmtDuration(nav.route.duration) + "。" + (first ? first.instruction : "") +
-                  "。請保持此畫面在前景、螢幕開啟，背景或鎖屏會暫停定位與語音。", true);
+            /* 開始只播重點；細節（模式、時間、測速支數、前景提醒）放畫面 */
+            var firstText = first ? first.instruction.replace(/^出發，?/, "") : "";
+            speak("開始導航，全程無國道，" + fmtDist(nav.route.distance) +
+                  (firstText ? "。" + firstText : ""), true);
           }
           startWatch();
           preloadTilesAhead();
           if (!resuming) {
-            showOrientToast(nav.battery && nav.battery.charging
-              ? "導航開始：已插電，確認神盾已在背景提醒測速"
-              : "導航開始：建議插電，並確認神盾已在背景提醒測速");
+            showOrientToast(routeModeLabel() + "，約 " + fmtDuration(nav.route.duration) +
+              (nav.camAlert ? "，沿線測速 " + camerasAlongRoute(nav.route).length + " 支" : "") +
+              "。請保持此畫面在前景、螢幕開啟" +
+              (nav.battery && nav.battery.charging ? "" : "，建議插電") +
+              "，並確認神盾已開啟", 7000);
           }
           saveNavState();
         }
@@ -7196,6 +7762,14 @@
           nav.danger.failCount = 0;
           if (detectBadgeEl) detectBadgeEl.hidden = true;
           nav.navigating = false;
+          nav.displayBearing = null;
+          nav.glZoomTarget = null;
+          if (nav.gl) {
+            /* 回到預覽：北朝上、平面、清掉跟隨用的位移 */
+            nav.gl.easeTo({ bearing: 0, pitch: 0, duration: 400,
+                            padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+            nav.lastFollowBearing = 0;
+          }
           nav.backgroundedAt = 0;
           nav.resumeAnnouncePending = false;
           nav.posErrorShown = false;
@@ -7410,7 +7984,7 @@
               replanFailed("<strong>✕ 重新規劃的替代路線含禁行路段，不要跟隨：</strong>" +
                 picked.blockedNames.map(escapeHtml).join("、") +
                 "，已擋下，保留原路線。請回到原路線，或先靠邊停車確認自己不在國道或禁行高架上；若已誤入，靠右由最近交流道駛離。",
-                "重新規劃的路線含禁行路段，不要跟隨，已保留原路線，請回到原路線",
+                "新路線含禁行路段，請回到原路線",
                 picked.blockedNames);
               return;
             }
@@ -7451,16 +8025,15 @@
             navStatusEl.innerHTML = "<strong>已重新規劃路線（" + routeModeLabel() + "）：剩餘 " +
               fmtDist(route.distance) + "，約 " + fmtDuration(route.duration) +
               "</strong>，已通過禁行路段掃描，一次導航到終點。";
-            speak("已重新規劃路線，剩餘" + fmtDist(route.distance) + "，約" +
-                  fmtDuration(route.duration) + "。" +
-                  (route.steps[0] ? route.steps[0].instruction : ""), true);
+            speak("已重新規劃路線" +
+                  (route.steps[0] ? "。" + route.steps[0].instruction.replace(/^出發，?/, "") : ""), true);
             /* 新路線也要保存，切背景回來接續的是替代道路 */
             saveNavState();
           }).catch(function (err) {
             replanFailed("<strong>自動重新規劃失敗</strong>（" +
               (err && err.message ? err.message : "網路錯誤") +
               "），保留原路線。請回到原路線，或停車確認網路後按「手動重新規劃路線」。",
-              "重新規劃失敗，已保留原路線，請回到原路線");
+              "重新規劃失敗，請回到原路線");
           });
         }
         navReplanBtn.addEventListener("click", function () { autoReplan(true); });

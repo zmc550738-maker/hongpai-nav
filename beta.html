@@ -4034,10 +4034,7 @@
             text = "前方" + fmtDist(Math.max(50, dist)) + kind +
                    "，速限" + cam.limit;
           }
-          if (cam.interval) text += "，請保持速限內行駛";
-          if (speedKmh != null && speedKmh > cam.limit) {
-            text += "，目前速度" + Math.round(speedKmh) + "，請減速";
-          }
+          if (speedKmh != null && speedKmh > cam.limit) text += "，請減速";
           return text;
         }
         /* CAMERA-ALERT-END */
@@ -4148,16 +4145,14 @@
             lastPos: nav.currentPos, lastWarnAt: 0
           };
           nav.zoneDone[z.key] = true;
-          speak("進入區間測速" + (nav.zone.estimated ? "" : "路段") +
-                "，速限" + z.limit + "，請全程保持速限內",
+          speak("進入區間測速，速限" + z.limit,
                 false, VP.CAM, "zone");
         }
         function endIntervalZone(silent) {
           var z = nav.zone;
           nav.zone = null;
           if (!z || silent) return;
-          speak(z.estimated ? "區間測速路段應已結束，請依現場標誌"
-                            : "區間測速結束", false, VP.CAM, "zone");
+          speak(z.estimated ? "區間測速應已結束" : "區間測速結束", false, VP.CAM, "zone");
         }
         /* 每次定位更新：累計區間內行駛距離與平均速度 */
         function updateIntervalZone(pos, fixDistM) {
@@ -4202,8 +4197,7 @@
           if (z.avg != null && z.avg > z.limit && z.traveled >= 300 &&
               nowMs - z.lastWarnAt > 60000) {
             z.lastWarnAt = nowMs;
-            speak("區間平均速度" + Math.round(z.avg) + "，超過速限" + z.limit +
-                  "，請減速", true, VP.OVER, "over");
+            speak("區間平均" + Math.round(z.avg) + "，請減速", true, VP.OVER, "over");
           }
         }
         function renderZoneBanner(speedKmh) {
@@ -4286,9 +4280,7 @@
           }
           if (over && !st.over && dist <= D.over) {
             st.over = true;
-            speak("注意超速，前方" + (cam.interval ? "區間測速" : "測速照相") +
-                  "，速限" + cam.limit + "，目前速度" +
-                  Math.round(speedKmh) + "，請減速", true, VP.OVER, "over");
+            speak("超速，前方測速，速限" + cam.limit + "，請減速", true, VP.OVER, "over");
           }
           /* 區間測速（估計模式）：通過資料座標點時進入區間 */
           var passD = Math.max(20, rideSpeedMs(speedKmh) * 1.5);
@@ -5845,7 +5837,8 @@
         var orientToastTimer = null;
         var orientToastFadeTimer = null;
         /* 方向提示只出現約 2.8 秒就自動淡出消失，不擋地圖與路線 */
-        function showOrientToast(text) {
+        function showOrientToast(text, ms) {
+          ms = ms || 2750;
           orientToastEl.textContent = text;
           orientToastEl.hidden = false;
           orientToastEl.classList.remove("fading");
@@ -5853,11 +5846,11 @@
           if (orientToastFadeTimer) clearTimeout(orientToastFadeTimer);
           orientToastFadeTimer = setTimeout(function () {
             orientToastEl.classList.add("fading");
-          }, 2300);
+          }, ms - 450);
           orientToastTimer = setTimeout(function () {
             orientToastEl.hidden = true;
             orientToastEl.classList.remove("fading");
-          }, 2750);
+          }, ms);
         }
         function hideOrientHint() {
           orientToastEl.hidden = true;
@@ -6554,9 +6547,9 @@
         }
         function dangerVoiceText() {
           if (nav.danger.kind === "replan") {
-            return "警告，重新規劃的路線含禁行路段，不要跟隨。已保留原路線，請回到原路線，或靠邊停車確認。";
+            return "警告，新路線含禁行路段，不要跟隨，請回到原路線。";
           }
-          return "警告，您已誤上國道，請立即駛離國道以免發生危險。保持冷靜，靠右行駛，由最近交流道駛離，切勿停車或逆向。";
+          return "警告，您已誤上國道。靠右行駛，由最近交流道駛離，切勿停車或逆向。";
         }
         function startDangerVoiceRepeat() {
           stopDangerVoiceRepeat();
@@ -6625,7 +6618,7 @@
           nav.offFixes = 0;
           showNavAlert("<strong>✅ 已離開國道／禁行路段。</strong>" +
             "正在自動重新規劃合法路線，請依新指示騎乘。", "ok");
-          speakDanger("已離開國道，正在重新規劃合法路線，請保持冷靜，依指示騎乘。");
+          speakDanger("已離開國道，正在重新規劃路線。");
           if (!nav.arrived && nav.navigating) {
             setTimeout(function () { autoReplan(true); }, 600);
           }
@@ -7314,7 +7307,7 @@
               "，正在自動重新規劃替代道路…</strong>不用操作手機，繼續依語音與畫面指示騎乘；若覺得指示不對，先靠邊停車確認。", false);
             if (!nav.offAnnounced) {
               nav.offAnnounced = true;
-              speak("已偏離路線，正在自動重新規劃", true, VP.TURN, "turn");
+              speak("已偏離路線，重新規劃中", true, VP.TURN, "turn");
             }
             autoReplan(false);
           } else if (nav.offRoute && !nav.replanBusy && nav.offSince &&
@@ -7528,9 +7521,7 @@
           if (awayMs >= 3000 || nav.resumeAnnouncePending) {
             showOrientToast("已回到前景：自動接續原路線與進度，不需重新規劃。請保持此畫面在前景、螢幕開啟");
             var next = nextStepAt(nav.lastS);
-            var remaining = nav.route
-              ? Math.max(0, nav.route.distance - nav.lastS) : 0;
-            speak("已接續導航，剩餘" + fmtDist(remaining) +
+            speak("已接續導航" +
                   (next && next.step.type !== "arrive"
                     ? "。前方" + fmtDist(next.dist) + "，" + next.step.instruction
                     : ""), true);
@@ -7723,10 +7714,9 @@
             }
           }
           if (resuming) {
-            speak("已自動接續導航，" + routeModeLabel() + "，剩餘" +
-                  fmtDist(remaining0) + "，約" + fmtDuration(remainSec0) + "。" +
-                  (next0 ? next0.step.instruction : "") +
-                  "。請保持此畫面在前景、螢幕開啟，背景或鎖屏會暫停定位與語音。", true);
+            speak("已接續導航，剩餘" + fmtDist(remaining0) +
+                  (next0 && next0.step.type !== "arrive"
+                    ? "。前方" + fmtDist(next0.dist) + "，" + next0.step.instruction : ""), true);
             if (resumeState.autoRestored) {
               /* 自動還原沒有使用者手勢，iOS 可能擋語音：
                  點一下畫面就重新啟用語音與螢幕常亮 */
@@ -7740,8 +7730,7 @@
                   try { window.speechSynthesis.resume(); } catch (e) { /* 忽略 */ }
                 }
                 var next = nextStepAt(nav.lastS);
-                speak("語音已啟用，剩餘" +
-                      fmtDist(Math.max(0, nav.route.distance - nav.lastS)) +
+                speak("語音已啟用" +
                       (next && next.step.type !== "arrive"
                         ? "。前方" + fmtDist(next.dist) + "，" + next.step.instruction
                         : ""), true);
@@ -7749,17 +7738,19 @@
             }
           } else {
             var first = nav.route.steps[0];
-            speak("開始導航，已確認全程無國道。" + routeModeLabel() + "，全程" + fmtDist(nav.route.distance) +
-                  (nav.camAlert ? "，沿線測速照相共" + camerasAlongRoute(nav.route).length + "支，約20秒前會提醒" : "") + "，約" +
-                  fmtDuration(nav.route.duration) + "。" + (first ? first.instruction : "") +
-                  "。請保持此畫面在前景、螢幕開啟，背景或鎖屏會暫停定位與語音。", true);
+            /* 開始只播重點；細節（模式、時間、測速支數、前景提醒）放畫面 */
+            var firstText = first ? first.instruction.replace(/^出發，?/, "") : "";
+            speak("開始導航，全程無國道，" + fmtDist(nav.route.distance) +
+                  (firstText ? "。" + firstText : ""), true);
           }
           startWatch();
           preloadTilesAhead();
           if (!resuming) {
-            showOrientToast(nav.battery && nav.battery.charging
-              ? "導航開始：已插電，確認神盾已在背景提醒測速"
-              : "導航開始：建議插電，並確認神盾已在背景提醒測速");
+            showOrientToast(routeModeLabel() + "，約 " + fmtDuration(nav.route.duration) +
+              (nav.camAlert ? "，沿線測速 " + camerasAlongRoute(nav.route).length + " 支" : "") +
+              "。請保持此畫面在前景、螢幕開啟" +
+              (nav.battery && nav.battery.charging ? "" : "，建議插電") +
+              "，並確認神盾已開啟", 7000);
           }
           saveNavState();
         }
@@ -7993,7 +7984,7 @@
               replanFailed("<strong>✕ 重新規劃的替代路線含禁行路段，不要跟隨：</strong>" +
                 picked.blockedNames.map(escapeHtml).join("、") +
                 "，已擋下，保留原路線。請回到原路線，或先靠邊停車確認自己不在國道或禁行高架上；若已誤入，靠右由最近交流道駛離。",
-                "重新規劃的路線含禁行路段，不要跟隨，已保留原路線，請回到原路線",
+                "新路線含禁行路段，請回到原路線",
                 picked.blockedNames);
               return;
             }
@@ -8034,16 +8025,15 @@
             navStatusEl.innerHTML = "<strong>已重新規劃路線（" + routeModeLabel() + "）：剩餘 " +
               fmtDist(route.distance) + "，約 " + fmtDuration(route.duration) +
               "</strong>，已通過禁行路段掃描，一次導航到終點。";
-            speak("已重新規劃路線，剩餘" + fmtDist(route.distance) + "，約" +
-                  fmtDuration(route.duration) + "。" +
-                  (route.steps[0] ? route.steps[0].instruction : ""), true);
+            speak("已重新規劃路線" +
+                  (route.steps[0] ? "。" + route.steps[0].instruction.replace(/^出發，?/, "") : ""), true);
             /* 新路線也要保存，切背景回來接續的是替代道路 */
             saveNavState();
           }).catch(function (err) {
             replanFailed("<strong>自動重新規劃失敗</strong>（" +
               (err && err.message ? err.message : "網路錯誤") +
               "），保留原路線。請回到原路線，或停車確認網路後按「手動重新規劃路線」。",
-              "重新規劃失敗，已保留原路線，請回到原路線");
+              "重新規劃失敗，請回到原路線");
           });
         }
         navReplanBtn.addEventListener("click", function () { autoReplan(true); });
