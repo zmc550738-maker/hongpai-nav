@@ -6124,14 +6124,26 @@
               return r.duration + 0.015 * r.distance +
                      (r.qualitySec || 0);
             }
-            return safe.slice().sort(function (a, b) {
+            /* 保證接近最快：只在比最快慢 5 分鐘/3% 內的候選中評分，
+               明顯更快的其他模式路線不會被距離/品質權重埋掉。 */
+            var minDurB = Math.min.apply(null, safe.map(function (r) {
+              return r.duration;
+            }));
+            var nearFast = safe.filter(function (r) {
+              return r.duration <= minDurB + Math.max(300, minDurB * 0.03);
+            });
+            return nearFast.slice().sort(function (a, b) {
               return score(a) - score(b) || a.duration - b.duration;
             })[0];
           }
+          /* 最短路線＝距離真正最短，不加品質罰分（舊版罰分換算公尺，
+             會讓 457 公里路線輸給 460 公里乾淨路線，名稱與內容不符）；
+             距離相同（1 公里內）才比品質與時間。 */
           return safe.slice().sort(function (a, b) {
-            var sa = a.distance + (a.qualitySec || 0) * 8;
-            var sb = b.distance + (b.qualitySec || 0) * 8;
-            return sa - sb || a.duration - b.duration;
+            if (Math.abs(a.distance - b.distance) > 1000)
+              return a.distance - b.distance;
+            return (a.qualitySec || 0) - (b.qualitySec || 0) ||
+                   a.distance - b.distance || a.duration - b.duration;
           })[0];
         }
 
@@ -6320,13 +6332,15 @@
                 if (altE) candidates.express = altE;
               }
               if (candidates.express) used.push(candidates.express);
-              if (candidates.shortest && !distinctFrom(candidates.shortest)) {
-                var wasBest = sameRoute(candidates.shortest, b0);
-                var altS = pickModeCandidate("shortest", sane.filter(distinctFrom));
-                if (altS) {
-                  if (wasBest) candidates.bestNote = "與最短相同";
-                  candidates.shortest = altS;
-                  candidates.shortestNote = "替代選擇";
+              /* 最短路線保留真正最短的一條，即使與最佳/快速道路相同，
+                 只加小字註明，不換成較長的替代路線。 */
+              if (candidates.shortest) {
+                if (sameRoute(candidates.shortest, b0)) {
+                  candidates.bestNote = "與最短相同";
+                  candidates.shortestNote = "與最佳相同";
+                } else if (candidates.express &&
+                           sameRoute(candidates.shortest, candidates.express)) {
+                  candidates.shortestNote = "與快速道路相同";
                 }
               }
             }
@@ -11190,7 +11204,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-13.24";
+        var APP_VERSION = "2026-12-13.25";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
