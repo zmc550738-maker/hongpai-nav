@@ -1781,9 +1781,9 @@
             <div class="route-mode" aria-label="路線模式選擇">
               <div class="route-mode-head">選擇路線</div>
               <div class="segmented mode-toggle route-mode-toggle" role="group" aria-label="選擇最佳路線、快速道路路線或最短路線">
-                <button type="button" id="routeModeBest" aria-pressed="true">最佳路線<span class="rm-sub" id="routeModeBestInfo">平衡時間距離</span></button>
+                <button type="button" id="routeModeBest" aria-pressed="true"><span id="routeModeBestLabel">最佳路線</span><span class="rm-sub" id="routeModeBestInfo">平衡時間距離</span></button>
                 <button type="button" id="routeModeExpress" aria-pressed="false"><span id="routeModeExpressLabel">快速走廊路線</span><span class="rm-sub" id="routeModeExpressInfo">優先快速道路走廊</span></button>
-                <button type="button" id="routeModeShortest" aria-pressed="false">最短路線<span class="rm-sub" id="routeModeShortestInfo">距離最短</span></button>
+                <button type="button" id="routeModeShortest" aria-pressed="false"><span id="routeModeShortestLabel">最短路線</span><span class="rm-sub" id="routeModeShortestInfo">距離最短</span></button>
               </div>
             </div>
             <p class="nav-status" id="navStatus" aria-live="polite">路線規劃中…</p>
@@ -3763,6 +3763,8 @@
         var routeModeBestInfo = document.getElementById("routeModeBestInfo");
         var routeModeExpressInfo = document.getElementById("routeModeExpressInfo");
         var routeModeExpressLabel = document.getElementById("routeModeExpressLabel");
+        var routeModeBestLabelEl = document.getElementById("routeModeBestLabel");
+        var routeModeShortestLabelEl = document.getElementById("routeModeShortestLabel");
         var routeModeShortestInfo = document.getElementById("routeModeShortestInfo");
         var routeModeNote = document.getElementById("routeModeNote");
         var dangerOverlayEl = document.getElementById("dangerOverlay");
@@ -5524,6 +5526,34 @@
               candidates.shortest = avail[0];
               candidates.fallback.shortest = true;
             }
+            /* 三張卡盡量給三條不同的路：快速道路或最短跟最佳是同一條時，
+               改給另一條合理的替代路線（距離、時間都不超過最佳的 1.3 倍）。
+               最佳本身就是最短時，最佳卡標「最佳＝最短」，第三張改叫「替代路線」。 */
+            if (candidates.best) {
+              var b0 = candidates.best;
+              var used = [b0];
+              var sane = safeAll.filter(function (r) {
+                return r.distance <= b0.distance * 1.3 + 3000 &&
+                       r.duration <= b0.duration * 1.3 + 900;
+              });
+              var distinctFrom = function (r) {
+                return !used.some(function (u) { return sameRoute(u, r); });
+              };
+              if (candidates.express && sameRoute(candidates.express, b0)) {
+                var altE = pickModeCandidate("express", sane.filter(distinctFrom));
+                if (altE) candidates.express = altE;
+              }
+              if (candidates.express) used.push(candidates.express);
+              if (candidates.shortest && !distinctFrom(candidates.shortest)) {
+                var wasBest = sameRoute(candidates.shortest, b0);
+                var altS = pickModeCandidate("shortest", sane.filter(distinctFrom));
+                if (altS) {
+                  if (wasBest) candidates.bestLabel = "最佳＝最短";
+                  candidates.shortest = altS;
+                  candidates.shortestLabel = "替代路線";
+                }
+              }
+            }
             if (candidates.express) {
               candidates.expressLabel =
                 expressLabelForRoute(candidates.express);
@@ -5571,7 +5601,9 @@
         function routeModeLabel(mode) {
           mode = mode || nav.routeMode;
           if (mode === "express") return nav.expressLabel;
-          return mode === "shortest" ? "最短路線" : "最佳路線";
+          var cl = nav.candidates || {};
+          return mode === "shortest" ? (cl.shortestLabel || "最短路線")
+                                     : (cl.bestLabel || "最佳路線");
         }
 
         /* 兩條路線是否實質相同（距離差 ≤60 公尺且時間差 ≤45 秒） */
@@ -5585,6 +5617,9 @@
            切換模式立即換上該模式的路線在地圖預覽（見 setRouteMode） */
         function renderRouteModeInfo() {
           routeModeExpressLabel.textContent = nav.expressLabel;
+          var cl = nav.candidates || {};
+          if (routeModeBestLabelEl) routeModeBestLabelEl.textContent = cl.bestLabel || "最佳路線";
+          if (routeModeShortestLabelEl) routeModeShortestLabelEl.textContent = cl.shortestLabel || "最短路線";
           var btns = { best: routeModeBestBtn, express: routeModeExpressBtn,
                        shortest: routeModeShortestBtn };
           var infos = { best: routeModeBestInfo, express: routeModeExpressInfo,
@@ -9986,7 +10021,7 @@
           window.addEventListener("resize", syncBannerH);
           syncBannerH();
         })();
-        var APP_VERSION = "2026-12-13.19";
+        var APP_VERSION = "2026-12-13.20";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
