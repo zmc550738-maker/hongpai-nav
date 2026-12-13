@@ -1812,7 +1812,7 @@
               </div>
               <p class="precheck" id="preCheck" role="note">出發前：<span class="shendun-reminder">測速提醒已內建（固定式為主、區間有限），仍建議手動開啟神盾</span><span class="power-hint" id="powerHint" role="status">建議插電</span></p>
               <div class="nav-controls" id="navToolControls">
-                <button type="button" class="btn-ghost" id="navVoiceBtn" aria-pressed="true">語音播報：開</button>
+                <button type="button" class="btn-ghost" id="navVoiceBtn" aria-pressed="true">播報：語音</button>
                 <button type="button" class="btn-ghost" id="navCamBtn" aria-pressed="true">測速提醒：開</button>
                 <button type="button" class="btn-ghost" id="navFollowBtn" aria-pressed="true">跟隨目前位置：開</button>
                 <button type="button" class="btn-replan" id="navReplanBtn" hidden>手動重新規劃路線</button>
@@ -7608,6 +7608,81 @@
            同一類（tag）新的取代舊的，排太久（過時）就丟掉，
            避免超速提醒把「前方右轉」取消掉。 */
         var VP = { INFO: 0, CAM: 1, OVER: 2, TURN: 3, DANGER: 4 };
+        /* ===== 播報模式：speech 語音／tone 提示音（可同時聽音樂）／off 關 =====
+           iPhone Safari 的內建語音一定會搶走聲音、讓 Spotify 等背景音樂暫停，
+           網頁沒有辦法改。「提示音」模式改用 <audio> 播放程式產生的嗶聲，
+           並把 Audio Session 設成 ambient（與其他 App 混音），音樂可以繼續播。
+           提示音沒有文字內容，細節看畫面：轉彎前一聲、要轉了兩聲、
+           測速三聲、超速急促四聲、誤上國道長音警報。 */
+        var VOICE_MODE_KEY = "hongpai-voice-mode-v1";
+        nav.voiceMode = (function (m) { return m === "tone" || m === "off" ? m : "speech"; })(readPref(VOICE_MODE_KEY, "speech"));
+        nav.voice = nav.voiceMode !== "off";
+        var toneEl = null, toneUrls = {}, toneLastAt = {};
+        function toneWav(parts) {
+          /* parts：[{f 頻率, d 秒, v 音量}]，f 為 0 表示靜音 */
+          var rate = 22050, total = 0;
+          parts.forEach(function (p) { total += Math.round(p.d * rate); });
+          var buf = new ArrayBuffer(44 + total * 2), dv = new DataView(buf);
+          function w(o, str) { for (var i = 0; i < str.length; i++) dv.setUint8(o + i, str.charCodeAt(i)); }
+          w(0, "RIFF"); dv.setUint32(4, 36 + total * 2, true); w(8, "WAVE"); w(12, "fmt ");
+          dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+          dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true);
+          dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, "data"); dv.setUint32(40, total * 2, true);
+          var o = 44;
+          parts.forEach(function (p) {
+            var n = Math.round(p.d * rate), att = Math.min(n / 2, rate * 0.012);
+            for (var i = 0; i < n; i++) {
+              var env = Math.min(1, i / att, (n - i) / att);
+              var smp = p.f ? Math.sin(2 * Math.PI * p.f * i / rate) * (p.v || 0.8) * env : 0;
+              dv.setInt16(o, Math.max(-1, Math.min(1, smp)) * 32767, true); o += 2;
+            }
+          });
+          return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+        }
+        function toneUrl(kind) {
+          if (toneUrls[kind]) return toneUrls[kind];
+          var g = { f: 0, d: 0.09 };
+          var spec = {
+            silent: [{ f: 0, d: 0.15 }],
+            info:   [{ f: 660, d: 0.16, v: 0.6 }],
+            turn:   [{ f: 880, d: 0.18 }],
+            turnNow:[{ f: 988, d: 0.14 }, g, { f: 1319, d: 0.2 }],
+            cam:    [{ f: 1568, d: 0.08 }, g, { f: 1568, d: 0.08 }, g, { f: 1568, d: 0.08 }],
+            over:   [{ f: 1760, d: 0.07 }, { f: 0, d: 0.05 }, { f: 1760, d: 0.07 }, { f: 0, d: 0.05 },
+                     { f: 1760, d: 0.07 }, { f: 0, d: 0.05 }, { f: 1760, d: 0.07 }],
+            danger: [{ f: 1046, d: 0.35 }, { f: 784, d: 0.35 }, { f: 1046, d: 0.35 }, { f: 784, d: 0.35 }]
+          }[kind];
+          toneUrls[kind] = toneWav(spec || [{ f: 660, d: 0.15 }]);
+          return toneUrls[kind];
+        }
+        function toneSession() {
+          try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch (e) { /* 不支援就略過 */ }
+        }
+        /* iPhone 規定聲音要在點擊當下先播一次：開始導航／一鍵回家時呼叫 */
+        function primeTone() {
+          if (nav.voiceMode !== "tone") return;
+          toneSession();
+          if (!toneEl) { toneEl = new Audio(); toneEl.preload = "auto"; toneEl.setAttribute("playsinline", ""); }
+          try { toneEl.src = toneUrl("silent"); var pr = toneEl.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) { /* 略過 */ }
+        }
+        function playTone(kind) {
+          var now = Date.now();
+          if (now - (toneLastAt[kind] || 0) < (kind === "danger" ? 2500 : 1200)) return;
+          toneLastAt[kind] = now;
+          toneSession();
+          if (!toneEl) { toneEl = new Audio(); toneEl.setAttribute("playsinline", ""); }
+          try {
+            toneEl.pause(); toneEl.src = toneUrl(kind); toneEl.currentTime = 0;
+            var pr = toneEl.play(); if (pr && pr.catch) pr.catch(function () {});
+          } catch (e) { /* 播不出來就略過，畫面仍有提示 */ }
+        }
+        function toneKindFor(text, prio) {
+          if (prio === VP.DANGER) return "danger";
+          if (prio === VP.OVER || /超速/.test(text)) return "over";
+          if (prio === VP.CAM || /測速/.test(text)) return "cam";
+          if (prio === VP.TURN) return /^現在|現在[左右靠迴直進]/.test(text) ? "turnNow" : "turn";
+          return "info";
+        }
         var voiceQ = { cur: null, queue: [], watchdog: 0, kickTimer: 0 };
         function voicePickZh(u) {
           var voices = window.speechSynthesis.getVoices();
@@ -7666,8 +7741,13 @@
           catch (e) { voiceFinish(item); }
         }
         function voiceSay(text, prio, opts) {
-          if (!("speechSynthesis" in window) || !text) return;
+          if (!text) return;
           opts = opts || {};
+          if (nav.voiceMode === "tone") {
+            if (opts.force || (nav.voice && !nav.danger.active)) playTone(toneKindFor(text, prio));
+            return;
+          }
+          if (!("speechSynthesis" in window)) return;
           var item = {
             text: text, prio: prio, at: Date.now(),
             tag: opts.tag || ("p" + prio), force: !!opts.force,
@@ -7702,7 +7782,7 @@
           if (voiceQ.cur && !(keepDanger && voiceQ.cur.prio === VP.DANGER)) {
             voiceQ.cur = null;
             if (voiceQ.watchdog) { clearTimeout(voiceQ.watchdog); voiceQ.watchdog = 0; }
-            if ("speechSynthesis" in window) {
+            if ("speechSynthesis" in window && nav.voiceMode === "speech") {
               try { window.speechSynthesis.cancel(); } catch (e) { /* 忽略 */ }
             }
             voiceKick(80);
@@ -8778,7 +8858,7 @@
             nav.displayPos = { lat: nav.currentPos.lat, lng: nav.currentPos.lng };
           }
           scheduleSmooth(0);
-          if ("speechSynthesis" in window) {
+          if ("speechSynthesis" in window && nav.voiceMode === "speech") {
             try { window.speechSynthesis.resume(); } catch (e) { /* 忽略 */ }
           }
           scheduleMapRelayout(false);
@@ -8911,7 +8991,7 @@
               nav.camAlert = resumeState.camAlert !== false;
               syncCamBtn();
             }
-            nav.voice = resumeState.voice !== false;
+            nav.voice = resumeState.voice !== false && nav.voiceMode !== "off";
             navVoiceBtn.setAttribute("aria-pressed", nav.voice ? "true" : "false");
             navVoiceBtn.textContent = "語音播報：" + (nav.voice ? "開" : "關");
             nav.follow = resumeState.follow !== false;
@@ -8994,7 +9074,7 @@
                 if (!nav.navigating) return;
                 nav.wakeLockAutoRetries = 0;
                 requestWakeLock();
-                if ("speechSynthesis" in window) {
+                if ("speechSynthesis" in window && nav.voiceMode === "speech") {
                   try { window.speechSynthesis.resume(); } catch (e) { /* 忽略 */ }
                 }
                 var next = nextStepAt(nav.lastS);
@@ -9073,7 +9153,7 @@
 
         navStartBtn.addEventListener("click", function () {
           if (nav.navigating) stopNavigation(false);
-          else startNavigation();
+          else { primeTone(); startNavigation(); }
         });
         /* 騎乘縮放鈕：＋／－各調一級並記住；「自動」回到依速度自動縮放 */
         rideZoomInBtn.addEventListener("click", function () {
@@ -9128,14 +9208,23 @@
             onViewportChange(true);
           });
         }
-        navVoiceBtn.addEventListener("click", function () {
-          nav.voice = !nav.voice;
+        function syncVoiceBtn() {
           navVoiceBtn.setAttribute("aria-pressed", nav.voice ? "true" : "false");
-          navVoiceBtn.textContent = "語音播報：" + (nav.voice ? "開" : "關");
-          if (!nav.voice) voiceClear(true);
-          if (nav.voice) speak("語音播報已開啟", true);
+          navVoiceBtn.textContent = nav.voiceMode === "tone" ? "播報：提示音（可聽音樂）"
+            : nav.voiceMode === "off" ? "播報：關" : "播報：語音";
+        }
+        navVoiceBtn.addEventListener("click", function () {
+          /* 語音 → 提示音（可同時聽音樂）→ 關 → 語音 */
+          nav.voiceMode = nav.voiceMode === "speech" ? "tone" : nav.voiceMode === "tone" ? "off" : "speech";
+          nav.voice = nav.voiceMode !== "off";
+          writePref(VOICE_MODE_KEY, nav.voiceMode);
+          syncVoiceBtn();
+          voiceClear(true);
+          if (nav.voiceMode === "tone") { primeTone(); setTimeout(function () { playTone("info"); }, 250); }
+          if (nav.voiceMode === "speech") speak("語音播報已開啟", true);
           saveNavState();
         });
+        syncVoiceBtn();
         navCamBtn.addEventListener("click", function () {
           nav.camAlert = !nav.camAlert;
           syncCamBtn();
@@ -9726,11 +9815,14 @@
           if (nav.navigating && !window.confirm("結束目前的導航，改成導航回家？")) return;
           if (nav.navigating) stopNavigation(false);
           /* iPhone 規定語音要在點擊當下先啟動一次，之後自動開始導航才唸得出來 */
-          try {
-            var u0 = new SpeechSynthesisUtterance("規劃回家路線");
-            u0.lang = "zh-TW"; u0.volume = 0.6;
-            window.speechSynthesis.speak(u0);
-          } catch (e) { /* 不支援語音就略過 */ }
+          if (nav.voiceMode === "tone") primeTone();
+          else if (nav.voiceMode === "speech") {
+            try {
+              var u0 = new SpeechSynthesisUtterance("規劃回家路線");
+              u0.lang = "zh-TW"; u0.volume = 0.6;
+              window.speechSynthesis.speak(u0);
+            } catch (e) { /* 不支援語音就略過 */ }
+          }
           if (!navigator.geolocation) { homeMsg("此裝置不支援定位，無法自動用目前位置當起點。"); return; }
           homeGoBtn.disabled = true;
           homeMsg("定位中…");
@@ -9771,7 +9863,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.10";
+        var APP_VERSION = "2026-12-13.11";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
