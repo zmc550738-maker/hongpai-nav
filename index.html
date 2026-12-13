@@ -867,6 +867,17 @@
       }
       .suggest-approx { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: #a15c00; line-height: 1.4; }
       :root[data-theme="night"] .suggest-approx { color: #ffc861; }
+      .suggest-precise { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: #0f6b3e; line-height: 1.4; }
+      :root[data-theme="night"] .suggest-precise { color: #7fe0a8; }
+      .gm-key-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+      .gm-key-box input { flex: 1 1 220px; min-width: 0; font-size: 15px; padding: 8px 10px;
+        border-radius: 10px; border: 1px solid var(--muted); background: transparent; color: inherit; }
+      .gm-key-box button { font-size: 14px; padding: 8px 12px; border-radius: 10px; }
+      /* Google 地圖的標誌與條款連結不能被騎乘底部資訊列蓋住：
+         騎乘中 Google 地圖底邊停在資訊列上方 */
+      body.ride-mode.gm-active #navMap {
+        height: auto; bottom: calc(var(--ride-bottom-h) + var(--sa-bottom));
+      }
       /* 誤上國道偵測連續查詢失敗時的小標：讓騎士知道警告暫時沒在運作 */
       #detectBadge[hidden] { display: none !important; }
       #detectBadge {
@@ -1856,8 +1867,21 @@
           <div class="segmented theme-toggle engine-toggle" role="group" aria-label="地圖樣式">
             <button type="button" class="engine-btn" data-engine="vector" aria-pressed="true">新版</button>
             <button type="button" class="engine-btn" data-engine="classic" aria-pressed="false">經典（省電）</button>
+            <button type="button" class="engine-btn" data-engine="google" aria-pressed="false">Google</button>
           </div>
           <span class="locate-status" id="engineStatus" role="status"></span>
+        </div>
+        <div class="orient-row" id="gmKeyRow">
+          <span class="orient-label">Google 金鑰</span>
+          <div class="gm-key-box">
+            <input id="gmKeyInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off"
+                   spellcheck="false" placeholder="貼上 Google Maps API 金鑰" aria-label="Google Maps API 金鑰">
+            <input id="gmMapIdInput" type="text" autocomplete="off" autocapitalize="off"
+                   spellcheck="false" placeholder="地圖 ID（Map ID，可空白）" aria-label="Google 地圖 ID">
+            <button type="button" id="gmKeySave">儲存並使用</button>
+            <button type="button" id="gmKeyClear">清除</button>
+          </div>
+          <span class="locate-status" id="gmKeyStatus" role="status">金鑰只存在這支手機的瀏覽器，不會放上網站。</span>
         </div>
         <div class="orient-row">
           <span class="orient-label">導航視角</span>
@@ -2075,7 +2099,9 @@
           try { window.localStorage.setItem(key, value); } catch (e) { /* 存不了就只套用這次 */ }
         }
         var mapPrefs = {
-          engine: readPref(MAP_ENGINE_KEY, "vector") === "classic" ? "classic" : "vector",
+          engine: (function (e) {
+            return e === "classic" || e === "google" ? e : "vector";
+          })(readPref(MAP_ENGINE_KEY, "vector")),
           headingUp: readPref(HEADING_UP_KEY, "1") === "1",
           view3d: readPref(VIEW_3D_KEY, "1") === "1"
         };
@@ -2090,8 +2116,58 @@
         }
         var vectorFailed = false;
         function useVectorMap() {
-          return mapPrefs.engine === "vector" && !vectorFailed &&
+          /* 選 Google 但 Google 還沒載好、沒金鑰或載入失敗：先用新版地圖 */
+          return (mapPrefs.engine === "vector" ||
+                  (mapPrefs.engine === "google" && !useGoogleMap())) &&
+            !vectorFailed &&
             typeof window.maplibregl !== "undefined" && webglSupported();
+        }
+        /* ---------- Google 地圖（使用者自己的金鑰） ----------
+           金鑰與地圖 ID 只存在這支手機的 localStorage，不寫進網站。
+           Google 條款：Google 查到的地址座標不能用在非 Google 地圖上，
+           所以 Google 地址（place.src === "google"）只在 Google 地圖
+           模式使用；離開 Google 模式或 Google 載入失敗時清掉。
+           路線規劃、國道／禁行快速道路擋除照舊用原本的路線服務。 */
+        var GMAPS_KEY_KEY = "hongpai-gmaps-key";
+        var GMAPS_MAPID_KEY = "hongpai-gmaps-mapid";
+        var gmaps = {
+          state: "idle",            /* idle | loading | ready | failed */
+          key: readPref(GMAPS_KEY_KEY, ""),
+          mapId: readPref(GMAPS_MAPID_KEY, ""),
+          reason: "", injected: false, geocoder: null
+        };
+        function googleWanted() {
+          return mapPrefs.engine === "google" && !!gmaps.key && gmaps.state !== "failed";
+        }
+        function googleReady() {
+          return gmaps.state === "ready" && !!(window.google && google.maps &&
+            google.maps.Map && google.maps.marker && google.maps.marker.AdvancedMarkerElement);
+        }
+        function useGoogleMap() {
+          return googleWanted() && googleReady();
+        }
+        function loadGoogleMaps() {
+          if (gmaps.state !== "idle" || !gmaps.key) return;
+          gmaps.state = "loading";
+          gmaps.injected = true;
+          window.gm_authFailure = function () {
+            onGoogleFailed("金鑰無效、沒啟用需要的 API，或沒授權這個網址");
+          };
+          window.__hpGmReady = function () {
+            if (gmaps.state !== "loading") return;
+            gmaps.state = "ready";
+            if (typeof onGoogleReady === "function") onGoogleReady();
+          };
+          var sc = document.createElement("script");
+          sc.async = true;
+          sc.src = "https://maps.googleapis.com/maps/api/js?key=" +
+            encodeURIComponent(gmaps.key) +
+            "&v=weekly&libraries=marker&language=zh-TW&region=TW&loading=async&callback=__hpGmReady";
+          sc.onerror = function () { onGoogleFailed("連不到 Google 地圖"); };
+          document.head.appendChild(sc);
+          setTimeout(function () {
+            if (gmaps.state === "loading") onGoogleFailed("Google 地圖 12 秒內沒載入");
+          }, 12000);
         }
         function styleUrlFor(theme) {
           return "https://tiles.openfreemap.org/styles/" +
@@ -2761,7 +2837,82 @@
           return next();
         }
         var placeSearchCache = {};
+        /* Google 門牌定位（只在 Google 地圖模式用；結果只能顯示在
+           Google 地圖上）。ROOFTOP＝精準門牌，其餘標成估計。 */
+        function useGoogleGeocoder() {
+          return googleWanted() && googleReady() && !!google.maps.Geocoder;
+        }
+        function googlePlace(r) {
+          if (!r || !r.geometry || !r.geometry.location) return null;
+          var loc = r.geometry.location;
+          var comps = r.address_components || [];
+          function has(type) {
+            return comps.some(function (c) { return (c.types || []).indexOf(type) !== -1; });
+          }
+          var addr = String(r.formatted_address || "")
+            .replace(/^\d{3,6}\s*/, "").replace(/^(台灣|臺灣)\s*/, "")
+            .replace(/^\d{3,6}\s*/, "");
+          var estab = comps.filter(function (c) {
+            return /establishment|point_of_interest|premise/.test((c.types || []).join(","));
+          })[0];
+          var lt = r.geometry.location_type;
+          var p = {
+            name: estab ? estab.long_name : addr,
+            address: addr,
+            lat: loc.lat(), lng: loc.lng(),
+            osmValue: "", osmKey: "", hasExtent: false,
+            src: "google"
+          };
+          if (lt === "ROOFTOP") {
+            p.preciseNote = has("street_number") ? "精準門牌（Google）" : "精準位置（Google）";
+          } else if (lt === "RANGE_INTERPOLATED") {
+            p.approxNote = "門牌位置是 Google 依路段推估，可能差幾十公尺，請在地圖上確認";
+          } else {
+            p.approxNote = "Google 只找到路段或區域（不是門牌），可能差幾百公尺，請在地圖上確認";
+          }
+          if (r.partial_match) {
+            p.approxNote = (p.approxNote ? p.approxNote + "；" : "") +
+              "地址只有部分符合，請確認";
+            delete p.preciseNote;
+          }
+          return p;
+        }
+        function googleGeocode(q) {
+          if (!gmaps.geocoder) gmaps.geocoder = new google.maps.Geocoder();
+          return new Promise(function (resolve, reject) {
+            var done = false;
+            var timer = setTimeout(function () {
+              if (!done) { done = true; reject(new Error("google timeout")); }
+            }, 8000);
+            gmaps.geocoder.geocode({
+              address: q, region: "tw", language: "zh-TW",
+              componentRestrictions: { country: "TW" }
+            }, function (results, status) {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              if (status === "OK") {
+                resolve((results || []).map(googlePlace).filter(Boolean).slice(0, 5));
+              } else if (status === "ZERO_RESULTS") {
+                resolve([]);
+              } else {
+                reject(new Error("google " + status));
+              }
+            });
+          });
+        }
         function searchPlaces(q) {
+          if (useGoogleGeocoder()) {
+            var gq = "g:" + q;
+            if (placeSearchCache[gq]) return Promise.resolve(placeSearchCache[gq]);
+            return googleGeocode(q).then(function (list) {
+              if (list.length) { placeSearchCache[gq] = list; return list; }
+              return searchPlacesOsm(q);
+            }, function () { return searchPlacesOsm(q); });
+          }
+          return searchPlacesOsm(q);
+        }
+        function searchPlacesOsm(q) {
           if (placeSearchCache[q]) return Promise.resolve(placeSearchCache[q]);
           var addr = parseTwAddress(q);
           var city = addr && addr.city ? detectCity(addr.city) : null;
@@ -2857,8 +3008,10 @@
         function loadRecentPlaces() {
           try {
             var arr = JSON.parse(window.localStorage.getItem(RECENT_PLACES_KEY) || "[]");
+            var gOk = googleWanted();
             return Array.isArray(arr) ? arr.filter(function (p) {
-              return p && p.name && isFinite(p.lat) && isFinite(p.lng);
+              return p && p.name && isFinite(p.lat) && isFinite(p.lng) &&
+                (p.src !== "google" || gOk);
             }).slice(0, 8) : [];
           } catch (e) { return []; }
         }
@@ -2872,7 +3025,9 @@
             });
             list.unshift({
               name: place.name, address: place.address,
-              lat: place.lat, lng: place.lng, cityName: place.cityName || ""
+              lat: place.lat, lng: place.lng, cityName: place.cityName || "",
+              src: place.src || "", preciseNote: place.preciseNote || "",
+              approxNote: place.approxNote || ""
             });
             window.localStorage.setItem(
               RECENT_PLACES_KEY, JSON.stringify(list.slice(0, 8)));
@@ -2897,6 +3052,7 @@
             (city
               ? '<span class="city-tag">' + escapeHtml(city.name) + "</span>"
               : '<span class="city-tag">不在本島支援縣市，無法排環島走廊</span>') +
+            (place.preciseNote ? '<span class="suggest-precise">✓ ' + escapeHtml(place.preciseNote) + "</span>" : "") +
             (place.approxNote ? '<span class="suggest-approx">⚠ ' + escapeHtml(place.approxNote) + "</span>" : "");
         }
         function hideSuggest(target) {
@@ -2946,6 +3102,7 @@
               '<span class="suggest-name">' + escapeHtml(p.name) + "</span>" +
               '<span class="suggest-addr">' + escapeHtml(p.address || "") +
               (p.cityName ? "・" + escapeHtml(p.cityName) : "") + "</span>" +
+              (p.preciseNote ? '<span class="suggest-precise">✓ ' + escapeHtml(p.preciseNote) + "</span>" : "") +
               (p.approxNote ? '<span class="suggest-approx">⚠ ' + escapeHtml(p.approxNote) + "</span>" : "") +
               "</span></button>";
           });
@@ -3024,14 +3181,15 @@
                   (target === "origin" ? "起點" : "終點") + "。", false);
                 return;
               }
-              renderSuggestItems(target, places, "", false);
+              renderSuggestItems(target, places,
+                places[0] && places[0].src === "google" ? "Google 地圖搜尋結果" : "", false);
             }).catch(function () {
               if (seq !== state.seq) return;
               renderSuggestMessage(target,
                 "地點搜尋服務暫時沒回應，請確認網路後再輸入一次，" +
                 "或貼上座標（例：23.4801, 120.4491）。", false);
             });
-          }, parseTwAddress(q) ? 650 : 320);
+          }, useGoogleGeocoder() ? 900 : parseTwAddress(q) ? 650 : 320);
         }
         function handlePlaceInput(target) {
           var place = selectedPlaces[target];
@@ -5647,6 +5805,7 @@
         }
         function glSetRouteData(data) {
           nav.glRouteData = data;
+          if (nav.gmap) { gmSetRouteData(data); return; }
           var m = nav.gl;
           if (!glStyleReady(m)) return;
           if (!m.getSource(GL_ROUTE_SRC)) { glAddRouteLayers(); return; }
@@ -5689,6 +5848,7 @@
           el.style.width = size[0] + "px";
           el.style.height = size[1] + "px";
           el.innerHTML = html;
+          if (nav.gmap) { gmAddCamMarker(cam, el, popupHtml); return; }
           var mk = new maplibregl.Marker({ element: el, anchor: "center" })
             .setLngLat([cam.lng, cam.lat])
             .setPopup(new maplibregl.Popup({ offset: 16, maxWidth: "280px" }).setHTML(popupHtml))
@@ -5698,6 +5858,7 @@
         /* 位置標記：向量地圖用貼地的標記，箭頭角度＝行進方向減地圖
            旋轉角（車頭朝上時箭頭固定朝上） */
         function makePosMarker(pos) {
+          if (nav.gmap) return gmPosMarker(pos);
           if (nav.gl) {
             var el = document.createElement("div");
             el.style.width = "34px";
@@ -5790,9 +5951,344 @@
             }
           }, 10000);
         }
+        /* ---------- Google 地圖轉接層 ----------
+           做成跟 MapLibre 同樣的 easeTo／jumpTo／getPitch 介面，原本
+           跟隨、車頭朝上、3D、平滑縮放的程式不必改。
+           MapLibre 用 512px 圖磚，同一縮放數字看到的範圍是 Google
+           （256px）的兩倍，所以 Google 縮放＝MapLibre 縮放＋1，畫面
+           大小跟新版地圖一致。padding（把位置放在畫面下方）Google
+           沒有，改成把相機中心往行進方向前移同樣的像素距離。 */
+        var GM_ZOFF = 1;
+        function gmShim(gm, el) {
+          var st = { lat: 23.75, lng: 120.95, zoom: 7, bearing: 0, pitch: 0,
+                     padTop: 0, padBottom: 0 };
+          var handlers = {};
+          var anim = 0, inApply = false, touching = 0, wheelAt = 0;
+          var userZooming = false, zoomEndTimer = 0;
+          var s = { _gm: gm, _hpStyleOk: true, _posWrap: null };
+          function fire(ev) {
+            (handlers[ev] || []).forEach(function (fn) {
+              try { fn({ originalEvent: true }); } catch (e) { /* 單一處理失敗不影響其他 */ }
+            });
+          }
+          function physical(t) {
+            var dy = (t.padTop - t.padBottom) / 2;
+            var lat = t.lat, lng = t.lng;
+            if (dy) {
+              var mpp = 156543.03392 * Math.cos(lat * Math.PI / 180) /
+                        Math.pow(2, t.zoom + GM_ZOFF);
+              var ahead = dy * mpp / Math.max(0.4, Math.cos(t.pitch * Math.PI / 180));
+              var b = t.bearing * Math.PI / 180;
+              lat += ahead * Math.cos(b) / 111320;
+              lng += ahead * Math.sin(b) / (111320 * Math.max(0.2, Math.cos(t.lat * Math.PI / 180)));
+            }
+            return { lat: lat, lng: lng };
+          }
+          function apply(t) {
+            var c = physical(t);
+            inApply = true;
+            try {
+              gm.moveCamera({ center: c, zoom: t.zoom + GM_ZOFF,
+                              heading: t.bearing, tilt: t.pitch });
+            } catch (e) { /* 地圖已移除 */ }
+            inApply = false;
+            if (s._posWrap) s._posWrap.style.transform = "rotate(" + (-t.bearing) + "deg)";
+          }
+          function merge(base, opt) {
+            var t = {};
+            for (var k in base) t[k] = base[k];
+            if (opt.center) {
+              var ll = Array.isArray(opt.center)
+                ? { lng: opt.center[0], lat: opt.center[1] } : opt.center;
+              t.lat = ll.lat; t.lng = ll.lng;
+            }
+            if (opt.zoom != null) t.zoom = opt.zoom;
+            if (opt.bearing != null) t.bearing = opt.bearing;
+            if (opt.pitch != null) t.pitch = opt.pitch;
+            if (opt.padding) {
+              t.padTop = opt.padding.top || 0;
+              t.padBottom = opt.padding.bottom || 0;
+            }
+            return t;
+          }
+          function stopAnim() {
+            if (anim && window.cancelAnimationFrame) cancelAnimationFrame(anim);
+            anim = 0;
+          }
+          /* 使用者手勢後，以地圖實際狀態為準（中心不再前移） */
+          function resyncFromMap() {
+            var c = gm.getCenter();
+            if (c) { st.lat = c.lat(); st.lng = c.lng(); }
+            var z = gm.getZoom();
+            if (z != null) st.zoom = z - GM_ZOFF;
+            st.bearing = gm.getHeading() || 0;
+            st.pitch = gm.getTilt() || 0;
+            st.padTop = 0; st.padBottom = 0;
+          }
+          s.jumpTo = function (opt) {
+            stopAnim();
+            st = merge(st, opt || {});
+            apply(st);
+            return s;
+          };
+          s.easeTo = function (opt) {
+            opt = opt || {};
+            var dur = opt.duration == null ? 500 : opt.duration;
+            var from = merge(st, {});
+            var to = merge(st, opt);
+            st = to;
+            stopAnim();
+            if (dur <= 0 || !window.requestAnimationFrame) { apply(to); return s; }
+            var t0 = Date.now();
+            var db = angleDiff(to.bearing, from.bearing);
+            function step() {
+              var k = Math.min(1, (Date.now() - t0) / dur);
+              var e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+              apply({
+                lat: from.lat + (to.lat - from.lat) * e,
+                lng: from.lng + (to.lng - from.lng) * e,
+                zoom: from.zoom + (to.zoom - from.zoom) * e,
+                bearing: (from.bearing + db * e + 360) % 360,
+                pitch: from.pitch + (to.pitch - from.pitch) * e,
+                padTop: from.padTop + (to.padTop - from.padTop) * e,
+                padBottom: from.padBottom + (to.padBottom - from.padBottom) * e
+              });
+              anim = k < 1 ? requestAnimationFrame(step) : 0;
+            }
+            anim = requestAnimationFrame(step);
+            return s;
+          };
+          s.getPitch = function () { return st.pitch; };
+          s.getBearing = function () { return st.bearing; };
+          s.getZoom = function () { return st.zoom; };
+          s.getCenter = function () { return { lat: st.lat, lng: st.lng }; };
+          s.getContainer = function () { return el; };
+          s.resize = function () {
+            try { google.maps.event.trigger(gm, "resize"); } catch (e) { /* 忽略 */ }
+          };
+          s.addControl = function () {};
+          s.removeControl = function () {};
+          s.on = function (ev, fn) {
+            (handlers[ev] = handlers[ev] || []).push(fn);
+            return s;
+          };
+          s.fitBounds = function (b, o) {
+            stopAnim();
+            o = o || {};
+            var bounds = new google.maps.LatLngBounds(
+              { lat: b[0][1], lng: b[0][0] }, { lat: b[1][1], lng: b[1][0] });
+            inApply = true;
+            try {
+              gm.moveCamera({ heading: 0, tilt: 0 });
+              gm.fitBounds(bounds, o.padding == null ? 20 : o.padding);
+            } catch (e) { /* 忽略 */ }
+            inApply = false;
+            var maxZ = (o.maxZoom == null ? 17 : o.maxZoom) + GM_ZOFF;
+            google.maps.event.addListenerOnce(gm, "idle", function () {
+              if (gm.getZoom() > maxZ) gm.setZoom(maxZ);
+              resyncFromMap();
+            });
+            var ctr = bounds.getCenter();
+            st.lat = ctr.lat(); st.lng = ctr.lng();
+            st.bearing = 0; st.pitch = 0; st.padTop = 0; st.padBottom = 0;
+            var z = gm.getZoom();
+            if (z != null) st.zoom = Math.min(z, maxZ) - GM_ZOFF;
+            return s;
+          };
+          s.remove = function () {
+            stopAnim();
+            clearTimeout(zoomEndTimer);
+            try { google.maps.event.clearInstanceListeners(gm); } catch (e) { /* 忽略 */ }
+          };
+          /* 手勢：拖動事件只有使用者會觸發；縮放要在手指按著
+             或剛滾輪時才算使用者縮放，程式自己移動不算 */
+          el.addEventListener("pointerdown", function () { touching++; }, { passive: true });
+          ["pointerup", "pointercancel"].forEach(function (ev) {
+            el.addEventListener(ev, function () { touching = Math.max(0, touching - 1); },
+                                { passive: true });
+          });
+          el.addEventListener("touchend", function (e) {
+            if (!e.touches || !e.touches.length) touching = 0;
+          }, { passive: true });
+          el.addEventListener("wheel", function () { wheelAt = Date.now(); }, { passive: true });
+          gm.addListener("dragstart", function () {
+            stopAnim();
+            fire("dragstart"); fire("drag");
+          });
+          gm.addListener("dragend", resyncFromMap);
+          gm.addListener("zoom_changed", function () {
+            if (inApply) return;
+            if (!(touching > 0 || Date.now() - wheelAt < 400)) return;
+            stopAnim();
+            if (!userZooming) { userZooming = true; fire("zoomstart"); }
+            resyncFromMap();
+            clearTimeout(zoomEndTimer);
+            zoomEndTimer = setTimeout(function () {
+              userZooming = false;
+              resyncFromMap();
+              fire("zoomend");
+            }, 450);
+          });
+          return s;
+        }
+        function gmInitNavMap() {
+          var el = document.getElementById("navMap");
+          if (!el || !useGoogleMap()) return false;
+          var gm;
+          try {
+            gm = new google.maps.Map(el, {
+              center: { lat: 23.75, lng: 120.95 }, zoom: 8,
+              mapId: gmaps.mapId || "DEMO_MAP_ID",
+              renderingType: google.maps.RenderingType
+                ? google.maps.RenderingType.VECTOR : undefined,
+              colorScheme: google.maps.ColorScheme
+                ? (currentTheme === "night" ? google.maps.ColorScheme.DARK
+                                            : google.maps.ColorScheme.LIGHT)
+                : undefined,
+              isFractionalZoomEnabled: true,
+              disableDefaultUI: true,
+              zoomControl: !document.body.classList.contains("ride-mode"),
+              gestureHandling: "greedy",
+              clickableIcons: false,
+              keyboardShortcuts: false,
+              headingInteractionEnabled: false,
+              tiltInteractionEnabled: false
+            });
+          } catch (e) {
+            onGoogleFailed("Google 地圖建立失敗");
+            return false;
+          }
+          var shim = gmShim(gm, el);
+          nav.gmap = gm;
+          nav.gl = shim;
+          nav.glCamMarkers = [];
+          nav.gmOverlays = [];
+          nav.map = glAdapter(shim);
+          nav.layerGroup = { clearLayers: glClearRoute };
+          document.body.classList.add("gm-active");
+          return true;
+        }
+        function gmClearOverlays() {
+          (nav.gmOverlays || []).forEach(function (o) {
+            if (o.setMap) o.setMap(null); else o.map = null;
+          });
+          nav.gmOverlays = [];
+        }
+        function gmDotMarker(lat, lng, r, fill, stroke, sw, z) {
+          var d = document.createElement("div");
+          d.style.cssText = "width:" + (2 * r) + "px;height:" + (2 * r) + "px;border-radius:50%;" +
+            "background:" + fill + ";border:" + sw + "px solid " + stroke + ";" +
+            "box-sizing:content-box;transform:translateY(50%);pointer-events:none;";
+          return new google.maps.marker.AdvancedMarkerElement({
+            map: nav.gmap, position: { lat: lat, lng: lng }, content: d, zIndex: z || 1
+          });
+        }
+        function gmSetRouteData(data) {
+          gmClearOverlays();
+          var line = data && data.line && data.line.geometry;
+          if (line && line.coordinates && line.coordinates.length > 1) {
+            var path = line.coordinates.map(function (c) { return { lat: c[1], lng: c[0] }; });
+            nav.gmOverlays.push(new google.maps.Polyline({
+              map: nav.gmap, path: path, clickable: false, zIndex: 1,
+              strokeColor: "#ffffff", strokeOpacity: 1, strokeWeight: 12
+            }));
+            nav.gmOverlays.push(new google.maps.Polyline({
+              map: nav.gmap, path: path, clickable: false, zIndex: 2,
+              strokeColor: glRouteColor(), strokeOpacity: 1, strokeWeight: 7
+            }));
+          }
+          ((data && data.pts && data.pts.features) || []).forEach(function (f) {
+            var c = f.geometry.coordinates, pr = f.properties;
+            nav.gmOverlays.push(gmDotMarker(c[1], c[0], pr.r, pr.fill, pr.stroke, pr.sw,
+                                            pr.r > 5 ? 3 : 2));
+          });
+        }
+        var gmInfoWindow = null;
+        function gmAddCamMarker(cam, el, popupHtml) {
+          var mk = new google.maps.marker.AdvancedMarkerElement({
+            map: nav.gmap, position: { lat: cam.lat, lng: cam.lng }, content: el, zIndex: 5
+          });
+          el.style.transform = "translateY(50%)";
+          mk.addListener("click", function () {
+            if (!gmInfoWindow) gmInfoWindow = new google.maps.InfoWindow({ maxWidth: 280 });
+            gmInfoWindow.setContent(popupHtml);
+            gmInfoWindow.open({ map: nav.gmap, anchor: mk });
+          });
+          nav.glCamMarkers.push({ remove: function () { mk.map = null; } });
+        }
+        function gmPosMarker(pos) {
+          var wrap = document.createElement("div");
+          wrap.style.cssText = "width:34px;height:34px;transform-origin:50% 50%;";
+          var el = document.createElement("div");
+          el.style.width = "34px";
+          el.style.height = "34px";
+          el.innerHTML = '<div class="pos-marker"><div class="pos-arrow"></div></div>';
+          wrap.appendChild(el);
+          var outer = document.createElement("div");
+          outer.style.cssText = "transform:translateY(50%);";
+          outer.appendChild(wrap);
+          wrap.style.transform = "rotate(" + (-(nav.gl.getBearing() || 0)) + "deg)";
+          nav.gl._posWrap = wrap;
+          var mk = new google.maps.marker.AdvancedMarkerElement({
+            map: nav.gmap, position: { lat: pos.lat, lng: pos.lng }, content: outer, zIndex: 10
+          });
+          return {
+            setLatLng: function (ll) { mk.position = { lat: ll[0], lng: ll[1] }; },
+            getElement: function () { return el; },
+            remove: function () { mk.map = null; if (nav.gl && nav.gl._posWrap === wrap) nav.gl._posWrap = null; }
+          };
+        }
+        /* Google 地址只能用在 Google 地圖上：選了 Google 查到的地點 */
+        function placesFromGoogle() {
+          return ["origin", "destination"].some(function (t) {
+            return selectedPlaces[t] && selectedPlaces[t].src === "google";
+          });
+        }
+        /* 離開 Google 模式（使用者換地圖、載入失敗）：清掉 Google 地址與
+           用它們規劃的路線，不讓 Google 座標出現在其他地圖上 */
+        function dropGooglePlaces(msg) {
+          if (!placesFromGoogle()) return;
+          if (nav.navigating) stopNavigation(false);
+          ["origin", "destination"].forEach(function (t) {
+            if (selectedPlaces[t] && selectedPlaces[t].src === "google") {
+              placeEls[t].input.value = "";
+              clearSelectedPlace(t);
+              hideSuggest(t);
+            }
+          });
+          nav.route = null;
+          nav.candidates = null;
+          if (nav.layerGroup) nav.layerGroup.clearLayers();
+          clearSavedNavState();
+          showNavAlert("");
+          refresh();
+          showOrientToast(msg || "Google 查到的地址只能用在 Google 地圖上，已清除，請重新輸入", 4500);
+        }
+        function onGoogleFailed(reason) {
+          if (gmaps.state === "failed") return;
+          var wasGoogle = !!nav.gmap;
+          gmaps.state = "failed";
+          gmaps.reason = reason || "";
+          dropGooglePlaces("Google 地圖載入不了，已改用新版地圖；Google 查到的地址已清除，請重新輸入");
+          if (wasGoogle || nav.map) rebuildMap(!nav.navigating, true);
+          syncMapPrefButtons();
+          renderGmKeyStatus();
+        }
+        function onGoogleReady() {
+          if (mapPrefs.engine === "google" && nav.map && !nav.gmap) {
+            rebuildMap(!nav.navigating, true);
+          }
+          syncMapPrefButtons();
+          renderGmKeyStatus();
+        }
         /* 主題切換：換向量底圖樣式，style.load 後把路線圖層加回 */
         function glApplyTheme() {
           if (!nav.gl) return;
+          if (nav.gmap) {
+            /* Google 的日夜配色只能在建立地圖時設定：重建（多算一次載入） */
+            rebuildMap(!nav.navigating, true);
+            return;
+          }
           nav.gl._hpStyleOk = false;
           nav.gl.setStyle(styleUrlFor(currentTheme));
           glWatchStyle(nav.gl);
@@ -5824,7 +6320,10 @@
         function syncMapPrefButtons() {
           var vecAvail = typeof window.maplibregl !== "undefined" &&
             webglSupported() && !vectorFailed;
-          var vecOn = useVectorMap();
+          var gOn = useGoogleMap() || (mapPrefs.engine === "google" &&
+                                       gmaps.state === "loading");
+          var vecOn = useVectorMap() || gOn;
+          var shown = gOn ? "google" : useVectorMap() ? "vector" : "classic";
           document.querySelectorAll(".view-btn").forEach(function (btn) {
             var heading = btn.getAttribute("data-view") === "heading";
             var on = heading ? mapPrefs.headingUp : mapPrefs.view3d;
@@ -5835,16 +6334,28 @@
           });
           document.querySelectorAll(".engine-btn").forEach(function (btn) {
             var e = btn.getAttribute("data-engine");
-            btn.setAttribute("aria-pressed",
-              (vecOn ? "vector" : "classic") === e ? "true" : "false");
+            btn.setAttribute("aria-pressed", shown === e ? "true" : "false");
             if (e === "vector") btn.disabled = !vecAvail;
           });
           var st = document.getElementById("engineStatus");
           if (st) {
-            st.textContent = !vecAvail
-              ? "這支手機或目前網路載入不了新版地圖，已用經典地圖"
-              : vecOn ? "新版：清楚的道路配色、可車頭朝上與 3D，較耗電"
-                      : "經典：圖磚地圖較省電，只能北朝上平面顯示";
+            var txt;
+            if (mapPrefs.engine === "google" && !gmaps.key) {
+              txt = "要用 Google 地圖，請先在下方貼上你的 Google 金鑰";
+            } else if (mapPrefs.engine === "google" && gmaps.state === "failed") {
+              txt = "Google 地圖載入不了（" + gmaps.reason + "），已改用" +
+                (useVectorMap() ? "新版" : "經典") + "地圖";
+            } else if (mapPrefs.engine === "google" && gmaps.state === "loading") {
+              txt = "Google 地圖載入中…";
+            } else if (useGoogleMap()) {
+              txt = "Google：地址用 Google 門牌定位，可車頭朝上與 3D；每打開一次地圖算一次 Google 用量";
+            } else if (!vecAvail) {
+              txt = "這支手機或目前網路載入不了新版地圖，已用經典地圖";
+            } else {
+              txt = vecOn ? "新版：清楚的道路配色、可車頭朝上與 3D，較耗電"
+                          : "經典：圖磚地圖較省電，只能北朝上平面顯示";
+            }
+            st.textContent = txt;
           }
         }
         /* 切換地圖樣式：導航地圖與選點地圖都換，導航中也不中斷 */
@@ -5873,23 +6384,117 @@
             glApplyViewNow();
           });
         });
+        function selectMapEngine(e) {
+          if (e === mapPrefs.engine && e !== "google" &&
+              (e === "classic" || useVectorMap())) return;
+          if (e === "google" && !gmaps.key) {
+            mapPrefs.engine = "google";
+            writePref(MAP_ENGINE_KEY, "google");
+            syncMapPrefButtons();
+            renderGmKeyStatus("請先貼上 Google 金鑰再按「儲存並使用」");
+            var ki = document.getElementById("gmKeyInput");
+            if (ki) ki.focus();
+            return;
+          }
+          if (mapPrefs.engine === "google" && e !== "google" && placesFromGoogle()) {
+            if (nav.navigating &&
+                !window.confirm("換掉 Google 地圖會結束導航，並清除用 Google 查到的起點或終點。要換嗎？")) {
+              return;
+            }
+            mapPrefs.engine = e;
+            dropGooglePlaces("Google 查到的地址只能用在 Google 地圖上，已清除，請重新輸入");
+          }
+          mapPrefs.engine = e;
+          writePref(MAP_ENGINE_KEY, e);
+          if (e === "vector") vectorFailed = false;
+          if (e === "google") {
+            if (gmaps.state === "failed" && !gmaps.injected) gmaps.state = "idle";
+            loadGoogleMaps();
+          }
+          syncMapPrefButtons();
+          switchMapEngine();
+          syncMapPrefButtons();
+          renderGmKeyStatus();
+        }
         document.querySelectorAll(".engine-btn").forEach(function (btn) {
           btn.addEventListener("click", function () {
-            var e = btn.getAttribute("data-engine");
-            if (e === mapPrefs.engine && (e === "classic" || useVectorMap())) return;
-            mapPrefs.engine = e;
-            writePref(MAP_ENGINE_KEY, e);
-            if (e === "vector") vectorFailed = false;
-            syncMapPrefButtons();
-            switchMapEngine();
-            syncMapPrefButtons();
+            selectMapEngine(btn.getAttribute("data-engine"));
           });
         });
+        /* 金鑰欄位：存在這支手機；換金鑰要重新載入頁面
+           （Google 程式庫一個頁面只能用一把金鑰載入一次） */
+        function renderGmKeyStatus(msg) {
+          var el = document.getElementById("gmKeyStatus");
+          if (!el) return;
+          if (msg) { el.textContent = msg; return; }
+          el.textContent = !gmaps.key
+            ? "金鑰只存在這支手機的瀏覽器，不會放上網站。"
+            : gmaps.state === "ready" ? "已儲存金鑰（只存在這支手機）。Google 地圖可以使用。"
+            : gmaps.state === "failed" ? "已儲存金鑰，但 Google 地圖載入不了：" + gmaps.reason +
+                "。請檢查金鑰、網址限制和已啟用的 API。"
+            : gmaps.state === "loading" ? "已儲存金鑰，Google 地圖載入中…"
+            : "已儲存金鑰（只存在這支手機）。在「地圖」選 Google 就會使用。";
+        }
+        (function initGmKeyUi() {
+          var ki = document.getElementById("gmKeyInput");
+          var mi = document.getElementById("gmMapIdInput");
+          var saveBtn = document.getElementById("gmKeySave");
+          var clearBtn = document.getElementById("gmKeyClear");
+          if (!ki || !saveBtn) return;
+          if (gmaps.key) ki.value = gmaps.key.slice(0, 6) + "…（已儲存）";
+          if (mi) mi.value = gmaps.mapId;
+          ki.addEventListener("focus", function () {
+            if (/（已儲存）$/.test(ki.value)) ki.value = "";
+          });
+          saveBtn.addEventListener("click", function () {
+            var k = ki.value.trim();
+            var mid = mi ? mi.value.trim() : "";
+            if (/（已儲存）$/.test(k)) k = gmaps.key;
+            if (!/^[A-Za-z0-9_\-]{20,}$/.test(k)) {
+              renderGmKeyStatus("金鑰格式不對：請貼上 Google Cloud 給的整串金鑰（通常 AIza 開頭）");
+              return;
+            }
+            if (nav.navigating) {
+              renderGmKeyStatus("導航中先不換金鑰，結束導航後再按一次");
+              return;
+            }
+            var changed = k !== gmaps.key || mid !== gmaps.mapId;
+            writePref(GMAPS_KEY_KEY, k);
+            writePref(GMAPS_MAPID_KEY, mid);
+            writePref(MAP_ENGINE_KEY, "google");
+            if (changed && gmaps.injected) {
+              location.reload();
+              return;
+            }
+            gmaps.key = k;
+            gmaps.mapId = mid;
+            ki.value = k.slice(0, 6) + "…（已儲存）";
+            if (gmaps.state === "failed") gmaps.state = "idle";
+            selectMapEngine("google");
+          });
+          if (clearBtn) clearBtn.addEventListener("click", function () {
+            if (nav.navigating && placesFromGoogle() &&
+                !window.confirm("清除金鑰會結束導航，並清除用 Google 查到的地址。要清除嗎？")) return;
+            try {
+              window.localStorage.removeItem(GMAPS_KEY_KEY);
+              window.localStorage.removeItem(GMAPS_MAPID_KEY);
+            } catch (e) { /* 忽略 */ }
+            var wasInjected = gmaps.injected;
+            gmaps.key = ""; gmaps.mapId = "";
+            ki.value = ""; if (mi) mi.value = "";
+            if (mapPrefs.engine === "google") selectMapEngine("vector");
+            if (wasInjected) { location.reload(); return; }
+            renderGmKeyStatus();
+          });
+          renderGmKeyStatus();
+          if (googleWanted()) loadGoogleMaps();
+        })();
         syncMapPrefButtons();
 
         function ensureMap() {
           if (nav.map) return nav.map;
-          var glReady = useVectorMap() && glInitNavMap();
+          var glReady = (useGoogleMap() && gmInitNavMap()) ||
+                        (useVectorMap() && glInitNavMap());
           if (!glReady) {
           if (typeof L === "undefined") return nav.map;
           /* 關掉淡入與縮放動畫：iOS WebView 在 rotate 容器內做
@@ -6059,7 +6664,7 @@
             scheduleMapRelayout(refit);
             return true;
           }
-          if (typeof L === "undefined" && !useVectorMap()) return false;
+          if (typeof L === "undefined" && !useVectorMap() && !useGoogleMap()) return false;
           var el = mapContainerEl();
           if (!force && (!el || el.clientWidth < 10 || el.clientHeight < 10)) {
             /* 容器隱藏中先不重建，
@@ -6080,7 +6685,10 @@
           nav.posMarker = null;
           nav.posCircle = null;
           if (nav.gl) glClearCamMarkers();
+          if (nav.gmap) gmClearOverlays();
           nav.gl = null;
+          nav.gmap = null;
+          document.body.classList.remove("gm-active");
           nav.glRouteData = null;
           nav.scaleControl = null;
           try { oldMap.remove(); } catch (e) { /* 已移除就算了 */ }
@@ -7064,6 +7672,10 @@
         /* 比例尺每次地圖移動都會改寫 DOM，騎乘中用不到就移除 */
         function setRideScale(ride) {
           if (!nav.map) return;
+          if (nav.gmap) {
+            try { nav.gmap.setOptions({ zoomControl: !ride }); } catch (e) { /* 忽略 */ }
+            return;
+          }
           if (ride && nav.scaleControl) {
             nav.map.removeControl(nav.scaleControl);
             nav.scaleControl = null;
@@ -7111,7 +7723,8 @@
               key: metricsKey,
               topH: ride && !navBanner.hidden
                 ? navBanner.offsetTop + navBanner.offsetHeight + 10 : 0,
-              bottomH: ride && !navStatsEl.hidden ? navStatsEl.offsetHeight : 0
+              /* Google 地圖騎乘中底邊停在資訊列上方，不必再扣 */
+              bottomH: ride && !navStatsEl.hidden && !nav.gmap ? navStatsEl.offsetHeight : 0
             };
           }
           var topH = nav.followMetrics.topH;
@@ -8539,6 +9152,14 @@
               clearSavedNavState();
               return false;
             }
+            /* Google 查到的地址只能在 Google 地圖模式還原 */
+            var gSaved = [saved.originPlace, saved.destinationPlace].some(function (pl) {
+              return pl && pl.src === "google";
+            });
+            if (gSaved && !googleWanted()) {
+              clearSavedNavState();
+              return false;
+            }
             nav.restoring = true;
             originEl.value = saved.origin;
             destEl.value = saved.destination;
@@ -8709,7 +9330,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.3";
+        var APP_VERSION = "2026-12-13.4";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
