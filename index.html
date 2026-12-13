@@ -1518,6 +1518,7 @@
       .home-row { display: flex; gap: 10px; margin-top: 14px; }
       .rides-btn { width: 100%; margin-top: 10px; min-height: 52px; font-size: 16px; }
       .route-gpx-btn { width: 100%; margin-top: 10px; min-height: 50px; font-size: 15px; }
+      body.ride-mode .route-gpx-btn, body.ride-mode .rides-btn { display: none !important; }
       .rides-modal { position: fixed; inset: 0; z-index: 5000; background: rgba(15, 23, 42, 0.55);
         display: flex; align-items: flex-end; justify-content: center; }
       .rides-modal[hidden] { display: none; }
@@ -10382,7 +10383,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-13.21";
+        var APP_VERSION = "2026-12-13.22";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
