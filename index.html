@@ -1525,7 +1525,7 @@
         display: flex; align-items: flex-end; justify-content: center; }
       .rides-modal[hidden] { display: none; }
       body.rides-open { overflow: hidden; }
-      .rides-panel { background: var(--card, #fff); color: inherit; width: 100%; max-width: 760px;
+      .rides-panel { background: var(--surface); color: var(--ink); width: 100%; max-width: 760px;
         max-height: 92vh; overflow-y: auto; border-radius: 18px 18px 0 0;
         padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); box-sizing: border-box; }
       .rides-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -1538,8 +1538,8 @@
       .ri-date { font-size: 13px; opacity: 0.75; }
       .ri-route { font-size: 17px; font-weight: 700; }
       .ri-stats { font-size: 14px; }
-      .ri-over { color: #dc2626; }
-      .rides-clear { width: 100%; margin-top: 16px; color: #b91c1c; }
+      .ri-over { color: var(--red); }
+      .rides-clear { width: 100%; margin-top: 16px; color: var(--red); }
       #rideDetail h3 { font-size: 17px; margin: 12px 0 8px; }
       .ride-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
       .ride-stats div { background: rgba(148, 163, 184, 0.14); border-radius: 10px; padding: 8px; text-align: center; }
@@ -1549,7 +1549,7 @@
       .ride-events { font-size: 14px; line-height: 1.5; }
       .ride-actions { display: flex; gap: 10px; }
       .ride-actions .btn-plan { flex: 1; margin: 0; }
-      .ride-del { color: #b91c1c; }
+      .ride-del { color: var(--red); }
       .ride-note { font-size: 12px; opacity: 0.75; line-height: 1.5; }
       .btn-home {
         appearance: none; font: inherit; cursor: pointer; flex: 1;
@@ -11732,7 +11732,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-13.35";
+        var APP_VERSION = "2026-12-13.36";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
