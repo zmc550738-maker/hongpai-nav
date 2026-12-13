@@ -4445,17 +4445,17 @@
           if (route._vh) return Promise.resolve(route._vh);
           var pts = vhSample(route.latlngs || []), chunks = [];
           for (var s = 0; s < pts.length - 1; s += 1199) chunks.push(pts.slice(s, s + 1200));
-          var edges = [], chain = Promise.resolve();
-          chunks.forEach(function (ch) {
-            chain = chain.then(function () {
-              return vhPost("/trace_attributes", {
-                shape: ch.map(function (p) { return { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6) }; }),
-                costing: "auto", shape_match: "map_snap",
-                filters: { attributes: ["edge.road_class", "edge.names", "edge.length", "edge.use"], action: "include" }
-              }, 20000).then(function (j) { edges = edges.concat(j.edges || []); });
-            });
-          });
+          /* 各段同時送出（手機網路逐段排隊太慢），結果依原順序接回 */
+          var parts = [];
+          var chain = Promise.all(chunks.map(function (ch, ci) {
+            return vhPost("/trace_attributes", {
+              shape: ch.map(function (p) { return { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6) }; }),
+              costing: "auto", shape_match: "map_snap",
+              filters: { attributes: ["edge.road_class", "edge.names", "edge.length", "edge.use"], action: "include" }
+            }, 12000).then(function (j) { parts[ci] = j.edges || []; });
+          }));
           return chain.then(function () {
+            var edges = [].concat.apply([], parts);
             var hits = vhScanEdges(edges);
             var res = { ok: true, edges: edges.length,
                         bad: hits.map(function (h) { return h.label + "（" + fmtDist(h.m) + "，道路等級複查）"; }) };
@@ -5366,15 +5366,19 @@
         /* 道路等級複查：挑出三種模式的路線後，逐條送 Valhalla 複查；
            被查出國道等級路段的就標成禁行、重新挑，直到選出的都通過（最多 4 輪）。
            每條路線只查一次（結果存在 route._vh）。 */
+        /* 複查總時間上限：手機網路慢或 Valhalla 塞車時，不讓規劃卡住，
+           超過就先給已通過路名掃描的路線，並註明複查未完成 */
+        var VH_BUDGET_MS = 15000;
         function vhVerifyCandidates(pools) {
-          var round = 0;
+          var round = 0, deadline = Date.now() + VH_BUDGET_MS;
           function step() {
             var c = buildCandidatesFromPools(pools);
             var chosen = [c.best, c.express, c.shortest].filter(function (r, i, a) {
               return r && a.indexOf(r) === i;
             });
             var todo = chosen.filter(function (r) { return !r._vh; });
-            if (!todo.length || round >= 4) {
+            var left = deadline - Date.now();
+            if (!todo.length || round >= 4 || left <= 0) {
               var checked = chosen.filter(function (r) { return r._vh; });
               c.vhState = !chosen.length ? "none"
                 : checked.length === chosen.length && checked.every(function (r) { return r._vh.ok; }) ? "ok"
@@ -5382,7 +5386,13 @@
               return c;
             }
             round++;
-            return Promise.all(todo.map(vhVerifyRoute)).then(function (results) {
+            var timer;
+            var timeout = new Promise(function (res) {
+              timer = setTimeout(function () { res(null); }, left);
+            });
+            return Promise.race([Promise.all(todo.map(vhVerifyRoute)), timeout]).then(function (results) {
+              clearTimeout(timer);
+              if (!results) { deadline = 0; return step(); }
               results.forEach(function (res, i) {
                 if (res.ok && res.bad.length) {
                   res.bad.forEach(function (l) {
@@ -7463,7 +7473,7 @@
             ? "✅ <strong>道路等級複查通過</strong>：已用圖資的道路等級逐段比對（不靠路名，含無路名匝道），沒有國道等級路段。"
             : state === "partial"
               ? "⚠ <strong>道路等級複查部分完成</strong>：有路線沒查到（複查服務忙碌），沒查到的只做了路名掃描，出發前請自己再看一次路名。"
-              : "⚠ <strong>道路等級複查未完成</strong>（複查服務連不上），這次只做了路名掃描。出發前請展開轉彎步驟確認沒有國道編號。";
+              : "⚠ <strong>道路等級複查未完成</strong>（複查服務連不上或回應太慢），這次只做了路名掃描。出發前請展開轉彎步驟確認沒有國道編號。";
           navStatusEl.insertAdjacentElement("afterend", p);
         }
         function planInAppRoute(plans, fromCity, toCity, key) {
@@ -7486,7 +7496,7 @@
           renderRouteModeInfo();
           navStatusEl.textContent = (plans[0] && plans[0].direction === "local"
             ? "市區路線規劃中，逐條掃描候選…" : "順／逆時針兩方向規劃三種路線中…") +
-            "（會再用道路等級複查，約多 1～3 秒）";
+            "（會再用道路等級複查，通常多 2～5 秒，最多約 15 秒）";
           (function () { var o = document.getElementById("vhStateNote"); if (o) o.remove(); })();
           Promise.all([
             resolveCoord(originEl.value.trim(), fromCity, selectedPlaces.origin),
@@ -9888,7 +9898,7 @@
           window.addEventListener("resize", syncBannerH);
           syncBannerH();
         })();
-        var APP_VERSION = "2026-12-13.14";
+        var APP_VERSION = "2026-12-13.15";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
