@@ -5333,9 +5333,11 @@
            的安全路線（fallback 標記，說明文字會註明）；express 不退回。
            三種全擋下時回傳 blockedPreview 供地圖預覽（開始按鈕仍擋下）。
            directionSummary：兩方向各自最快的 安全路線，供比較說明。 */
-        function fetchAllCandidates(planPoints) {
+        function fetchAllCandidates(planPoints, onlyMode) {
           var modes = ["best", "express", "shortest"];
           return Promise.all(modes.map(function (mode) {
+            /* 騎乘中重新規劃只算目前模式，其餘給空池，快很多 */
+            if (onlyMode && mode !== onlyMode) return Promise.resolve([]);
             return fetchSetsPool(modePointSets(mode, planPoints))
               .catch(function () { return []; });
           })).then(function (pools) {
@@ -8358,8 +8360,8 @@
             } else if (distM > 0.3) {
               settled = false;
               var tau = predicting ? 140
-                      : nav.powerMode === "cruise" ? 900
-                      : nav.powerMode === "near" ? 220 : 350;
+                      : nav.powerMode === "cruise" ? 400
+                      : nav.powerMode === "near" ? 150 : 200;
               var alpha = 1 - Math.exp(-dt / tau);
               nav.displayPos.lat += (target.lat - nav.displayPos.lat) * alpha;
               nav.displayPos.lng += (target.lng - nav.displayPos.lng) * alpha;
@@ -8521,10 +8523,13 @@
              就自動以目前位置＋剩餘走廊經由點重新規劃替代道路，
              不需使用者操作；冷卻時間避免頻繁重規劃。 */
           var accuracy = c.accuracy || 999;
-          if (proj.dist > 50 && accuracy < 80 && remaining > 200 && !nav.arrived) {
+          /* 加快：門檻依定位精度（精度好時 35 公尺就算偏離，最多 50 公尺），
+             車速快時 2 次定位、約 2.5 秒就判定（原本 50 公尺、6 秒、3 次） */
+          var offLimit = Math.min(50, Math.max(35, accuracy * 1.5));
+          if (proj.dist > offLimit && accuracy < 80 && remaining > 200 && !nav.arrived) {
             if (!nav.offSince) { nav.offSince = nowMs; nav.offFixes = 1; }
             else nav.offFixes++;
-          } else if (proj.dist < 35) {
+          } else if (proj.dist < 25) {
             nav.offSince = 0;
             nav.offFixes = 0;
             if (nav.offRoute && !nav.replanBusy && !nav.danger.active) {
@@ -8538,7 +8543,8 @@
           var offForMs = nav.offSince ? nowMs - nav.offSince : 0;
           if (nav.danger.active) {
             /* 警告中不從國道上重新規劃；離開國道後會自動重規劃 */
-          } else if (!nav.offRoute && nav.offSince && offForMs >= 6000 && nav.offFixes >= 3) {
+          } else if (!nav.offRoute && nav.offSince && nav.offFixes >= 2 &&
+                     offForMs >= ((nav.speedKmh || 0) >= 30 ? 2500 : 4000)) {
             nav.offRoute = true;
             closeRideMenu();
             showNavAlert("<strong>⚠ 已偏離規劃路線約 " + fmtDist(proj.dist) +
@@ -8549,9 +8555,9 @@
             }
             autoReplan(false);
           } else if (nav.offRoute && !nav.replanBusy && nav.offSince &&
-                     offForMs >= 6000 && nav.offFixes >= 3 &&
-                     nowMs - nav.lastAutoReplanAt >= 60000) {
-            /* 上次自動重規劃失敗且仍偏離：冷卻 60 秒後再自動試一次 */
+                     offForMs >= 3000 && nav.offFixes >= 2 &&
+                     nowMs - nav.lastAutoReplanAt >= 20000) {
+            /* 上次自動重規劃失敗或新路線又偏離：20 秒後再自動試一次 */
             autoReplan(false);
           }
 
@@ -9178,7 +9184,7 @@
         function autoReplan(force) {
           if (!nav.route || !nav.currentPos || !nav.destCoord || nav.replanBusy) return;
           var nowMs = Date.now();
-          if (!force && nowMs - nav.lastAutoReplanAt < 45000) return;
+          if (!force && nowMs - nav.lastAutoReplanAt < 15000) return;
           nav.lastAutoReplanAt = nowMs;
           closeRideMenu();
           nav.replanBusy = true;
@@ -9223,7 +9229,7 @@
               speak(voiceText, true);
             }
           }
-          fetchAllCandidates([{ plan: replanPlan, points: points }]).then(function (picked) {
+          fetchAllCandidates([{ plan: replanPlan, points: points }], nav.routeMode).then(function (picked) {
             if (!picked[nav.routeMode]) {
               replanFailed("<strong>✕ 重新規劃的替代路線含禁行路段，不要跟隨：</strong>" +
                 picked.blockedNames.map(escapeHtml).join("、") +
@@ -9637,7 +9643,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.7";
+        var APP_VERSION = "2026-12-13.8";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
