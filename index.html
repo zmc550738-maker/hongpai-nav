@@ -9555,6 +9555,10 @@
           if (!nav.route || !nav.currentPos || !nav.destCoord || nav.replanBusy) return;
           var nowMs = Date.now();
           if (!force && nowMs - nav.lastAutoReplanAt < 15000) return;
+          /* 還沒出發（停在起點附近、幾乎沒速度）：室內 GPS 飄移常被當成偏離，
+             不自動重新規劃，等真的騎起來再說 */
+          if (!force && (nav.speedKmh == null || nav.speedKmh < 6) && (nav.lastS || 0) < 500 &&
+              nav.originCoord && haversineKm(nav.currentPos, nav.originCoord) < 0.4) return;
           nav.lastAutoReplanAt = nowMs;
           closeRideMenu();
           nav.replanBusy = true;
@@ -9562,13 +9566,29 @@
           navReplanBtn.textContent = "重新規劃中…";
           var s = nav.lastS;
           var savedSeg = nav.lastSeg;
-          var remainingNodes = (nav.nodes || []).slice(1, -1).filter(function (n) {
+          /* 哪些走廊點還沒經過：
+             - 點在目前路線上（1.5 公里內）：看它在路線上的位置是否在前方；
+             - 點不在路線上（最短模式走省道時）：看走廊點的先後順序，
+               只留在「目前位置最接近的那一段走廊」之後的點。
+             舊版用「離終點比目前位置近」判斷，繞島往南再往東時
+             （嘉義→花蓮）會把台1／南部的點全丟掉，新路線直接被拉上國道。 */
+          var mids = (nav.nodes || []).slice(1, -1);
+          var segIdx = -1, segBest = Infinity;
+          var all = (nav.nodes || []);
+          for (var ni = 0; ni < all.length - 1; ni++) {
+            var a = all[ni], b = all[ni + 1];
+            var kx = 111.32 * Math.cos(nav.currentPos.lat * Math.PI / 180), ky = 110.54;
+            var ax = (a.lng - nav.currentPos.lng) * kx, ay = (a.lat - nav.currentPos.lat) * ky;
+            var bx = (b.lng - nav.currentPos.lng) * kx, by = (b.lat - nav.currentPos.lat) * ky;
+            var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+            var tt = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+            var dd = Math.hypot(ax + dx * tt, ay + dy * tt);
+            if (dd < segBest) { segBest = dd; segIdx = ni; }
+          }
+          var remainingNodes = mids.filter(function (n, i) {
             var proj = projectOnRoute(n);
-            /* 目前模式是最短（省道）時走廊點不在路線上，投影位置
-               不可靠，再用「離終點不比目前位置遠太多」濾掉已過的點 */
-            return proj && proj.s > s + 800 &&
-              haversineKm(n, nav.destCoord) <=
-                haversineKm(nav.currentPos, nav.destCoord) + 15;
+            if (proj && proj.dist < 1500) return proj.s > s + 800;
+            return i + 1 > segIdx;   /* mids[i] 是 nodes[i+1] */
           });
           nav.lastSeg = savedSeg;
           var points = [nav.currentPos].concat(remainingNodes).concat([nav.destCoord]);
@@ -10429,7 +10449,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-13.23";
+        var APP_VERSION = "2026-12-13.24";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
