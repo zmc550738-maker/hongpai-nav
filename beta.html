@@ -2410,6 +2410,24 @@
           { label: "高雄", lat: 22.62501, lng: 120.29740 }
         ];
         /* 南部台1線（高雄→楓港）：鳳山、屏東、萬丹、潮州、枋寮、枋山、楓港 */
+        /* 西部內陸台1線（嘉義市→台南→高雄）：與台61／台17海線平行、
+           距離短很多（嘉義往南、往東部時特別有感）。座標取自 OSM 台1線本身。 */
+        var INLAND1_POINTS = [
+          { label: "嘉義市", lat: 23.48054, lng: 120.43884 },
+          { label: "水上", lat: 23.43029, lng: 120.39619 },
+          { label: "後壁", lat: 23.36599, lng: 120.36113 },
+          { label: "新營", lat: 23.30341, lng: 120.32226 },
+          { label: "柳營", lat: 23.27016, lng: 120.31487 },
+          { label: "官田", lat: 23.18839, lng: 120.32770 },
+          { label: "善化", lat: 23.12717, lng: 120.31861 },
+          { label: "新市", lat: 23.07221, lng: 120.29819 },
+          { label: "永康", lat: 23.04196, lng: 120.25475 },
+          { label: "仁德", lat: 22.98478, lng: 120.23268 },
+          { label: "湖內", lat: 22.90567, lng: 120.22936 },
+          { label: "路竹", lat: 22.85569, lng: 120.26102 },
+          { label: "岡山", lat: 22.79368, lng: 120.29886 },
+          { label: "楠梓", lat: 22.72468, lng: 120.32285 }
+        ];
         var SOUTH1_POINTS = [
           { label: "鳳山", lat: 22.63631, lng: 120.35700 },
           { label: "屏東", lat: 22.66281, lng: 120.49159 },
@@ -2578,10 +2596,13 @@
             access: [{ node: "台西", connector: [
               { label: "虎尾台78", lat: 23.68728, lng: 120.42030, road: "台78線" }] }] },
           { name: "嘉義", keys: ["嘉義", "朴子", "布袋", "民雄"], lat: 23.48, lng: 120.45,
-            access: [{ node: "東石", connector: [
-              { label: "太保", lat: 23.45909, lng: 120.33282, road: "台82線" },
-              { label: "朴子台82", lat: 23.45371, lng: 120.21914, road: "台82線" }
-            ] }] },
+            access: [
+              { node: "嘉義市", connector: [] },
+              { node: "東石", connector: [
+                { label: "太保", lat: 23.45909, lng: 120.33282, road: "台82線" },
+                { label: "朴子台82", lat: 23.45371, lng: 120.21914, road: "台82線" }
+              ] }
+            ] },
           { name: "台南", keys: ["台南", "臺南", "永康", "新營", "七股", "安平"], lat: 23.00, lng: 120.21,
             access: [{ node: "台南", connector: [] }] },
           { name: "台東", keys: ["台東", "臺東", "成功", "太麻里"], lat: 22.76, lng: 121.15,
@@ -3300,6 +3321,11 @@
             labels: WEST_POINTS.map(function (p) { return p.label; }) },
           { zone: "南部段", road: "台17線", short: "台17",
             labels: ["七股", "安南", "台南", "茄萣", "彌陀", "左營", "高雄"] },
+          { zone: "西部台1段", road: "台1線（西部內陸）", short: "台1西部",
+            labels: ["嘉義市", "水上", "後壁", "新營", "柳營", "官田", "善化",
+                     "新市", "永康", "台南"] },
+          { zone: "西部台1段", road: "台1線（西部內陸）", short: "台1西部",
+            labels: ["台南", "仁德", "湖內", "路竹", "岡山", "楠梓", "高雄"] },
           { zone: "南部段", road: "台1線", short: "台1",
             labels: ["高雄", "鳳山", "屏東", "萬丹", "潮州", "枋寮", "枋山", "楓港"] },
           { zone: "南部段", road: "台17線海岸", short: "台17海岸",
@@ -3332,7 +3358,7 @@
         ];
         /* 節點座標註冊表：label → {label, lat, lng} */
         var RING_NODES = {};
-        [WEST_POINTS, EAST_POINTS, SOUTH17_POINTS, SOUTH1_POINTS,
+        [WEST_POINTS, EAST_POINTS, SOUTH17_POINTS, INLAND1_POINTS, SOUTH1_POINTS,
          COAST17_POINTS, NANHUI_POINTS, COAST11_POINTS, VALLEY9_POINTS,
          NORTH2_POINTS, TAIPEI_LINK_POINTS].forEach(function (list) {
           list.forEach(function (p) {
@@ -3365,6 +3391,9 @@
             });
           }
           interpolate(["林園", "東港", "林邊", "佳冬"], "高雄", "枋寮");
+          interpolate(["嘉義市", "水上", "後壁", "新營", "柳營", "官田", "善化",
+                       "新市", "永康"], "東石", "台南");
+          interpolate(["仁德", "湖內", "路竹", "岡山", "楠梓"], "台南", "高雄");
           interpolate(["鹿野", "關山", "池上", "富里", "玉里", "瑞穗",
                        "光復", "鳳林", "壽豐", "吉安"], "台東", "花蓮市");
           interpolate(["石牌界", "坪林", "北宜八段", "北宜六段", "石碇",
@@ -3561,12 +3590,12 @@
             var inDir = all.filter(function (p) { return p.direction === dir; });
             var out = [];
             if (!inDir.length) return out;
-            out.push(inDir[0]);
-            for (var i = 1; i < inDir.length; i++) {
-              if (inDir[i].signature !== inDir[0].signature) {
-                out.push(inDir[i]);
-                break;
-              }
+            /* 同方向保留估計最短的 3 個不同走廊組合（例：台1西部／台61海線、台11／縱谷） */
+            var seenSig = {};
+            for (var i = 0; i < inDir.length && out.length < 3; i++) {
+              if (seenSig[inDir[i].signature]) continue;
+              seenSig[inDir[i].signature] = true;
+              out.push(inDir[i]);
             }
             out.forEach(function (plan, i) {
               plan.primary = i === 0;
@@ -5165,7 +5194,8 @@
             if (p.kind !== "corridor") return true;
             var keep = ci % step === 0 || i === lastCorridorIdx ||
                        p.zone === "北宜段" || p.zone === "宜蘭段" ||
-                       p.zone === "台北穿越段" || MANDATORY_LABELS[p.label];
+                       p.zone === "台北穿越段" || p.zone === "西部台1段" ||
+                       MANDATORY_LABELS[p.label];
             ci++;
             return keep;
           });
@@ -9956,7 +9986,7 @@
           window.addEventListener("resize", syncBannerH);
           syncBannerH();
         })();
-        var APP_VERSION = "2026-12-13.18";
+        var APP_VERSION = "2026-12-13.19";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
