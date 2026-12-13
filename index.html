@@ -1623,6 +1623,61 @@
       body.force-landscape .danger-guide { font-size: 21px; margin-top: 10px; line-height: 1.5; }
       body.force-landscape .danger-actions { margin-top: 14px; }
       body.force-landscape .danger-actions button { min-height: 50px; font-size: 16px; }
+      /* ---------- 國3甲木柵交流道提醒（橘色，和誤上國道紅色警告區分） ---------- */
+      #g3Banner {
+        position: fixed; z-index: 2900; pointer-events: none;
+        top: calc(10px + var(--sa-top)); left: calc(10px + var(--sa-left));
+        right: calc(10px + var(--sa-right));
+        margin: 0 auto; max-width: 720px;
+        background: #ff7a00; color: #140800; text-align: center;
+        border: 4px solid #fff; border-radius: 18px;
+        box-shadow: 0 6px 24px rgba(0,0,0,0.45);
+        padding: 10px 14px; font-weight: 900; line-height: 1.3;
+      }
+      #g3Banner[hidden] { display: none !important; }
+      .g3-dist { font-size: clamp(22px, 6vw, 32px); }
+      .g3-main { font-size: clamp(28px, 8vw, 44px); margin-top: 2px; }
+      .g3-sub { font-size: clamp(17px, 4.6vw, 23px); margin-top: 4px;
+                background: rgba(0,0,0,0.18); border-radius: 10px; padding: 4px 8px; }
+      #g3Overlay {
+        position: fixed; inset: 0; z-index: 2990;
+        display: flex; flex-direction: column; align-items: center;
+        justify-content: center; text-align: center;
+        background: #ff8c00; color: #140800;
+        padding: calc(20px + var(--sa-top)) calc(20px + var(--sa-right))
+                 calc(20px + var(--sa-bottom)) calc(20px + var(--sa-left));
+        overflow-y: auto;
+        animation: g3Pulse 0.7s ease-in-out infinite alternate;
+      }
+      #g3Overlay[hidden] { display: none !important; }
+      @keyframes g3Pulse {
+        from { box-shadow: inset 0 0 0 12px #fff; background-color: #ff7a00; }
+        to { box-shadow: inset 0 0 0 12px #140800; background-color: #ffc400; }
+      }
+      @media (prefers-reduced-motion: reduce) { #g3Overlay { animation: none; } }
+      .g3-icon { font-size: clamp(52px, 14vw, 84px); line-height: 1.1; }
+      .g3-title { margin-top: 6px; font-weight: 900; line-height: 1.25;
+                  font-size: clamp(34px, 9.5vw, 60px); }
+      .g3-guide { margin: 16px 0 0; padding: 0; list-style: none;
+                  font-weight: 900; line-height: 1.6; font-size: clamp(21px, 5.8vw, 30px); }
+      #g3OverlayClose {
+        appearance: none; font: inherit; cursor: pointer; margin-top: 22px;
+        min-height: 56px; padding: 12px 24px; border-radius: 999px;
+        font-size: 17px; font-weight: 900;
+        background: #140800; color: #fff; border: 3px solid #fff;
+      }
+      @media (orientation: landscape) and (max-height: 540px) {
+        .g3-icon { font-size: 38px; }
+        .g3-title { font-size: 34px; }
+        .g3-guide { font-size: 20px; margin-top: 8px; line-height: 1.45; }
+        #g3OverlayClose { margin-top: 12px; min-height: 48px; }
+        .g3-main { font-size: 30px; }
+      }
+      body.force-landscape .g3-icon { font-size: 38px; }
+      body.force-landscape .g3-title { font-size: clamp(30px, 8.5dvh, 48px); }
+      body.force-landscape .g3-guide { font-size: 20px; margin-top: 8px; line-height: 1.45; }
+      body.force-landscape #g3OverlayClose { margin-top: 12px; min-height: 48px; }
+      body.force-landscape .g3-main { font-size: 30px; }
     </style>
   </head>
   <body>
@@ -1930,6 +1985,17 @@
       </details>
     </main>
     <div id="orientToast" role="status" aria-live="polite" hidden></div>
+    <div id="g3Banner" role="status" aria-live="assertive" hidden>
+      <div class="g3-dist" id="g3BannerDist"></div>
+      <div class="g3-main" id="g3BannerMain"></div>
+      <div class="g3-sub" id="g3BannerSub"></div>
+    </div>
+    <div id="g3Overlay" role="alertdialog" aria-live="assertive" aria-labelledby="g3OverlayTitle" hidden>
+      <div class="g3-icon" aria-hidden="true">⬆️</div>
+      <div class="g3-title" id="g3OverlayTitle">直行往深坑！<br />不要上國道3號匝道</div>
+      <ul class="g3-guide" id="g3OverlayGuide"></ul>
+      <button type="button" id="g3OverlayClose">知道了，縮小提醒</button>
+    </div>
     <div id="dangerOverlay" role="alertdialog" aria-live="assertive" aria-labelledby="dangerTitle" hidden>
       <div class="danger-icon" aria-hidden="true">⚠️</div>
       <div class="danger-title" id="dangerTitle">您已誤上國道！<br />請立即駛離國道<br />以免發生危險</div>
@@ -3773,6 +3839,320 @@
           }
           return { blocked: null, guo3jia: guo3jia };
         }
+        /* ================= 國道3甲（台北聯絡線）木柵交流道分段提醒 =================
+           國3甲全線紅牌可走（高公局、國道警察局公告），但深坑端前的木柵交流道
+           兩側匝道（東向右側往新店、左側往汐止南港；西向剛從106乙進入時右側
+           往汐止南港）都是國道3號，紅牌禁行。程式內建這段路線幾何（OSM），
+           用 GPS 位置＋行進方向判斷，不靠網路：
+           東向：距交流道約 2 公里、1 公里、500 公尺語音＋畫面大字，最後 300 公尺
+           到通過交流道為全螢幕橘色閃爍提醒（不是誤上國道的紅色警告）；
+           西向：106乙進入國3甲前約 700 公尺提醒，入口分岔前後全螢幕提醒。
+           真的騎上匝道（位置落在匝道上且離合法主線 35 公尺以上，連續 3 次）
+           才跳誤上國道紅色警告；在合法主線上不會跳。 */
+        var G3 = {
+          E: [25.01691,121.54897,25.01685,121.54906,25.01669,121.54930,25.01637,121.54980,25.01593,121.55044,25.01544,121.55119,25.01506,121.55175,25.01467,121.55237,25.01449,121.55273,25.01427,121.55325,25.01415,121.55360,25.01407,121.55387,25.01394,121.55448,25.01390,121.55480,25.01388,121.55511,25.01391,121.55679,25.01397,121.55763,25.01398,121.55792,25.01398,121.55824,25.01396,121.55856,25.01393,121.55890,25.01388,121.55926,25.01382,121.55952,25.01373,121.55982,25.01364,121.56009,25.01351,121.56039,25.01343,121.56055,25.01320,121.56092,25.01305,121.56115,25.01286,121.56138,25.01269,121.56157,25.01251,121.56175,25.01232,121.56190,25.01214,121.56205,25.01180,121.56232,25.01133,121.56271,25.01094,121.56304,25.01077,121.56321,25.01056,121.56344,25.01025,121.56381,25.01006,121.56407,25.00991,121.56429,25.00975,121.56454,25.00960,121.56482,25.00946,121.56509,25.00935,121.56536,25.00923,121.56568,25.00917,121.56586,25.00911,121.56607,25.00904,121.56628,25.00898,121.56651,25.00717,121.57374,25.00709,121.57407,25.00702,121.57435,25.00689,121.57486,25.00676,121.57532,25.00661,121.57579,25.00651,121.57604,25.00640,121.57633,25.00625,121.57662,25.00609,121.57692,25.00592,121.57720,25.00575,121.57745,25.00525,121.57814,25.00511,121.57837,25.00496,121.57862,25.00486,121.57881,25.00477,121.57901,25.00458,121.57946,25.00446,121.57988,25.00439,121.58022,25.00434,121.58051,25.00430,121.58079,25.00427,121.58110,25.00425,121.58151,25.00417,121.58377,25.00411,121.58429,25.00409,121.58446,25.00402,121.58493,25.00396,121.58532,25.00391,121.58562,25.00383,121.58603,25.00377,121.58637,25.00364,121.58689,25.00277,121.59008,25.00237,121.59173,25.00221,121.59256,25.00208,121.59338,25.00201,121.59382,25.00200,121.59391,25.00191,121.59471,25.00187,121.59511,25.00183,121.59579,25.00179,121.59664,25.00177,121.59718,25.00177,121.59738,25.00179,121.59790,25.00181,121.59832,25.00184,121.59868,25.00186,121.59893,25.00189,121.59914,25.00194,121.59945,25.00197,121.59960,25.00198,121.59968,25.00198,121.59974,25.00198,121.59983,25.00197,121.59994,25.00195,121.60005,25.00192,121.60016,25.00186,121.60028,25.00148,121.60096,25.00125,121.60139,25.00095,121.60188,25.00082,121.60208,25.00066,121.60230,25.00046,121.60251,25.00024,121.60272,25.00009,121.60286,24.99993,121.60303,24.99975,121.60326,24.99958,121.60350,24.99946,121.60369,24.99937,121.60388,24.99927,121.60408,24.99919,121.60428,24.99908,121.60459,24.99902,121.60478,24.99898,121.60490,24.99888,121.60528,24.99885,121.60540,24.99880,121.60565,24.99876,121.60589,24.99873,121.60613,24.99867,121.60660,24.99866,121.60692,24.99864,121.60746,24.99863,121.60784,24.99861,121.60810],
+          W: [24.99874,121.60700,24.99874,121.60692,24.99876,121.60653,24.99878,121.60629,24.99880,121.60606,24.99886,121.60575,24.99893,121.60539,24.99909,121.60481,24.99914,121.60464,24.99938,121.60403,24.99944,121.60392,24.99949,121.60382,24.99968,121.60349,24.99984,121.60327,25.00003,121.60304,25.00029,121.60279,25.00049,121.60260,25.00073,121.60234,25.00101,121.60195,25.00131,121.60143,25.00195,121.60031,25.00200,121.60020,25.00204,121.60008,25.00206,121.59997,25.00207,121.59988,25.00207,121.59974,25.00206,121.59967,25.00205,121.59958,25.00201,121.59935,25.00197,121.59911,25.00194,121.59889,25.00192,121.59867,25.00189,121.59832,25.00188,121.59794,25.00188,121.59748,25.00188,121.59740,25.00188,121.59714,25.00190,121.59619,25.00193,121.59561,25.00198,121.59496,25.00202,121.59452,25.00208,121.59410,25.00210,121.59392,25.00218,121.59328,25.00230,121.59263,25.00246,121.59191,25.00257,121.59132,25.00289,121.59008,25.00327,121.58863,25.00375,121.58681,25.00386,121.58634,25.00393,121.58606,25.00400,121.58563,25.00407,121.58530,25.00411,121.58497,25.00418,121.58430,25.00424,121.58380,25.00433,121.58155,25.00436,121.58117,25.00439,121.58079,25.00443,121.58048,25.00447,121.58026,25.00460,121.57970,25.00473,121.57931,25.00487,121.57896,25.00503,121.57864,25.00515,121.57843,25.00531,121.57819,25.00589,121.57738,25.00614,121.57704,25.00634,121.57673,25.00650,121.57646,25.00667,121.57614,25.00682,121.57581,25.00697,121.57548,25.00710,121.57513,25.00721,121.57481,25.00730,121.57447,25.00736,121.57427,25.00739,121.57415,25.00753,121.57359,25.00930,121.56642,25.00935,121.56621,25.00941,121.56600,25.00943,121.56594,25.00954,121.56559,25.00965,121.56526,25.00968,121.56517,25.00979,121.56491,25.00991,121.56466,25.01004,121.56441,25.01019,121.56416,25.01035,121.56392,25.01050,121.56372,25.01066,121.56352,25.01085,121.56332,25.01103,121.56314,25.01122,121.56296,25.01140,121.56281,25.01187,121.56241,25.01221,121.56213,25.01239,121.56198,25.01257,121.56182,25.01275,121.56164,25.01294,121.56145,25.01315,121.56122,25.01331,121.56101,25.01354,121.56066,25.01365,121.56048,25.01381,121.56017,25.01393,121.55988,25.01403,121.55958,25.01410,121.55931,25.01418,121.55895,25.01424,121.55858,25.01426,121.55824,25.01427,121.55790,25.01426,121.55759,25.01421,121.55680,25.01412,121.55493,25.01413,121.55450,25.01417,121.55423,25.01424,121.55385,25.01433,121.55344,25.01437,121.55331,25.01458,121.55280,25.01481,121.55233,25.01511,121.55183,25.01523,121.55165,25.01550,121.55125,25.01601,121.55047,25.01663,121.54959,25.01690,121.54924,25.01696,121.54916,25.01703,121.54907],
+          R: [[25.00237,121.59173,25.00228,121.59197,25.00215,121.59265,25.00208,121.59299,25.00200,121.59323,25.00189,121.59344,25.00174,121.59365,25.00159,121.59379,25.00144,121.59391,25.00127,121.59400,25.00112,121.59406,25.00097,121.59412,25.00080,121.59418,25.00055,121.59422,25.00023,121.59426,24.99999,121.59428,24.99972,121.59427,24.99882,121.59410,24.99545,121.59339], [25.00177,121.59738,25.00188,121.59740,25.00200,121.59741,25.00210,121.59739,25.00224,121.59735,25.00237,121.59729,25.00253,121.59717,25.00278,121.59692,25.00297,121.59670,25.00318,121.59649,25.00332,121.59637,25.00348,121.59627,25.00363,121.59619,25.00385,121.59609,25.00400,121.59603,25.00417,121.59599,25.00432,121.59596,25.00445,121.59594,25.00462,121.59593,25.00489,121.59594,25.00553,121.59602], [25.00196,121.59850,25.00196,121.59831,25.00196,121.59818,25.00198,121.59805,25.00202,121.59792,25.00207,121.59782,25.00212,121.59773,25.00223,121.59758,25.00256,121.59721,25.00278,121.59692,25.00297,121.59670,25.00318,121.59649,25.00332,121.59637,25.00348,121.59627,25.00363,121.59619,25.00385,121.59609,25.00400,121.59603,25.00417,121.59599,25.00432,121.59596,25.00445,121.59594,25.00462,121.59593,25.00489,121.59594,25.00553,121.59602]],
+          T1: { lat: 25.00237, lng: 121.59173 },   /* 東向右側往新店匝道分岔 */
+          T2: { lat: 25.00177, lng: 121.59738 },   /* 東向左側往汐止、南港匝道分岔 */
+          EEND: { lat: 25.00195, lng: 121.60005 }, /* 國3甲深坑端（接106乙） */
+          WFORK: { lat: 25.00204, lng: 121.60008 },/* 西向入口分岔（右側往國3北上） */
+          box: { s: 24.9965, n: 25.0072, w: 121.5890, e: 121.6018 }
+        };
+        function g3XY(lat, lng) {
+          return { x: (lng - 121.57) * 100900, y: (lat - 25.0) * 110574 };
+        }
+        function g3Prep(flat) {
+          var pts = [], cum = 0;
+          for (var i = 0; i < flat.length; i += 2) {
+            var q = g3XY(flat[i], flat[i + 1]);
+            if (pts.length) {
+              var pr = pts[pts.length - 1];
+              cum += Math.sqrt((q.x - pr.x) * (q.x - pr.x) + (q.y - pr.y) * (q.y - pr.y));
+            }
+            q.cum = cum;
+            pts.push(q);
+          }
+          return pts;
+        }
+        /* 點到折線：回傳橫向距離（公尺）、沿線距離、該段方位角 */
+        function g3Project(line, pos) {
+          var p = g3XY(pos.lat, pos.lng);
+          var best = { d: Infinity, along: 0, brg: 0 };
+          for (var i = 1; i < line.length; i++) {
+            var a = line[i - 1], b = line[i];
+            var dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+            var t = L2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2 : 0;
+            t = Math.max(0, Math.min(1, t));
+            var cx = a.x + t * dx, cy = a.y + t * dy;
+            var d = Math.sqrt((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy));
+            if (d < best.d) {
+              best.d = d;
+              best.along = a.cum + t * (b.cum - a.cum);
+              best.brg = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+            }
+          }
+          return best;
+        }
+        G3.e = g3Prep(G3.E);
+        G3.w = g3Prep(G3.W);
+        G3.r = G3.R.map(g3Prep);
+        G3.t1 = g3Project(G3.e, G3.T1).along;
+        G3.t2 = g3Project(G3.e, G3.T2).along;
+        G3.eEnd = g3Project(G3.e, G3.EEND).along;
+        G3.wFork = g3Project(G3.w, G3.WFORK).along;
+        function g3InBox(pos) {
+          return pos.lat >= G3.box.s && pos.lat <= G3.box.n &&
+                 pos.lng >= G3.box.w && pos.lng <= G3.box.e;
+        }
+        function g3LegalDist(pos) {
+          return Math.min(g3Project(G3.e, pos).d, g3Project(G3.w, pos).d);
+        }
+        function g3AngDiff(a, b) {
+          var d = Math.abs(a - b) % 360;
+          return d > 180 ? 360 - d : d;
+        }
+        /* nearest 路名在木柵交流道匝道區的補充判定（只會更嚴，不放寬）：
+           在交流道範圍內、離國3甲／106乙合法主線 35 公尺以上時，
+           路名「木柵交流道」視為國道3號匝道；「景美溪橋」等國3橋名或其他
+           交流道路名視為無法判定，避免誤上匝道後被誤判為合法而解除警告 */
+        function guo3JiaRampNameCheck(nameN, pos) {
+          if (!pos || !g3InBox(pos)) return null;
+          if (g3LegalDist(pos) < 35) return null;
+          if (nameN.indexOf("木柵交流道") !== -1) {
+            if (nav.lastAccuracy && nav.lastAccuracy > 30) return { state: "unknown", label: "" };
+            return { state: "forbidden", label: "國道3號（木柵交流道匝道）", roadType: "freeway" };
+          }
+          if (/景美溪橋|交流道/.test(nameN)) return { state: "unknown", label: "" };
+          return null;
+        }
+        var g3BannerEl = document.getElementById("g3Banner");
+        var g3BannerDistEl = document.getElementById("g3BannerDist");
+        var g3BannerMainEl = document.getElementById("g3BannerMain");
+        var g3BannerSubEl = document.getElementById("g3BannerSub");
+        var g3OverlayEl = document.getElementById("g3Overlay");
+        var g3OverlayTitleEl = document.getElementById("g3OverlayTitle");
+        var g3OverlayGuideEl = document.getElementById("g3OverlayGuide");
+        var g3OverlayCloseBtn = document.getElementById("g3OverlayClose");
+        function g3State() {
+          if (!nav.g3) {
+            nav.g3 = { dir: "", said: {}, finalOn: false, finalDismissed: false,
+                       armedUntil: 0, rampHits: 0, offFixes: 0, lastAlongE: null,
+                       lastAlongW: null, voiceTimer: 0 };
+          }
+          return nav.g3;
+        }
+        function resetGuo3Jia() {
+          var g = g3State();
+          g3HideUi();
+          nav.g3 = null;
+          return g3State();
+        }
+        function g3Fmt(m) {
+          if (m >= 950) return (Math.round(m / 100) / 10) + " 公里";
+          return Math.max(50, Math.round(m / 50) * 50) + " 公尺";
+        }
+        function g3Say(text, top) {
+          voiceSay(text, top ? VP.DANGER : VP.TURN,
+            { urgent: true, force: true, tag: "g3", ttl: 9000 });
+        }
+        function g3StopVoice() {
+          var g = g3State();
+          if (g.voiceTimer) { clearInterval(g.voiceTimer); g.voiceTimer = 0; }
+        }
+        function g3HideUi() {
+          var g = g3State();
+          g3StopVoice();
+          g.finalOn = false;
+          if (g3BannerEl) g3BannerEl.hidden = true;
+          if (g3OverlayEl) g3OverlayEl.hidden = true;
+        }
+        function g3ShowBanner(dist, main, sub) {
+          g3BannerDistEl.textContent = dist;
+          g3BannerMainEl.textContent = main;
+          g3BannerSubEl.textContent = sub;
+          g3BannerEl.hidden = false;
+        }
+        function g3ShowFinal(dir) {
+          var g = g3State();
+          if (g.finalOn) return;
+          g.finalOn = true;
+          var east = dir === "E";
+          var voice = east ? "直行往深坑！不要上國道3號匝道！"
+                           : "走主線往台北！不要上國道3號匝道！";
+          if (!g.finalDismissed) {
+            g3OverlayTitleEl.innerHTML = east
+              ? "直行往深坑！<br />不要上國道3號匝道"
+              : "走國3甲主線往台北！<br />不要上國道3號匝道";
+            g3OverlayGuideEl.innerHTML = east
+              ? "<li>木柵交流道：保持主線直行</li>" +
+                "<li>右側往新店＝國道3號 ✕</li>" +
+                "<li>左側往汐止、南港＝國道3號 ✕</li>"
+              : "<li>入口分岔：走左邊主線往台北</li>" +
+                "<li>右側往汐止、南港＝國道3號 ✕</li>" +
+                "<li>沿途往國道3號的匝道都不要進入</li>";
+            g3OverlayEl.hidden = false;
+          }
+          dangerVibrate();
+          g3Say(voice, true);
+          g3StopVoice();
+          g.voiceTimer = setInterval(function () {
+            if (g3State().finalOn && !nav.danger.active &&
+                document.visibilityState === "visible") {
+              g3Say(voice, true);
+            }
+          }, 8000);
+        }
+        function g3Passed(dir) {
+          var g = g3State();
+          var had = g.finalOn || g.said[dir + "1"] || g.said[dir + "2"] ||
+                    g.said[dir + "3"] || g.said.W1;
+          g3HideUi();
+          g.dir = "";
+          g.armedUntil = 0;
+          g.rampHits = 0;
+          g.finalDismissed = false;
+          g.said = {};
+          if (had) {
+            if (dir === "E") {
+              g3Say("已通過木柵交流道，繼續直行往深坑。", false);
+              showOrientToast("✅ 已通過木柵交流道", 3500);
+            } else {
+              showOrientToast("✅ 已在國道3甲主線往台北", 3500);
+            }
+          }
+        }
+        function g3TriggerRampDanger() {
+          var g = g3State();
+          g3HideUi();
+          g.armedUntil = 0;
+          g.rampHits = 0;
+          nav.danger.roadType = "freeway";
+          showDangerOverlay("freeway", "國道3號（木柵交流道匝道）");
+        }
+        /* 西向提醒只在路線確實要進國3甲時出現（偏離路線時一律提醒） */
+        function g3RouteUsesW() {
+          var r = nav.route;
+          if (!r || !r.latlngs) return true;
+          if (r._g3w != null) return r._g3w;
+          var pts = r.latlngs, hit = false;
+          for (var i = 0; i + 1 < pts.length && !hit; i++) {
+            var a = pts[i];
+            if (a.lat < 24.995 || a.lat > 25.02 || a.lng < 121.545 || a.lng > 121.605) continue;
+            var pr = g3Project(G3.w, a);
+            if (pr.d <= 20 && pr.along > G3.wFork + 150 && pr.along < G3.wFork + 3000 &&
+                g3AngDiff(bearingDeg(a, pts[i + 1]), pr.brg) <= 50) hit = true;
+          }
+          r._g3w = hit;
+          return hit;
+        }
+        /* 每次定位呼叫：只在國3甲附近運算，其他地方幾乎不耗電 */
+        function updateGuo3Jia(pos, accuracy) {
+          var g = g3State();
+          if (!nav.navigating || nav.arrived) return;
+          if (pos.lat < 24.990 || pos.lat > 25.030 || pos.lng < 121.540 || pos.lng > 121.615) {
+            if (g.dir || g.finalOn || g.armedUntil) {
+              g3HideUi(); g.dir = ""; g.said = {}; g.armedUntil = 0;
+              g.rampHits = 0; g.offFixes = 0; g.finalDismissed = false;
+            }
+            return;
+          }
+          if (accuracy && accuracy > 50) return;
+          var nowMs = Date.now();
+          var pe = g3Project(G3.e, pos), pw = g3Project(G3.w, pos);
+          var legal = Math.min(pe.d, pw.d);
+          /* 誤入匝道：只在最後提醒階段之後（已武裝）才判定 */
+          if (nowMs < g.armedUntil && g3InBox(pos) && (!accuracy || accuracy <= 30)) {
+            var onRamp = false;
+            if (legal >= 35) {
+              for (var ri = 0; ri < G3.r.length; ri++) {
+                if (g3Project(G3.r[ri], pos).d <= 25) { onRamp = true; break; }
+              }
+            }
+            g.rampHits = onRamp ? g.rampHits + 1 : 0;
+            if (g.rampHits >= 3 && !nav.danger.active && nowMs >= nav.danger.suppressedUntil) {
+              g3TriggerRampDanger();
+              return;
+            }
+          }
+          if (nav.danger.active) { if (g.finalOn || !g3BannerEl.hidden) g3HideUi(); return; }
+          var h = nav.heading;
+          var dirE = g.lastAlongE != null && pe.along > g.lastAlongE + 3;
+          var dirW = g.lastAlongW != null && pw.along > g.lastAlongW + 3;
+          var onE = pe.d <= 30 && (h != null ? g3AngDiff(h, pe.brg) <= 60 : dirE);
+          var onW = pw.d <= 30 && (h != null ? g3AngDiff(h, pw.brg) <= 60 : dirW);
+          if (onE && onW) { if (pe.d <= pw.d) onW = false; else onE = false; }
+          g.lastAlongE = pe.along;
+          g.lastAlongW = pw.along;
+          if (onE) {
+            g.offFixes = 0;
+            if (g.dir !== "E") { g3HideUi(); g.dir = "E"; g.said = {}; g.finalDismissed = false; }
+            var dist = G3.t1 - pe.along;
+            if (pe.along > G3.t2 + 120) {
+              if (g.finalOn || g.said.E1 || g.said.E2 || g.said.E3) g3Passed("E");
+              return;
+            }
+            if (dist > 2000) { if (!g3BannerEl.hidden) g3HideUi(); return; }
+            if (dist <= 300) {
+              g.armedUntil = nowMs + 90000;
+              g3ShowBanner(dist > 0 ? "前方 " + g3Fmt(dist) : "現在",
+                "木柵交流道：直行往深坑", "右往新店／左往汐止南港＝國道3號 ✕");
+              g3ShowFinal("E");
+              return;
+            }
+            if (dist <= 600) g.armedUntil = nowMs + 90000;
+            g3ShowBanner("前方 " + g3Fmt(dist) + " 木柵交流道",
+              "紅牌沿主線直行往深坑", "右往新店／左往汐止南港＝國道3號 ✕");
+            var stage = dist <= 500 ? 3 : dist <= 1000 ? 2 : 1;
+            if (!g.said["E" + stage]) {
+              for (var s = 1; s <= stage; s++) g.said["E" + s] = true;
+              var dTxt = g3Fmt(dist).replace(" ", "");
+              if (stage === 1) {
+                g3Say("前方" + dTxt + "木柵交流道，紅牌請沿主線直行往深坑，不要進入國道3號匝道。", false);
+              } else if (stage === 2) {
+                g3Say("前方" + dTxt + "木柵交流道，請直行往深坑。右側往新店、左側往汐止南港都是國道3號。", false);
+              } else {
+                g3Say("前方" + dTxt + "木柵交流道，保持主線直行往深坑，不要進入匝道。", false);
+              }
+              dangerVibrate();
+            }
+            return;
+          }
+          if (onW) {
+            g.offFixes = 0;
+            if (g.dir !== "W") { g3HideUi(); g.dir = "W"; g.said = {}; g.finalDismissed = false; }
+            var wd = G3.wFork - pw.along;
+            if (wd > 0 && !nav.offRoute && !g3RouteUsesW()) { if (!g3BannerEl.hidden) g3HideUi(); return; }
+            if (wd > 750) { if (!g3BannerEl.hidden) g3HideUi(); return; }
+            if (pw.along > G3.wFork + 750) {
+              if (g.finalOn || g.said.W1) g3Passed("W");
+              return;
+            }
+            g.armedUntil = nowMs + 90000;
+            g3ShowBanner(wd > 0 ? "前方 " + g3Fmt(wd) + " 進入國道3甲" : "國道3甲往台北",
+              "走主線往台北", "往汐止、南港、新店的國道3號匝道 ✕");
+            if (!g.said.W1) {
+              g.said.W1 = true;
+              g3Say("即將進入國道3甲往台北，請走主線，不要進入右側往國道3號的匝道。", false);
+              dangerVibrate();
+            }
+            if (wd <= 250) g3ShowFinal("W");
+            return;
+          }
+          /* 兩條主線都不在：連續 3 次才收起提醒（武裝狀態保留，讓匝道判定繼續） */
+          if (g.dir) {
+            g.offFixes++;
+            if (g.offFixes >= 3) { g3HideUi(); g.dir = ""; g.said = {}; g.finalDismissed = false; }
+          }
+        }
+        if (g3OverlayCloseBtn) {
+          g3OverlayCloseBtn.addEventListener("click", function () {
+            var g = g3State();
+            g.finalDismissed = true;
+            g3OverlayEl.hidden = true;
+          });
+        }
+
         /* 騎乘中 nearest 路名判定：台76只有八卦山隧道段（林厝以東）
            禁行，西段合法不誤報；路名空白視為無法判定（不誤報也不解除） */
         function classifyNearestRoad(name, pos) {
@@ -3790,6 +4170,8 @@
             return { state: "forbidden", label: cls.blocked,
                      roadType: forbiddenRoadType(cls.blocked) };
           }
+          var g3c = guo3JiaRampNameCheck(nameN, pos);
+          if (g3c) return g3c;
           return { state: "legal", label: name };
         }
         /* 命中的是國道（含支線、雪隧）還是紅牌禁行的快速道路／高架／
@@ -7261,6 +7643,8 @@
           if (!proj) return;
           /* 誤上國道即時偵測（節流查詢所在路名，失敗不誤報） */
           maybeCheckCurrentRoad(pos, c.accuracy || 0, proj.dist);
+          /* 國3甲木柵交流道分段提醒（內建幾何＋GPS 方向，不靠網路） */
+          updateGuo3Jia(pos, c.accuracy || 0);
           var s = Math.max(nav.lastS - 30, proj.s);
           nav.lastS = s;
           /* 區間測速平均速度追蹤＋測速照相提醒（依車速約 20／8 秒前，見 updateCameraAlert） */
@@ -7664,6 +8048,7 @@
           hideDangerOverlay();
           nav.danger.suppressedUntil = 0;
           nav.danger.lastCheckAt = 0;
+          resetGuo3Jia();
           if (!navigator.geolocation) {
             showNavAlert("<strong>此裝置／瀏覽器不支援定位</strong>，無法程式內導航，本程式不提供未經掃描的替代路線。", true);
             return;
@@ -7793,6 +8178,7 @@
 
         function stopNavigation(keepBanner) {
           hideDangerOverlay();
+          resetGuo3Jia();
           hideCamBanner();
           nav.zone = null; nav.zoneDone = {};
           nav.danger.failCount = 0;
