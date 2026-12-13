@@ -1517,8 +1517,7 @@
       /* 一鍵回家 */
       .home-row { display: flex; gap: 10px; margin-top: 14px; }
       .rides-btn { width: 100%; margin-top: 10px; min-height: 52px; font-size: 16px; }
-      .route-gpx-btn { width: 100%; margin-top: 10px; min-height: 50px; font-size: 15px; }
-      body.ride-mode .route-gpx-btn, body.ride-mode .rides-btn { display: none !important; }
+      body.ride-mode .rides-btn { display: none !important; }
       .rides-modal { position: fixed; inset: 0; z-index: 5000; background: rgba(15, 23, 42, 0.55);
         display: flex; align-items: flex-end; justify-content: center; }
       .rides-modal[hidden] { display: none; }
@@ -1848,7 +1847,6 @@
               <div class="nav-controls">
                 <button type="button" class="btn-start" id="navStartBtn" disabled>開始全螢幕導航</button>
               </div>
-              <button type="button" class="btn-ghost route-gpx-btn" id="routeGpxBtn" hidden>📤 匯出這條路線 GPX（分享給車友）</button>
               <p class="precheck" id="preCheck" role="note">出發前：<span class="shendun-reminder">測速提醒已內建（固定式為主、區間有限），仍建議手動開啟神盾</span><span class="power-hint" id="powerHint" role="status">建議插電</span></p>
               <div class="nav-controls" id="navToolControls">
                 <button type="button" class="btn-ghost" id="navVoiceBtn" aria-pressed="true">播報：語音</button>
@@ -1960,7 +1958,7 @@
           <p class="detail-text" id="verdictDetail">規劃路線後顯示。</p>
           <div id="roadListArea"></div>
 
-              <p class="route-mode-note" id="routeModeNote" aria-live="polite">程式沿環島走廊順時針與逆時針兩方向都規劃再比較：<strong>最佳</strong>看時間、<strong>最短</strong>看距離、<strong>快速路線</strong>密集經由點鎖走廊、優先快速道路。所有候選逐段掃描路名：含國道本線／支線（國1甲、國2、國4、國6、國8、國10等）、雪山隧道、台76八卦山隧道或禁行機車高架一律排除，全部命中就擋下不給開始；國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。</p>
+              <p class="route-mode-note" id="routeModeNote" aria-live="polite">程式沿環島走廊順時針與逆時針兩方向都規劃再比較：<strong>最佳</strong>看時間、<strong>最短</strong>看距離、<strong>快速路線</strong>密集經由點鎖走廊、優先快速道路。所有候選逐段掃描路名：含國道本線／支線（國1甲、國2、國4、國6、國8、國10等）、雪山隧道、台76八卦山隧道或禁行機車高架、自行車道或大客車專用道一律排除，全部命中就擋下不給開始；國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。</p>
           <h3>轉彎步驟與限制說明</h3>
             <details class="steps-box" id="stepsBox" hidden>
               <summary id="stepsSummary">轉彎步驟</summary>
@@ -3980,6 +3978,19 @@
           "環河快速", "水源快速", "信義快速", "基隆路高架",
           "環河北路高架"
         ];
+        /* 自行車道／大客車專用道（小程式版合併）：紅牌同樣禁行，
+           規劃命中排除、騎乘誤入警告分流 */
+        var BIKE_LANE_PATTERNS = ["自行車道", "自行車專用",
+                                  "單車道", "腳踏車道"];
+        var BUS_LANE_PATTERNS = ["大客車專用道", "大客車專用車道",
+                                 "大客車專用"];
+        BAD_ROAD_PATTERNS = BAD_ROAD_PATTERNS
+          .concat(BIKE_LANE_PATTERNS, BUS_LANE_PATTERNS);
+        function forbiddenKindForPattern(p) {
+          if (BIKE_LANE_PATTERNS.indexOf(p) !== -1) return "bike";
+          if (BUS_LANE_PATTERNS.indexOf(p) !== -1) return "bus";
+          return "freeway";
+        }
         var FREEWAY_REFS = { "1": 1, "1甲": 1, "2": 1, "3": 1, "4": 1,
                              "5": 1, "6": 1, "8": 1, "10": 1 };
         function normalizeRoadText(s) {
@@ -4015,8 +4026,9 @@
           var nameStrip = stripGuo3Jia(nameN);
           var destStrip = stripGuo3Jia(destN);
           guo3jia = guo3jia || nameStrip.found || destStrip.found;
-          function hit(label) {
-            return { blocked: label, guo3jia: guo3jia };
+          function hit(label, kind) {
+            return { blocked: label, guo3jia: guo3jia,
+                     kind: kind || "freeway" };
           }
           /* 台76整段排除（八卦山隧道禁行大型重機） */
           if (refParts.indexOf("76") !== -1) {
@@ -4026,7 +4038,7 @@
           for (i = 0; i < BAD_ROAD_PATTERNS.length; i++) {
             p = BAD_ROAD_PATTERNS[i];
             if (nameStrip.text.indexOf(p) !== -1) {
-              return hit(name || p);
+              return hit(name || p, forbiddenKindForPattern(p));
             }
           }
           /* 裸寫的國道編號：國1甲／國2／國4／國6／國8／國10／國1／國3／國5
@@ -4034,7 +4046,12 @@
           if (/國(1甲|10|2|4|6|8|1|3|5)(號|線|甲)?/.test(nameStrip.text)) {
             return hit(name);
           }
-          if (/freeway|nationalhighway/i.test(nameN)) return hit(name);
+          if (/freeway|nationalhighway|motorway/i.test(nameN)) return hit(name);
+          if (/bicycle|cycleway/i.test(nameN)) return hit(name, "bike");
+          if (/busway/i.test(nameN)) return hit(name, "bus");
+          if (/高架/.test(nameStrip.text) && !refParts.length) {
+            return hit(name + "（市區高架路段，禁行機車）");
+          }
           /* 支線／環線／聯絡線＋國道 ref 組合（名稱未列在清單的新支線也擋） */
           var hasFreewayRef = refParts.some(function (r) {
             return !!FREEWAY_REFS[r];
@@ -4044,10 +4061,19 @@
           }
           /* 快速道路接國道末端段：指示牌指向國道／高速公路／支線，
              或上匝道／匯入／分岔的指示牌以國道編號開頭（如「3: 桃園」） */
-          for (i = 0; i < BAD_ROAD_PATTERNS.length; i++) {
-            p = BAD_ROAD_PATTERNS[i];
-            if (destStrip.text.indexOf(p) !== -1) {
-              return hit((name || "接國道末端段") + "（指示牌指向" + p + "）");
+          var enteringManeuver = maneuverType === "on ramp" ||
+            maneuverType === "merge" || maneuverType === "fork" ||
+            maneuverType === "turn" || maneuverType === "off ramp" ||
+            maneuverType === "end of road" ||
+            maneuverType === "exit roundabout" ||
+            maneuverType === "exit rotary";
+          if (enteringManeuver) {
+            for (i = 0; i < BAD_ROAD_PATTERNS.length; i++) {
+              p = BAD_ROAD_PATTERNS[i];
+              if (destStrip.text.indexOf(p) !== -1) {
+                return hit((name || "接國道末端段") + "（指示牌指向" + p + "）",
+                           forbiddenKindForPattern(p));
+              }
             }
           }
           if ((maneuverType === "on ramp" || maneuverType === "merge" ||
@@ -4055,7 +4081,7 @@
               /^(1甲|10|2|4|6|8|1|3|5)[:：]/.test(destStrip.text)) {
             return hit((name || "上國道匝道") + "（匝道指示牌為國道編號）");
           }
-          return { blocked: null, guo3jia: guo3jia };
+          return { blocked: null, guo3jia: guo3jia, kind: null };
         }
         /* ================= 國道3甲（台北聯絡線）木柵交流道分段提醒 =================
            國3甲全線紅牌可走（高公局、國道警察局公告），但深坑端前的木柵交流道
@@ -4396,6 +4422,8 @@
            八卦山隧道：警示文字與語音不同，警示等級相同 */
         function forbiddenRoadType(label) {
           var t = normalizeRoadText(label);
+          if (/自行車|單車道|腳踏車道|bicycle|cycleway/i.test(t)) return "bike";
+          if (/大客車專用|busway/i.test(t)) return "bus";
           if (/國道|高速公路|國(1甲|10|2|4|6|8|1|3|5)|支線|環線|聯絡線|蔣渭水|雪山隧道|雪隧|水沙連|freeway|nationalhighway/i.test(t)) {
             return "freeway";
           }
@@ -5194,6 +5222,39 @@
           }
           return out;
         }
+        /* 時間估算校正：OSRM 汽車路網的預估偏保守（實測嘉義→花蓮
+           同走南迴的路線，OSRM 平均約 47 km/h、Google 機車導航
+           約 53 km/h），直接顯示會比實際騎乘多出一個多小時。
+           依道路等級把每段 OSRM 時間乘上校正係數，讓預估接近
+           Google 機車模式與紅牌實際騎乘。2026-12-13 以多組起訖
+           （台北→台中、嘉義→花蓮、嘉義→台北、台北→宜蘭、
+           屏東→宜蘭）實測 OSRM 分級均速後再校正：舊係數把北宜
+           台9 校正到均速 65 km/h 太樂觀（台北→宜蘭估 1.34 小時），
+           山區省道（台9 北宜／蘇花／南迴、台11 海岸、台14、台21）
+           彎道多、速限低，OSRM 原始值已接近實際，只打 0.97；
+           平地省道（台1／台15／台17 等）0.90、快速道路 0.94、
+           縣道／市區 0.95。校正後分級均速約快速道路 75–80、
+           平地省道 55–60、山區省道 52–59、市區 34–44 km/h，
+           台北→台中約 2.9–3.0 小時、台北→宜蘭約 1.5 小時。
+           仍只是估計，不含塞車與休息，畫面會標示。 */
+        var MOUNTAIN_REFS = { "9": 1, "11": 1, "14": 1, "21": 1 };
+        function durationFactorForRef(ref) {
+          var parts = String(ref || "").split(";").map(function (r) {
+            return r.trim();
+          }).filter(function (r) { return !!r; });
+          for (var i = 0; i < parts.length; i++) {
+            if (EXPRESS_REFS[parts[i]]) return 0.94;
+          }
+          for (var j = 0; j < parts.length; j++) {
+            /* 省道編號：1–2 位數字，可帶甲乙丙丁等支線字尾
+               （台1、台9、台11、台17、台9丁…）；3 位數字是縣道、
+               帶縣市字首（花64、屏63）是鄉道，歸市區級距 */
+            var m = parts[j].match(/^(\d{1,2})[甲乙丙丁戊己庚辛壬癸]?$/);
+            if (m) return MOUNTAIN_REFS[m[1]] ? 0.97 : 0.90;
+          }
+          return 0.95;
+        }
+
         function parseOsrmRoute(r0) {
           var latlngs = typeof r0.geometry === "string"
             ? decodePolyline6(r0.geometry)
@@ -5205,7 +5266,13 @@
             cum.push(cum[i - 1] + haversineKm(latlngs[i - 1], latlngs[i]) * 1000);
           }
           var steps = [], acc = 0, bad = [], warn9ding = 0, refKm = {};
-          var note3jia = 0;
+          var note3jia = 0, calibratedDuration = 0;
+          /* 路線品質指標（挑選候選時罰分用，不影響安全掃描）：
+             小巷（巷／弄）里程、迴轉次數、上下交流道匝道次數、
+             無編號道路里程。密集經由點常造成多次下交流道繞小路、
+             在錨點迴轉、鑽小巷，時間估計卻不一定反映騎乘感受，
+             罰分讓同等時間的候選優先選乾淨的那條。 */
+          var alleyKm = 0, uturns = 0, rampCount = 0, noRefKm = 0;
           r0.legs.forEach(function (leg) {
             leg.steps.forEach(function (s) {
               /* 各道路編號的里程（公里）：挑選時算台61／台9走廊占比
@@ -5214,17 +5281,26 @@
                 r = r.trim();
                 if (r) refKm[r] = (refKm[r] || 0) + s.distance / 1000;
               });
+              var stepDuration = s.duration *
+                durationFactorForRef(s.ref);
+              calibratedDuration += stepDuration;
               var st = {
                 type: s.maneuver.type, modifier: s.maneuver.modifier || "",
                 name: s.name || "", ref: s.ref || "",
                 destinations: s.destinations || "", exits: s.exits || "",
-                distance: s.distance, duration: s.duration, cum: acc,
+                distance: s.distance, duration: stepDuration, cum: acc,
                 maneuver: s.maneuver, classes: stepClasses(s)
               };
               st.instruction = instructionFor(st);
               st.arrow = arrowFor(st);
               steps.push(st);
               acc += s.distance;
+              if (/巷|弄/.test(st.name)) alleyKm += s.distance / 1000;
+              if (st.modifier === "uturn") uturns++;
+              if (st.type === "off ramp" || st.type === "on ramp") {
+                rampCount++;
+              }
+              if (!st.ref) noRefKm += s.distance / 1000;
               /* 逐段掃描、任一命中即排除：不設距離門檻，短短一段
                  上國道匝道也擋下；路名＋ref＋指示牌一起看 */
               if (s.distance > 0) {
@@ -5239,7 +5315,7 @@
               }
             });
           });
-          /* 道路類別檢查（不靠路名）：命中也排除整條候選 */
+          /* 道路類別檢查（網站版 Valhalla/motorway 邏輯保留） */
           steps.forEach(function (st, i) {
             if (!(st.distance > 0)) return;
             var mw = motorwayBlock(steps, i);
@@ -5249,10 +5325,19 @@
             }
           });
           return {
-            distance: r0.distance, duration: r0.duration,
+            distance: r0.distance,
+            duration: calibratedDuration > 0
+              ? calibratedDuration : r0.duration * 0.9,
+            rawDuration: r0.duration,
             latlngs: latlngs, cum: cum, steps: steps,
             blocked: bad, warn9ding: warn9ding, note3jia: note3jia,
-            scannedSteps: steps.length, refKm: refKm
+            scannedSteps: steps.length, refKm: refKm,
+            alleyKm: alleyKm, uturns: uturns, rampCount: rampCount,
+            noRefKm: noRefKm,
+            /* 品質罰分（秒）：小巷每公里 300 秒、迴轉每次 240 秒、
+               匝道每次 40 秒、無編號道路每公里 6 秒 */
+            qualitySec: alleyKm * 300 + uturns * 240 +
+                        rampCount * 40 + noRefKm * 6
           };
         }
 
@@ -5279,14 +5364,22 @@
 
         /* 疏化走廊經由點產生替代候選：接駁點與關鍵銜接點全保留，
            走廊點每 step 個留一個（仍鎖在合法走廊上，只是允許 OSRM
-           在走廊點之間選較短的平行道路）。北宜段與宜蘭段全保留，
-           避免被拉上國道5號雪隧（實測疏化宜蘭平原點會被拉上國5，
-           靠安全掃描排除；全保留可避免浪費候選）。 */
+           在走廊點之間選較短的平行道路）。北宜段、宜蘭段、台北
+           穿越段、台64段與南部段全保留：北宜防被拉上國道5號雪隧
+           （實測疏化宜蘭平原點會被拉上國5），南部台17穿台南／
+           高雄市區、國道1／10就在旁邊，疏化後實測 OSRM 會抄
+           中山高速公路＋高雄支線進高雄市區，候選被掃描排除、
+           西部路線整批浪費（台北→高雄實測）。全保留可避免。 */
         var MANDATORY_LABELS = { "石牌界": true, "坪林": true, "頭城": true,
                                  "石碇": true, "蘇澳": true, "楓港": true,
                                  "台東": true, "花蓮市": true, "八里": true,
                                  "高雄": true, "枋寮": true, "基隆": true,
                                  "七股": true, "宜蘭市": true };
+        /* 永安經由點落在台61永安交流道旁的中山西路，釘住它 OSRM
+           會下交流道繞進桃園濱海自行車道段（約 100 公尺）再回
+           主線，候選被自行車道掃描排除；疏化／稀疏時跳過永安，
+           台61主線本身連續，不需要這個點鎖走廊。 */
+        var SKIP_WAYPOINT_LABELS = { "永安": true };
         function thinPoints(points, step) {
           var corridorTotal = 0, lastCorridorIdx = -1;
           points.forEach(function (p, i) {
@@ -5298,8 +5391,10 @@
             if (p.kind !== "corridor") return true;
             var keep = ci % step === 0 || i === lastCorridorIdx ||
                        p.zone === "北宜段" || p.zone === "宜蘭段" ||
-                       p.zone === "台北穿越段" || p.zone === "西部台1段" ||
-                       MANDATORY_LABELS[p.label];
+                       p.zone === "台北穿越段" || p.zone === "台64段" ||
+                       p.zone === "南部段" || MANDATORY_LABELS[p.label];
+            if (SKIP_WAYPOINT_LABELS[p.label] &&
+                i !== lastCorridorIdx) keep = false;
             ci++;
             return keep;
           });
@@ -5329,51 +5424,268 @@
           });
         }
 
-        /* 省道變體：把方案中連續的西部台61／南部段走廊節點換成
-           台1線省道錨點（不強制台61，可走台1拚距離），其餘走廊
-           （南迴／東部／北宜等）保留原節點。西段貼齊起點時錨點
-           從起點座標開始、貼齊終點時錨到終點座標。 */
-        function provincialVariant(points, step) {
-          var first = -1, last = -1;
+        /* 稀疏經由點：只保留關鍵防國道節點，讓 OSRM 在合法道路間
+           自己取直捷徑，不再被密集走廊點拖著繞海岸（實測嘉義→
+           花蓮密集走廊 497 公里、稀疏＋省道候選約 446 公里）。
+           保留規則：起訖點、關鍵銜接點（MANDATORY_LABELS）、
+           走廊段銜接點、北宜／宜蘭／台北穿越／台64 全保留
+           （防抄雪隧與禁行高架），其餘依路段間距保留
+           （西濱 38 公里、南部 14 公里、南迴 35 公里、東海岸
+           與蘇花改 42 公里、縱谷 30 公里釘回台9主線避免偏去
+           縣道193變長、北海岸 30 公里）。接駁點預設拿掉
+           （例如嘉義往東石的
+           台82 接駁會把路線拖去海岸），只有相鄰走廊是北宜等
+           全保留路段時才留（台北市區接駁防高架）。稀疏後若
+           OSRM 在節點間跳上國道，逐段安全掃描會排除該候選，
+           其他候選不受影響，安全不打折。 */
+        var SPARSE_SPACING_KM = { "西濱段": 38, "南部段": 14,
+                                  "南迴段": 35, "東海岸段": 42,
+                                  "縱谷段": 30, "蘇花改段": 42,
+                                  "北海岸段": 30 };
+        var SPARSE_KEEP_ALL_ZONES = { "北宜段": true, "宜蘭段": true,
+                                      "台北穿越段": true,
+                                      "台64段": true };
+        function sparsePoints(points) {
+          if (points.length <= 2) return points.slice();
+          var prevCorrZone = [], nextCorrZone = [], zone = null, i;
+          for (i = 0; i < points.length; i++) {
+            prevCorrZone[i] = zone;
+            if (points[i].kind === "corridor") zone = points[i].zone;
+          }
+          zone = null;
+          for (i = points.length - 1; i >= 0; i--) {
+            nextCorrZone[i] = zone;
+            if (points[i].kind === "corridor") zone = points[i].zone;
+          }
+          var lastCorridorIdx = -1;
+          points.forEach(function (p, idx) {
+            if (p.kind === "corridor") lastCorridorIdx = idx;
+          });
+          var out = [], lastKept = null, prevZone = null;
+          points.forEach(function (p, idx) {
+            if (idx === 0 || idx === points.length - 1) {
+              out.push(p);
+              lastKept = p;
+              if (p.kind === "corridor") prevZone = p.zone;
+              return;
+            }
+            if (p.kind === "connector") {
+              var adjZone = nextCorrZone[idx] || prevCorrZone[idx];
+              if (SPARSE_KEEP_ALL_ZONES[adjZone]) {
+                out.push(p);
+                lastKept = p;
+              }
+              return;
+            }
+            if (p.kind !== "corridor") {
+              out.push(p);
+              lastKept = p;
+              return;
+            }
+            var zoneChange = p.zone !== prevZone;
+            prevZone = p.zone;
+            if (SKIP_WAYPOINT_LABELS[p.label] &&
+                idx !== lastCorridorIdx) return;
+            /* 節點就在起訖點旁邊（6 公里內）不強制經過：例如
+               終點在花蓮市區、花蓮市節點卻在終點東邊，釘住會
+               多繞一小圈；北宜／宜蘭等全保留路段不適用，
+               防抄雪隧的節點一個都不能少 */
+            if (!SPARSE_KEEP_ALL_ZONES[p.zone] &&
+                (haversineKm(points[0], p) < 6 ||
+                 haversineKm(points[points.length - 1], p) < 6)) {
+              return;
+            }
+            var spacing = SPARSE_SPACING_KM[p.zone] || 30;
+            /* 路段銜接點原則上保留，但離上一個保留點太近時
+               不強制（例如台東→都蘭只有 13 公里，釘住都蘭反而
+               把台11路線拖出彎路；放掉後 OSRM 自己取直） */
+            if (SPARSE_KEEP_ALL_ZONES[p.zone] ||
+                MANDATORY_LABELS[p.label] ||
+                idx === lastCorridorIdx ||
+                (zoneChange && lastKept &&
+                 haversineKm(lastKept, p) >= Math.min(spacing, 20))) {
+              out.push(p);
+              lastKept = p;
+              return;
+            }
+            if (!lastKept || haversineKm(lastKept, p) >= spacing) {
+              out.push(p);
+              lastKept = p;
+            }
+          });
+          return out;
+        }
+
+        function dedupePoints(points) {
+          return points.filter(function (p, i) {
+            if (i === 0 || i === points.length - 1) return true;
+            return haversineKm(points[i - 1], p) > 0.3;
+          });
+        }
+
+        /* 省道直達變體：把西部台61／南部段走廊節點換成台1線錨點，
+           並且拿掉往海岸的接駁點、錨點直接從起點（或走廊銜接點）
+           開始——舊版保留嘉義→朴子接駁再接錨點，等於先繞去海岸
+           再折回台1，多出約 20 公里。南迴／東部等其餘走廊改用
+           稀疏節點，不再逐城鎮釘點。
+           variant：
+             full     全段台1錨點（step=2 約 8 公里一個，實測不會
+                      跳上平行國道；step=3 以上會跳，靠掃描排除）
+             hybrid   台1錨點到高雄，高雄以南保留稀疏走廊節點
+                      （台17海岸分支較短時用這條，嘉義→花蓮
+                      實測約 446 公里）
+             eastfree 東部只留楓港／台東／花蓮市等關鍵點，台11
+                      海岸與台9縱谷由 OSRM 自己選較快的 */
+        function provincialDirectVariant(points, step, variant) {
+          var first = -1, last = -1, gaoxiong = -1, fangliao = -1;
           points.forEach(function (p, i) {
             if (p.kind === "corridor" &&
                 (p.zone === "西濱段" || p.zone === "南部段")) {
               if (first === -1) first = i;
               last = i;
+              if (p.label === "高雄") gaoxiong = i;
+              if (p.label === "枋寮") fangliao = i;
             }
           });
           if (first === -1 || last - first < 1) return null;
-          var origin = points[0], dest = points[points.length - 1];
           var head = points.slice(0, first);
           var tail = points.slice(last + 1);
-          var fromCoord = head.length <= 1 ? origin : points[first];
-          var toCoord = tail.length <= 1 ? dest : points[last];
-          if (head.length <= 1) head = [origin];
-          if (tail.length <= 1) tail = [dest];
-          var anchors = provincialAnchors(fromCoord, toCoord, step)
-            .filter(function (p) {
-              return haversineKm(p, head[head.length - 1]) > 2 &&
-                     haversineKm(p, tail[0]) > 2;
+          function hasCorridor(list) {
+            return list.some(function (p) {
+              return p.kind === "corridor";
             });
-          if (!anchors.length) return null;
-          return head.concat(anchors).concat(tail);
+          }
+          var headOut = hasCorridor(head)
+            ? sparsePoints(head) : [points[0]];
+          var tailOut = hasCorridor(tail)
+            ? sparsePoints(tail) : [points[points.length - 1]];
+          if (variant === "eastfree") {
+            var applied = false;
+            function mandatoryOnly(list) {
+              var hasEast = list.some(function (p) {
+                return p.zone === "東海岸段" || p.zone === "縱谷段";
+              });
+              if (!hasEast) return list;
+              applied = true;
+              return list.filter(function (p, i) {
+                return i === 0 || i === list.length - 1 ||
+                       p.kind !== "corridor" ||
+                       MANDATORY_LABELS[p.label];
+              });
+            }
+            headOut = mandatoryOnly(headOut);
+            tailOut = mandatoryOnly(tailOut);
+            if (!applied) return null;
+          }
+          var anchorFrom = headOut[headOut.length - 1];
+          var anchorTo = tailOut[0];
+          function anchorsBetween(from, to) {
+            return provincialAnchors(from, to, step)
+              .filter(function (p) {
+                return haversineKm(p, from) > 2 &&
+                       haversineKm(p, to) > 2;
+              });
+          }
+          var result;
+          if (variant === "hybrid") {
+            if (gaoxiong === -1 || fangliao === -1) return null;
+            var gaoNode = points[gaoxiong];
+            if (gaoxiong < fangliao) {
+              result = headOut
+                .concat(anchorsBetween(anchorFrom, gaoNode))
+                .concat(sparsePoints(points.slice(gaoxiong, last + 1)))
+                .concat(tailOut);
+            } else {
+              result = headOut
+                .concat(sparsePoints(points.slice(first, gaoxiong + 1)))
+                .concat(anchorsBetween(gaoNode, anchorTo))
+                .concat(tailOut);
+            }
+          } else {
+            result = headOut
+              .concat(anchorsBetween(anchorFrom, anchorTo))
+              .concat(tailOut);
+          }
+          result = dedupePoints(result);
+          return result.length >= 2 ? result : null;
+        }
+
+        /* 省道變體的經由標示：把方案標示中的台61／台17／台17海岸／
+           台1 連續段換成實際走的台1（hybrid 保留台17海岸），
+           eastfree 的東部段標示為台11／台9縱谷，避免標示與
+           實際路線不符 */
+        function provincialViaLabel(plan, variant) {
+          var parts = (plan.viaLabel || "").split("→")
+            .filter(function (s) { return !!s; });
+          var west = { "台61": true, "台17": true,
+                       "台17海岸": true, "台1": true };
+          var out = [], i = 0;
+          while (i < parts.length) {
+            if (west[parts[i]]) {
+              var run = [];
+              while (i < parts.length && west[parts[i]]) {
+                run.push(parts[i]);
+                i++;
+              }
+              out.push("台1");
+              if (variant === "hybrid" &&
+                  run.indexOf("台17海岸") !== -1) {
+                out.push("台17海岸");
+              }
+            } else if (variant === "eastfree" &&
+                       (parts[i] === "台11海岸" ||
+                        parts[i] === "台9縱谷")) {
+              out.push("台11／台9縱谷");
+              i++;
+            } else {
+              out.push(parts[i]);
+              i++;
+            }
+          }
+          return out.join("→");
+        }
+
+        /* 拿掉接駁點的疏化走廊：接駁點本意是引導市區段走平面道路，
+           但有時反而把路線拖上禁行高架（實測台北市中心→中山北路
+           二段接駁點被 OSRM 帶上新生高架）或交流道旁小路
+           （永安點旁的桃園濱海自行車道段）。多一組不釘接駁點、
+           只釘疏化走廊點的候選，起訖市區段由 OSRM 自己選；
+           若被拉上國道／高架／自行車道，逐段掃描照樣排除，
+           安全不打折，只是多一個乾淨候選的機會。 */
+        function thinNoConnectorPoints(points) {
+          return thinPoints(points, 2).filter(function (p, i, arr) {
+            return p.kind !== "connector" ||
+                   i === 0 || i === arr.length - 1;
+          });
         }
 
         /* 三種模式的經由點集合（順／逆時針方案都產生、一起比較，
            產生方式真正不同，不是同一批候選換挑法）：
-           best     每方向主方案疏化走廊點（每 2 個留一個）、分支方案
-                    每 3 個留一個，＋台1省道變體；時間為主評分挑選；
-           express  每方案密集走廊點全部釘上，強制沿走廊走，
-                    優先快速道路占比最高（見 pickModeCandidate）；
-           shortest 起訖直達替代＋每方向主方案疏化點＋台1省道變體，
-                    挑距離最短，可走台1／台17／台9丁等較短路段。
+           best     每方案稀疏節點＋疏化不釘接駁點＋台1到高雄的
+                    混合變體，每方向主方案再加疏化走廊點、台1直達
+                    與東部自由選擇；時間為主評分挑選（時間已依
+                    道路等級校正）；
+           express  每方案密集走廊點全部釘上＋疏化走廊點（thin，
+                    仍鎖走廊但不被每個經由點拖下交流道繞小路）＋
+                    疏化不釘接駁點，以時間＋品質－快速里程獎勵
+                    評分（見 pickModeCandidate）；
+           shortest 起訖直達替代＋每方案稀疏節點與混合變體＋
+                    每方向主方案台1密集錨點（step=1），挑距離最短。
+           所有候選都逐段掃描禁行路段，稀疏或省道候選若被 OSRM
+           拉上國道就排除，不影響其他候選。
            planPoints = [{plan, points}]，points 含起訖座標。 */
         function modePointSets(mode, planPoints) {
           var sets = [];
-          function push(plan, points) {
+          function push(plan, points, viaLabel) {
             if (points && points.length >= 2) {
-              sets.push({ plan: plan, points: points });
+              sets.push({ plan: plan, points: points,
+                          viaLabel: viaLabel || plan.viaLabel });
             }
+          }
+          function pushProvincial(pp, step, variant) {
+            push(pp.plan,
+                 provincialDirectVariant(pp.points, step, variant),
+                 provincialViaLabel(pp.plan, variant));
           }
           var primaryByDir = {};
           planPoints.forEach(function (pp) {
@@ -5382,17 +5694,33 @@
             }
           });
           if (mode === "express") {
-            planPoints.forEach(function (pp) { push(pp.plan, pp.points); });
+            planPoints.forEach(function (pp) {
+              push(pp.plan, pp.points);
+              /* 疏化版同樣鎖走廊（北宜／宜蘭／台北穿越全保留），
+                 但經由點減半，OSRM 不必為了逐點吸附多次下交流道
+                 繞小路；兩種候選一起評分，乾淨的勝出 */
+              push(pp.plan, thinPoints(pp.points, 2));
+              push(pp.plan, thinNoConnectorPoints(pp.points));
+              /* 稀疏走廊候選也納入：仍鎖關鍵防國道節點，但不被
+                 密集經由點拖著繞（實測嘉義→花蓮北邊走廊稀疏候選
+                 509 公里／8.3 小時，密集候選 524 公里／8.8 小時，
+                 只用密集池會讓「快速」比同走廊的乾淨候選還慢）。
+                 與最佳池共用 OSRM 快取，不增加請求。 */
+              push(pp.plan, sparsePoints(pp.points));
+            });
             return sets;
           }
           if (mode === "best") {
             planPoints.forEach(function (pp) {
-              var isPrimary = primaryByDir[pp.plan.direction] === pp;
-              push(pp.plan, thinPoints(pp.points, isPrimary ? 2 : 3));
+              push(pp.plan, sparsePoints(pp.points));
+              push(pp.plan, thinNoConnectorPoints(pp.points));
+              pushProvincial(pp, 2, "hybrid");
             });
             Object.keys(primaryByDir).forEach(function (dir) {
               var pp = primaryByDir[dir];
-              push(pp.plan, provincialVariant(pp.points, 2));
+              push(pp.plan, thinPoints(pp.points, 2));
+              pushProvincial(pp, 2, "full");
+              pushProvincial(pp, 2, "eastfree");
             });
             return sets;
           }
@@ -5402,11 +5730,12 @@
             push(first.plan, [first.points[0],
                               first.points[first.points.length - 1]]);
           }
+          planPoints.forEach(function (pp) {
+            push(pp.plan, sparsePoints(pp.points));
+            pushProvincial(pp, 2, "hybrid");
+          });
           Object.keys(primaryByDir).forEach(function (dir) {
-            var pp = primaryByDir[dir];
-            push(pp.plan, thinPoints(pp.points, 3));
-            push(pp.plan, provincialVariant(pp.points, 1));
-            push(pp.plan, provincialVariant(pp.points, 2));
+            pushProvincial(primaryByDir[dir], 1, "full");
           });
           return sets;
         }
@@ -5431,7 +5760,7 @@
                 });
                 r.direction = set.plan.direction;
                 r.directionLabel = set.plan.directionLabel;
-                r.viaLabel = set.plan.viaLabel;
+                r.viaLabel = set.viaLabel || set.plan.viaLabel;
                 r.planZones = set.plan.zones;
                 r.planNodes = set.plan.nodes;
               });
@@ -5465,14 +5794,29 @@
         }
 
         /* 從某模式自己的候選池挑一條（順／逆時針一起比）：
-           先排除含禁行路段者，再依模式挑：
-           express  優先快速道路走廊：先排除比最快候選慢超過 60%
-                    的繞島大圈，再挑快速道路里程占比最高、其次時間最短；
-                    全程無快速道路的走廊（如南迴／東部）占比皆 0，
-                    就挑時間最短的走廊方案；
-           best     時間為主、距離與快速道路占比加權
-                    （每多 1 公里加 20 秒、每公里快速道路減 15 秒）；
-           shortest 挑距離最短。 */
+           先排除含禁行路段者，再依模式挑。三種模式都加品質罰分
+           （小巷／迴轉／上下交流道／無編號道路，見 parseOsrmRoute），
+           避免選到時間相近卻多次下交流道繞小路、鑽小巷的候選：
+           express  優先快速道路走廊，但不能只看占比——舊版只挑
+                    快速道路占比最高，會選到繞遠路、比最佳慢近一小時
+                    還叫「台61快速」的路線。改評分：時間＋品質罰分
+                    －快速道路里程獎勵（每公里 30 秒），先排除比
+                    最快候選慢超過 35%＋30 分的繞島大圈；全程無
+                    快速道路的走廊（如南迴／東部）獎勵皆 0，
+                    就挑時間＋品質最優的走廊方案；
+           best     時間為主、距離加權（每多 1 公里加 15 秒）＋
+                    品質罰分：舊權重 35 秒／公里太重，會選到比
+                    快速路線慢 25 分鐘的短路線還叫「最佳」
+                    （實測嘉義→花蓮）；15 秒／公里仍能擋下繞島
+                    大圈（多 100 公里＝25 分鐘罰分），但時間
+                    明顯較快的一邊會勝出。快速道路的速度優勢已
+                    反映在校正後時間，不再另外加分避免雙重計算；
+           shortest 距離為主，品質罰分換算公尺（每秒罰分＝8 公尺）：
+                    省道錨點候選常在錨點迴轉十幾次，距離只短一點
+                    卻很難騎，罰分讓它輸給乾淨的稍長路線。 */
+        function expressScore(r) {
+          return r.duration + (r.qualitySec || 0) - expressKm(r) * 30;
+        }
         function pickModeCandidate(mode, pool) {
           var safe = pool.filter(function (r) { return !r.blocked.length; });
           if (!safe.length) return null;
@@ -5481,24 +5825,26 @@
               return r.duration;
             }));
             var eligible = safe.filter(function (r) {
-              return r.duration <= minDur * 1.6 + 600;
+              return r.duration <= minDur * 1.35 + 1800;
             });
             return eligible.slice().sort(function (a, b) {
-              var sa = expressKm(a) * 1000 / a.distance;
-              var sb = expressKm(b) * 1000 / b.distance;
-              return sb - sa || a.duration - b.duration;
+              return expressScore(a) - expressScore(b) ||
+                     a.duration - b.duration;
             })[0];
           }
           if (mode === "best") {
             function score(r) {
-              return r.duration + 0.02 * r.distance - 15 * expressKm(r);
+              return r.duration + 0.015 * r.distance +
+                     (r.qualitySec || 0);
             }
             return safe.slice().sort(function (a, b) {
               return score(a) - score(b) || a.duration - b.duration;
             })[0];
           }
           return safe.slice().sort(function (a, b) {
-            return a.distance - b.distance || a.duration - b.duration;
+            var sa = a.distance + (a.qualitySec || 0) * 8;
+            var sb = b.distance + (b.qualitySec || 0) * 8;
+            return sa - sb || a.duration - b.duration;
           })[0];
         }
 
@@ -7573,7 +7919,6 @@
         /* 把選定模式的路線套用到地圖／步驟／開始按鈕 */
         function applyPlannedRoute(route) {
           nav.route = route;
-          (function (b) { if (b) b.hidden = !(route && route.latlngs && !route.blocked.length); })(document.getElementById("routeGpxBtn"));
           if (route.planNodes) nav.nodes = route.planNodes;
           nav.lastSeg = 0; nav.lastS = 0; nav.fixOn = false; nav.predS = null; nav.announced = {}; nav.arrived = false;
           nav.offRoute = false; nav.offSince = 0; nav.offFixes = 0; nav.offAnnounced = false;
@@ -7663,7 +8008,6 @@
           navStatusEl.insertAdjacentElement("afterend", p);
         }
         function planInAppRoute(plans, fromCity, toCity, key) {
-          (function (b) { if (b) b.hidden = true; })(document.getElementById("routeGpxBtn"));
           nav.fetching = true;
           nav.route = null;
           nav.candidates = null;
@@ -7807,7 +8151,6 @@
         }
 
         function clearInAppRoute() {
-          (function (b) { if (b) b.hidden = true; })(document.getElementById("routeGpxBtn"));
           if (nav.timer) clearTimeout(nav.timer);
           if (nav.navigating) stopNavigation(false);
           hideCamBanner();
@@ -8064,6 +8407,12 @@
           if (nav.danger.kind === "replan") {
             return "警告，新路線含禁行路段，不要跟隨，請回到原路線。";
           }
+          if (nav.danger.roadType === "bike") {
+            return "警告，您已誤入自行車道，紅牌重機禁行。請立即減速，留意自行車與行人，靠邊慢行，由最近路口或缺口駛離，切勿逆向。";
+          }
+          if (nav.danger.roadType === "bus") {
+            return "警告，您已誤入大客車專用道，紅牌重機禁行。保持冷靜，確認後方安全後，盡快切回一般車道，切勿逆向或急煞。";
+          }
           if (nav.danger.roadType === "expressway") {
             return "警告，您已進入紅牌禁行道路。靠右行駛，由最近出口駛離，切勿停車或逆向。";
           }
@@ -8111,6 +8460,22 @@
               "<li>若已誤上國道，靠右由最近交流道駛離</li>" +
               "<li>靠邊停車確認再操作</li>";
             dangerDismissBtn.textContent = "知道了，回到原路線";
+          } else if (nav.danger.roadType === "bike" ||
+                     nav.danger.roadType === "bus") {
+            var isBike = nav.danger.roadType === "bike";
+            dangerTitleEl.innerHTML = isBike
+              ? "您已誤入自行車道！<br />紅牌重機禁行<br />請減速駛離"
+              : "您已誤入大客車專用道！<br />紅牌重機禁行<br />請切回一般車道";
+            dangerRoadEl.textContent = "目前所在道路：" +
+              (roadLabel || (isBike ? "自行車道" : "大客車專用道"));
+            dangerGuideEl.innerHTML = isBike
+              ? "<li>立即減速，留意自行車與行人</li><li>靠邊慢行</li>" +
+                "<li>由最近路口或缺口駛離</li><li>切勿逆向</li>"
+              : "<li>保持冷靜</li><li>確認後方安全</li>" +
+                "<li>盡快切回一般車道</li><li>切勿逆向或急煞</li>";
+            dangerDismissBtn.textContent = isBike
+              ? "我不在自行車道上（誤報，關閉警告）"
+              : "我不在大客車專用道上（誤報，關閉警告）";
           } else if (nav.danger.roadType === "expressway") {
             dangerTitleEl.innerHTML =
               "您已進入<br />紅牌禁行道路！<br />請盡快駛離";
@@ -10165,7 +10530,7 @@
            按開始導航自動記錄，結束或抵達時存檔；只存在這台手機的瀏覽器
            （localStorage），不上傳。每約 5 秒或 20 公尺記一點，另記超速、
            重新規劃、誤上國道警告等事件。可在清單看地圖軌跡、匯出 GPX、刪除。
-           規劃好的路線也能匯出 GPX 分享給車友。 */
+            */
         var RIDES_KEY = "hongpai-rides-v1";
         var RIDE_CUR_KEY = "hongpai-ride-cur-v1";
         var RIDES_MAX = 60;
@@ -10300,23 +10665,7 @@
           document.body.appendChild(a); a.click(); a.remove();
           setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
         }
-        function exportPlannedGpx() {
-          var r = nav.route;
-          if (!r || !r.latlngs || r.blocked.length) return;
-          var from = (selectedPlaces.origin && selectedPlaces.origin.name) || originEl.value.trim() || "起點";
-          var to = (selectedPlaces.destination && selectedPlaces.destination.name) || destEl.value.trim() || "終點";
-          var label = routeModeLabel();
-          var name = from + " → " + to + "（" + label + "）";
-          var pts = rideSimplify(r.latlngs, 25).map(function (p) { return { lat: p[0], lng: p[1] }; });
-          var first = r.latlngs[0], last = r.latlngs[r.latlngs.length - 1];
-          var xml = gpxBuild(name,
-            "紅牌重機導航規劃：" + fmtDist(r.distance) + "・約 " + fmtDuration(r.duration) +
-            "。已逐段掃描無國道，騎乘時仍以現場標誌為準。",
-            pts,
-            [{ lat: first.lat.toFixed(6), lng: first.lng.toFixed(6), name: "起點：" + from },
-             { lat: last.lat.toFixed(6), lng: last.lng.toFixed(6), name: "終點：" + to }]);
-          gpxDeliver(xml, gpxFileName("紅牌重機_" + from + "_到_" + to + "_" + label), name);
-        }
+
         function exportRideGpx(rd) {
           var d = new Date(rd.start);
           var stamp = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
@@ -10447,7 +10796,6 @@
           if (rideMapObj) { rideMapObj.remove(); rideMapObj = null; }
           renderRidesList();
         });
-        document.getElementById("routeGpxBtn").addEventListener("click", exportPlannedGpx);
         /* 上次導航被中斷（頁面被回收又沒接續）留下的未完成紀錄：直接存檔 */
         (function () {
           try {
