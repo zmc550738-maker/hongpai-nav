@@ -938,7 +938,9 @@
         padding: 0; margin: 0; border-radius: 0;
       }
       body.ride-mode #navMap {
-        position: fixed; inset: 0; z-index: 1000;
+        /* !important：Google 地圖建立時會在容器加上行內 position: relative，
+           蓋掉 fixed 後高度變 0，騎乘畫面整片空白 */
+        position: fixed !important; inset: 0; z-index: 1000;
         width: 100vw; width: 100dvw;
         height: 100vh; height: 100dvh; min-height: 0;
         margin: 0; border: 0; border-radius: 0;
@@ -1378,7 +1380,7 @@
         /* 不用百分比：旋轉後內容寬=實體視窗高、內容高=實體視窗寬，
            直接以互換後的 dvh／dvw 明確給寬高，Leaflet 讀到的
            clientWidth／clientHeight 必定是橫式尺寸，圖磚才會補齊 */
-        position: fixed;
+        position: fixed !important;
         inset: 0;
         width: 100vh; width: 100dvh;
         height: 100vw; height: 100dvw;
@@ -9557,7 +9559,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.5";
+        var APP_VERSION = "2026-12-13.6";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
