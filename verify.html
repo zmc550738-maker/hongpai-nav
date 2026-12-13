@@ -8536,10 +8536,20 @@
                       var sameSide = pool.filter(function (r) { return sideOf(r) === wantSide; });
                       results[m[0]] = { pool: pool.length, blocked: blocked.length, names: names,
                         otherSide: pool.length - sameSide.length,
+                        safe: sameSide.filter(function (r) { return !r.blocked.length; }),
                         pick: pickModeCandidate(m[0], sameSide) };
                     });
                 });
               }, Promise.resolve()).then(function () {
+                /* 和正式頁一樣：最佳／最短從三種模式全部安全候選中挑，
+                   快速道路路線只從自己的密集走廊候選挑 */
+                var safeAll = [];
+                MODES.forEach(function (m) { safeAll = safeAll.concat(results[m[0]].safe); });
+                ["best", "shortest"].forEach(function (k) {
+                  var own = results[k].pick;
+                  results[k].pick = pickModeCandidate(k, safeAll);
+                  results[k].borrowed = !own && !!results[k].pick;
+                });
                 MODES.forEach(function (m) {
                   var res = results[m[0]];
                   log("   [" + m[1] + "] 候選 " + res.pool + " 條，含禁行排除 " + res.blocked + " 條" +
@@ -8549,7 +8559,7 @@
                   if (!r) { log("      → 無安全路線（擋下，不提供）"); return; }
                   var re = recheck(r), mw = motorwayAllowed(r), sh = suhua(r);
                   log("      → " + km(r.distance) + "・" + fmtDuration(r.duration) +
-                      "・實際走" + sideOf(r) +
+                      "・實際走" + sideOf(r) + (res.borrowed ? "・（自己的候選全被擋，改用其他模式的安全路線）" : "") +
                       "・掃描 " + r.steps.length + " 段，禁行命中 " + re.length +
                       (re.length ? "：" + re.join("；") : ""));
                   log("      經：" + roadSeq(r));
