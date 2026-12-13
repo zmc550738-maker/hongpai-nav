@@ -4335,6 +4335,151 @@
           }
           return "道路類別為高速公路：" + (st.name || st.ref);
         }
+        /* ===== 道路等級複查（Valhalla，不靠路名）=====
+           OSRM 公開服務的回傳沒有道路類別（實測 intersections 不含 classes），
+           上面的 motorwayBlock 等於沒作用；匝道常常沒有路名，路名掃描也抓不到。
+           這裡把候選路線的座標送到 FOSSGIS 的 Valhalla 公開服務做地圖比對
+           （trace_attributes），取得每一段路在圖資上的道路等級：
+           等級為 motorway（國道與匝道）就擋下，例外：國3甲、白名單快速公路編號、
+           夾在合法道路之間的短無名匝道。連線失敗時不擋（保留原本的路名掃描），
+           並在畫面註明「道路等級複查未完成」。 */
+        var VALHALLA_URL = "https://valhalla1.openstreetmap.de";
+        function vhPost(path, body, ms) {
+          var ctrl = ("AbortController" in window) ? new AbortController() : null;
+          var t = ctrl ? setTimeout(function () { ctrl.abort(); }, ms || 15000) : null;
+          return fetch(VALHALLA_URL + path, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body), signal: ctrl ? ctrl.signal : undefined
+          }).then(function (r) {
+            if (t) clearTimeout(t);
+            return r.json().then(function (j) {
+              if (!r.ok || j.error) throw new Error(j.error || ("valhalla HTTP " + r.status));
+              return j;
+            });
+          }, function (e) { if (t) clearTimeout(t); throw e; });
+        }
+        function vhNamesText(e) { return (e && e.names || []).join(" "); }
+        function vhIsGuo3Jia(e) {
+          return /國道3號?甲|國3甲|台北聯絡/.test(normalizeRoadText(vhNamesText(e))) ||
+            (e && e.names || []).some(function (n) { return normalizeRoadText(n) === "3甲"; });
+        }
+        function vhOkRef(e) {
+          var names = e && e.names || [];
+          if (!names.length) return false;
+          if (classifyForbiddenRoad(vhNamesText(e), "", "", "", "").blocked) return false;
+          return names.some(function (n) {
+            var k = normalizeRoadText(n).replace(/^台/, "").replace(/線$/, "");
+            return !!MOTORWAY_OK_REFS[k];
+          });
+        }
+        /* 這段是不是紅牌禁行的國道等級道路（有路名的） */
+        function vhForbiddenMotorway(e) {
+          return !!e && e.road_class === "motorway" && !!(e.names && e.names.length) &&
+            !vhIsGuo3Jia(e) && !vhOkRef(e);
+        }
+        /* 依序掃描比對到的路段，回傳 [{label, m}] */
+        function vhScanEdges(edges) {
+          var hits = {};
+          function add(label, m) { hits[label] = (hits[label] || 0) + m; }
+          var i = 0;
+          while (i < edges.length) {
+            var e = edges[i];
+            if (e.road_class !== "motorway") { i++; continue; }
+            if (e.names && e.names.length) {
+              if (vhForbiddenMotorway(e)) {
+                var nm = e.names.filter(function (n) { return /國道|高速|支線|環線/.test(n); })[0] ||
+                         e.names[e.names.length - 1];
+                add("國道等級道路：" + nm, (e.length || 0) * 1000);
+              }
+              i++;
+              continue;
+            }
+            /* 一串無名的國道等級路段（匝道）：看前後接的是什麼 */
+            var j = i, len = 0;
+            while (j < edges.length && edges[j].road_class === "motorway" &&
+                   !(edges[j].names && edges[j].names.length)) {
+              len += (edges[j].length || 0) * 1000; j++;
+            }
+            var prev = i > 0 ? edges[i - 1] : null, next = j < edges.length ? edges[j] : null;
+            /* 比對誤差：80 公尺以下的零星片段不算 */
+            if (len >= 80 && (vhForbiddenMotorway(prev) || vhForbiddenMotorway(next) || (!prev && !next))) {
+              add("國道匝道（無路名）", len);
+            }
+            i = j;
+          }
+          return Object.keys(hits).map(function (k) { return { label: k, m: hits[k] }; });
+        }
+        /* 沿路線每約 60 公尺取一點，分段（每段最多 1200 點）送 trace_attributes */
+        function vhSample(latlngs) {
+          if (!latlngs.length) return [];
+          var out = [latlngs[0]], acc = 0;
+          for (var i = 1; i < latlngs.length; i++) {
+            acc += haversineKm(latlngs[i - 1], latlngs[i]) * 1000;
+            if (acc >= 60) { out.push(latlngs[i]); acc = 0; }
+          }
+          var last = latlngs[latlngs.length - 1];
+          if (out[out.length - 1] !== last) out.push(last);
+          return out;
+        }
+        function vhVerifyRoute(route) {
+          if (route._vh) return Promise.resolve(route._vh);
+          var pts = vhSample(route.latlngs || []), chunks = [];
+          for (var s = 0; s < pts.length - 1; s += 1199) chunks.push(pts.slice(s, s + 1200));
+          var edges = [], chain = Promise.resolve();
+          chunks.forEach(function (ch) {
+            chain = chain.then(function () {
+              return vhPost("/trace_attributes", {
+                shape: ch.map(function (p) { return { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6) }; }),
+                costing: "auto", shape_match: "map_snap",
+                filters: { attributes: ["edge.road_class", "edge.names", "edge.length", "edge.use"], action: "include" }
+              }, 20000).then(function (j) { edges = edges.concat(j.edges || []); });
+            });
+          });
+          return chain.then(function () {
+            var hits = vhScanEdges(edges);
+            var res = { ok: true, edges: edges.length,
+                        bad: hits.map(function (h) { return h.label + "（" + fmtDist(h.m) + "，道路等級複查）"; }) };
+            route._vh = res;
+            return res;
+          }).catch(function (err) {
+            var res = { ok: false, bad: [], error: String(err && err.message || err) };
+            route._vh = res;
+            return res;
+          });
+        }
+
+        /* 騎乘中：用最近幾個定位點做地圖比對，取得目前所在路段的道路等級。
+           回傳 Promise<{state, label, distance, roadType}>，失敗回傳 null */
+        function vhCurrentRoad(trail) {
+          if (!trail || trail.length < 2) return Promise.resolve(null);
+          return vhPost("/trace_attributes", {
+            shape: trail.map(function (p) { return { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6) }; }),
+            costing: "auto", shape_match: "map_snap",
+            filters: { attributes: ["edge.road_class", "edge.names", "edge.length",
+                                    "matched.distance_from_trace_point", "matched.edge_index", "matched.type"],
+                       action: "include" }
+          }, 6000).then(function (j) {
+            var mp = (j.matched_points || []), last = mp[mp.length - 1];
+            if (!last || last.type === "unmatched" || last.edge_index == null) return null;
+            var e = (j.edges || [])[last.edge_index];
+            if (!e) return null;
+            var dist = last.distance_from_trace_point != null ? last.distance_from_trace_point : 999;
+            var nm = (e.names || []).join(" ");
+            if (vhForbiddenMotorway(e)) {
+              return { state: "forbidden", distance: dist, roadType: "freeway",
+                       label: (e.names.filter(function (n) { return /國道|高速|支線|環線/.test(n); })[0] || nm) + "（道路等級：國道）" };
+            }
+            if (e.road_class === "motorway" && !(e.names && e.names.length)) {
+              /* 無名國道等級匝道：前一段若是禁行國道或下一段接國道就算禁行；否則不判定 */
+              var prevE = (j.edges || [])[last.edge_index - 1];
+              if (vhForbiddenMotorway(prevE)) {
+                return { state: "forbidden", distance: dist, roadType: "freeway", label: "國道匝道（道路等級）" };
+              }
+              return { state: "unknown", distance: dist, label: "" };
+            }
+            return { state: "legal", distance: dist, label: nm };
+          }).catch(function () { return null; });
+        }
         /* SAFETY-SCAN-END */
 
         function fmtDist(m) {
@@ -5193,6 +5338,44 @@
             return fetchSetsPool(modePointSets(mode, planPoints))
               .catch(function () { return []; });
           })).then(function (pools) {
+            return vhVerifyCandidates(pools);
+          });
+        }
+        /* 道路等級複查：挑出三種模式的路線後，逐條送 Valhalla 複查；
+           被查出國道等級路段的就標成禁行、重新挑，直到選出的都通過（最多 4 輪）。
+           每條路線只查一次（結果存在 route._vh）。 */
+        function vhVerifyCandidates(pools) {
+          var round = 0;
+          function step() {
+            var c = buildCandidatesFromPools(pools);
+            var chosen = [c.best, c.express, c.shortest].filter(function (r, i, a) {
+              return r && a.indexOf(r) === i;
+            });
+            var todo = chosen.filter(function (r) { return !r._vh; });
+            if (!todo.length || round >= 4) {
+              var checked = chosen.filter(function (r) { return r._vh; });
+              c.vhState = !chosen.length ? "none"
+                : checked.length === chosen.length && checked.every(function (r) { return r._vh.ok; }) ? "ok"
+                : checked.some(function (r) { return r._vh.ok; }) ? "partial" : "fail";
+              return c;
+            }
+            round++;
+            return Promise.all(todo.map(vhVerifyRoute)).then(function (results) {
+              results.forEach(function (res, i) {
+                if (res.ok && res.bad.length) {
+                  res.bad.forEach(function (l) {
+                    if (todo[i].blocked.indexOf(l) === -1) todo[i].blocked.push(l);
+                  });
+                }
+              });
+              return step();
+            });
+          }
+          return step();
+        }
+        function buildCandidatesFromPools(pools) {
+          var modes = ["best", "express", "shortest"];
+          {
             var candidates = {
               best: null, express: null, shortest: null,
               excluded: 0, poolCount: 0, blockedNames: [],
@@ -5262,7 +5445,7 @@
                 expressLabelForRoute(candidates.express);
             }
             return candidates;
-          });
+          }
         }
 
         /* 快速路線名稱依實際選到的走廊顯示：
@@ -7090,7 +7273,7 @@
         function safeConfirmHtml(route) {
           var html = "<strong>✅ 已確認全程無國道</strong>：逐段掃描 " +
             (route.scannedSteps || route.steps.length) +
-            " 個路段的路名與道路類別，未含國道本線／支線、雪山隧道、台76八卦山隧道" +
+            " 個路段的路名與指示牌，未含國道本線／支線、雪山隧道、台76八卦山隧道" +
             "或禁行機車高架。";
           if (route.note3jia > 0) {
             html += "含約 " + fmtDist(route.note3jia) +
@@ -7189,6 +7372,21 @@
         routeModeExpressBtn.addEventListener("click", function () { setRouteMode("express"); });
         routeModeShortestBtn.addEventListener("click", function () { setRouteMode("shortest"); });
 
+        /* 在規劃結果下方註明道路等級複查狀態 */
+        function showVhState(state) {
+          var old = document.getElementById("vhStateNote");
+          if (old) old.remove();
+          var p = document.createElement("p");
+          p.id = "vhStateNote";
+          p.className = "nav-status";
+          p.style.marginTop = "6px";
+          p.innerHTML = state === "ok"
+            ? "✅ <strong>道路等級複查通過</strong>：已用圖資的道路等級逐段比對（不靠路名，含無路名匝道），沒有國道等級路段。"
+            : state === "partial"
+              ? "⚠ <strong>道路等級複查部分完成</strong>：有路線沒查到（複查服務忙碌），沒查到的只做了路名掃描，出發前請自己再看一次路名。"
+              : "⚠ <strong>道路等級複查未完成</strong>（複查服務連不上），這次只做了路名掃描。出發前請展開轉彎步驟確認沒有國道編號。";
+          navStatusEl.insertAdjacentElement("afterend", p);
+        }
         function planInAppRoute(plans, fromCity, toCity, key) {
           nav.fetching = true;
           nav.route = null;
@@ -7207,8 +7405,10 @@
           verdictBox.innerHTML =
             '<div class="verdict-title">路線掃描確認中…</div>';
           renderRouteModeInfo();
-          navStatusEl.textContent = plans[0] && plans[0].direction === "local"
-            ? "市區路線規劃中，逐條掃描候選…" : "順／逆時針兩方向規劃三種路線中…";
+          navStatusEl.textContent = (plans[0] && plans[0].direction === "local"
+            ? "市區路線規劃中，逐條掃描候選…" : "順／逆時針兩方向規劃三種路線中…") +
+            "（會再用道路等級複查，約多 1～3 秒）";
+          (function () { var o = document.getElementById("vhStateNote"); if (o) o.remove(); })();
           Promise.all([
             resolveCoord(originEl.value.trim(), fromCity, selectedPlaces.origin),
             resolveCoord(destEl.value.trim(), toCity, selectedPlaces.destination)
@@ -7250,6 +7450,7 @@
             renderRouteModeInfo();
             if (candidates[nav.routeMode]) {
               applyPlannedRoute(candidates[nav.routeMode]);
+              showVhState(candidates.vhState);
             } else if (candidates.blockedPreview) {
               /* 三種模式全含禁行路段：畫出第一條供預覽，但擋下開始 */
               applyPlannedRoute(candidates.blockedPreview);
@@ -7558,6 +7759,17 @@
         }
         function maybeCheckCurrentRoad(pos, accuracy, projDist) {
           var d = nav.danger;
+          /* 最近的定位軌跡（間隔 15 公尺以上、最多 6 點），給道路等級比對用 */
+          if (!accuracy || accuracy <= 40) {
+            d.trail = d.trail || [];
+            var lastT = d.trail[d.trail.length - 1];
+            if (!lastT || haversineKm(lastT, pos) * 1000 >= 15) {
+              d.trail.push({ lat: pos.lat, lng: pos.lng, t: Date.now() });
+              if (d.trail.length > 6) d.trail.shift();
+            }
+            var cutoff = Date.now() - 60000;
+            d.trail = d.trail.filter(function (p) { return p.t >= cutoff; });
+          }
           if (!nav.navigating || nav.arrived || d.inFlight) return;
           if (document.visibilityState !== "visible") return;
           if (accuracy && accuracy > 60) return;
@@ -7570,19 +7782,34 @@
           d.inFlight = true;
           var url = "https://router.project-osrm.org/nearest/v1/driving/" +
             pos.lng.toFixed(6) + "," + pos.lat.toFixed(6) + "?number=3";
-          fetchWithTimeout(url, 6000).then(function (r) {
+          /* 兩路同時查：OSRM 最近路名＋Valhalla 道路等級（不靠路名，匝道也抓得到）。
+             任一判定禁行就算禁行；兩者都失敗才算偵測失敗。 */
+          var nearestP = fetchWithTimeout(url, 6000).then(function (r) {
             if (!r.ok) throw new Error("nearest HTTP " + r.status);
             return r.json();
           }).then(function (data) {
-            d.inFlight = false;
-            if (!nav.navigating || !data.waypoints || !data.waypoints.length) return;
-            setDetectFailed(false);
+            if (!data.waypoints || !data.waypoints.length) return null;
             var first = data.waypoints[0];
-            var cls = classifyNearestRoad(first.name || "", pos);
+            var c = classifyNearestRoad(first.name || "", pos);
+            c.distance = first.distance;
+            return c;
+          }).catch(function () { return null; });
+          var vhP = vhCurrentRoad((d.trail || []).slice());
+          Promise.all([nearestP, vhP]).then(function (res) {
+            var a = res[0], b = res[1];
+            if (!a && !b) throw new Error("detect failed");
+            return a && a.state === "forbidden" ? a
+              : b && b.state === "forbidden" ? b
+              : a && a.state === "legal" ? (b && b.state !== "legal" && b.state !== "unknown" ? b : a)
+              : b || a;
+          }).then(function (cls) {
+            d.inFlight = false;
+            if (!nav.navigating) return;
+            setDetectFailed(false);
             var next = nextDangerState(
               { active: d.active && d.kind === "freeway",
                 hits: d.hits, clearHits: d.clearHits },
-              { state: cls.state, distance: first.distance,
+              { state: cls.state, distance: cls.distance,
                 projDist: projDist });
             d.hits = next.hits;
             d.clearHits = next.clearHits;
@@ -9330,7 +9557,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.4";
+        var APP_VERSION = "2026-12-13.5";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
