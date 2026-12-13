@@ -863,7 +863,7 @@
         position: fixed; z-index: 1160; margin: 0;
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
-        top: calc(max(var(--sa-top), 10px) + 154px);
+        top: calc(max(var(--sa-top), 10px) + var(--nav-banner-h, 154px) + 10px);
       }
       .suggest-approx { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: #a15c00; line-height: 1.4; }
       :root[data-theme="night"] .suggest-approx { color: #ffc861; }
@@ -1036,13 +1036,17 @@
         top: max(var(--sa-top), 10px);
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
-        padding: 14px 18px;
+        padding: 16px 20px; gap: 18px;
       }
+      /* 騎乘中轉彎卡放大，眼角一瞄就看得到 */
+      body.ride-mode .nav-arrow { font-size: 88px; min-width: 92px; }
+      body.ride-mode .nav-distance { font-size: clamp(48px, 14vw, 66px); }
+      body.ride-mode .nav-instruction { font-size: clamp(24px, 7vw, 32px); margin-top: 4px; }
       body.ride-mode #navAlertArea {
         position: fixed; z-index: 1150;
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
-        top: calc(max(var(--sa-top), 10px) + 154px);
+        top: calc(max(var(--sa-top), 10px) + var(--nav-banner-h, 154px) + 10px);
       }
       body.ride-mode .nav-alert {
         margin: 0; font-size: 16px;
@@ -1210,18 +1214,18 @@
           right: max(var(--sa-right), 10px);
           padding: 8px 15px; gap: 12px; border-radius: 15px;
         }
-        body.ride-mode .nav-arrow { font-size: 38px; min-width: 44px; }
-        body.ride-mode .nav-distance { font-size: 30px; }
+        body.ride-mode .nav-arrow { font-size: 52px; min-width: 58px; }
+        body.ride-mode .nav-distance { font-size: 40px; }
         body.ride-mode .nav-instruction {
-          font-size: 19px; margin-top: 1px;
+          font-size: 24px; margin-top: 1px;
           -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis;
         }
         body.ride-mode #navAlertArea {
-          top: calc(max(var(--sa-top), 8px) + 84px);
+          top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 8px);
         }
         body.ride-mode .nav-alert { padding: 10px 13px; font-size: 14.5px; }
         body.ride-mode #camBanner {
-          top: calc(max(var(--sa-top), 8px) + 84px);
+          top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 8px);
           padding: 8px 13px; gap: 11px; border-radius: 15px;
         }
         .cam-limit-badge { width: 48px; height: 48px; border-width: 5px; font-size: 19px; }
@@ -1399,20 +1403,20 @@
         right: max(var(--sa-right), 10px);
         padding: 8px 15px; gap: 12px; border-radius: 15px; margin: 0;
       }
-      body.force-landscape.ride-mode .nav-arrow { font-size: 38px; min-width: 44px; }
-      body.force-landscape.ride-mode .nav-distance { font-size: 30px; }
+      body.force-landscape.ride-mode .nav-arrow { font-size: 52px; min-width: 58px; }
+      body.force-landscape.ride-mode .nav-distance { font-size: 40px; }
       body.force-landscape.ride-mode .nav-instruction {
-        font-size: 19px; margin-top: 1px;
+        font-size: 24px; margin-top: 1px;
         -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis;
       }
       body.force-landscape.ride-mode #navAlertArea {
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
-        top: calc(max(var(--sa-top), 8px) + 84px);
+        top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 8px);
       }
       body.force-landscape.ride-mode .nav-alert { padding: 10px 13px; font-size: 14.5px; }
       body.force-landscape.ride-mode #camBanner {
-        top: calc(max(var(--sa-top), 8px) + 84px);
+        top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 8px);
         padding: 8px 13px; gap: 11px; border-radius: 15px;
       }
       body.force-landscape.ride-mode .nav-stats {
@@ -9873,7 +9877,18 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.13";
+        (function () {
+          var nb = document.getElementById("navBanner");
+          if (!nb) return;
+          function syncBannerH() {
+            var h = nb.offsetHeight;
+            if (h > 0) document.documentElement.style.setProperty("--nav-banner-h", h + "px");
+          }
+          if (window.ResizeObserver) new ResizeObserver(syncBannerH).observe(nb);
+          window.addEventListener("resize", syncBannerH);
+          syncBannerH();
+        })();
+        var APP_VERSION = "2026-12-13.14";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
