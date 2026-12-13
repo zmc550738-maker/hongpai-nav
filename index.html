@@ -8525,7 +8525,7 @@
           var accuracy = c.accuracy || 999;
           /* 加快：門檻依定位精度（精度好時 35 公尺就算偏離，最多 50 公尺），
              車速快時 2 次定位、約 2.5 秒就判定（原本 50 公尺、6 秒、3 次） */
-          var offLimit = Math.min(50, Math.max(35, accuracy * 1.5));
+          var offLimit = Math.min(50, Math.max(30, accuracy * 1.5));
           if (proj.dist > offLimit && accuracy < 80 && remaining > 200 && !nav.arrived) {
             if (!nav.offSince) { nav.offSince = nowMs; nav.offFixes = 1; }
             else nav.offFixes++;
@@ -8544,7 +8544,7 @@
           if (nav.danger.active) {
             /* 警告中不從國道上重新規劃；離開國道後會自動重規劃 */
           } else if (!nav.offRoute && nav.offSince && nav.offFixes >= 2 &&
-                     offForMs >= ((nav.speedKmh || 0) >= 30 ? 2500 : 4000)) {
+                     (offForMs >= ((nav.speedKmh || 0) >= 30 ? 1800 : 3500) || proj.dist > 80)) {
             nav.offRoute = true;
             closeRideMenu();
             showNavAlert("<strong>⚠ 已偏離規劃路線約 " + fmtDist(proj.dist) +
