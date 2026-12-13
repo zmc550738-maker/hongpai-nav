@@ -225,6 +225,8 @@
         background: var(--surface); border: 1.5px solid var(--line);
         border-radius: 14px; box-shadow: var(--shadow);
         overflow: hidden; max-height: min(62dvh, 460px); overflow-y: auto;
+        touch-action: pan-y; overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
       }
       .suggest[hidden] { display: none !important; }
       .suggest-head {
@@ -243,6 +245,7 @@
         padding: 12px 14px; min-height: 56px;
         border: 0; border-top: 1px solid var(--line);
         background: var(--surface); color: var(--ink); cursor: pointer;
+        touch-action: pan-y;
       }
       .suggest-item:first-of-type { border-top: 0; }
       .suggest-item.active, .suggest-item:active { background: var(--surface-2); }
@@ -1815,7 +1818,7 @@
               <div class="route-mode-head">選擇路線</div>
               <div class="segmented mode-toggle route-mode-toggle" role="group" aria-label="選擇最佳路線、快速道路路線或最短路線">
                 <button type="button" id="routeModeBest" aria-pressed="true"><span id="routeModeBestLabel">最佳路線</span><span class="rm-sub" id="routeModeBestInfo">平衡時間距離</span></button>
-                <button type="button" id="routeModeExpress" aria-pressed="false"><span id="routeModeExpressLabel">快速走廊路線</span><span class="rm-sub" id="routeModeExpressInfo">優先快速道路走廊</span></button>
+                <button type="button" id="routeModeExpress" aria-pressed="false"><span id="routeModeExpressLabel">快速道路路線</span><span class="rm-sub" id="routeModeExpressInfo">優先快速道路走廊</span></button>
                 <button type="button" id="routeModeShortest" aria-pressed="false"><span id="routeModeShortestLabel">最短路線</span><span class="rm-sub" id="routeModeShortestInfo">距離最短</span></button>
               </div>
             </div>
@@ -1958,27 +1961,27 @@
           <p class="detail-text" id="verdictDetail">規劃路線後顯示。</p>
           <div id="roadListArea"></div>
 
-              <p class="route-mode-note" id="routeModeNote" aria-live="polite">程式沿環島走廊順時針與逆時針兩方向都規劃再比較：<strong>最佳</strong>看時間、<strong>最短</strong>看距離、<strong>快速路線</strong>密集經由點鎖走廊、優先快速道路。所有候選逐段掃描路名：含國道本線／支線（國1甲、國2、國4、國6、國8、國10等）、雪山隧道、台76八卦山隧道或禁行機車高架、自行車道或大客車專用道一律排除，全部命中就擋下不給開始；國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。</p>
+              <p class="route-mode-note" id="routeModeNote" aria-live="polite">程式沿環島走廊順時針與逆時針兩方向都規劃再比較：<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、<strong>快速道路路線</strong>密集經由點鎖走廊、優先快速道路。所有候選逐段掃描路名：含國道本線／支線（國1甲、國2、國4、國6、國8、國10等）、雪山隧道、台76八卦山隧道或禁行機車高架、自行車道或大客車專用道一律排除，全部命中就擋下不給開始；國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。</p>
           <h3>轉彎步驟與限制說明</h3>
             <details class="steps-box" id="stepsBox" hidden>
               <summary id="stepsSummary">轉彎步驟</summary>
               <ol class="steps-list" id="stepsList"></ol>
             </details>
-            <p class="nav-limits"><strong>先講清楚限制：</strong>按開始後進入全螢幕騎乘畫面，表單與清單會收起，只留右下角「選單・結束」小按鈕可展開語音、跟隨、螢幕方向（橫式／直式）與結束導航；地圖自動跟隨目前位置、依速度縮放（市區放大、快速道路縮小看遠），開始時先拉近；右側「＋／－」可再拉近或拉遠（會記住，疊加在自動縮放上），按中間的「自動」回到預設；拖動地圖後按左下「◎ 回到目前位置」回到跟隨。位置保持在畫面下三分之一。按「橫式」不依賴系統方向：程式會直接把整個畫面強制旋轉 90 度（同時仍會嘗試全螢幕與鎖定橫向作為輔助），你只要把手機實體橫放、機身頂部朝左，看到的就是橫式全螢幕導航畫面，App 鎖定直式也一樣可用；按「直式」立即轉回。程式內導航是 iPhone 網頁程式，<strong>無法在背景、縮小或鎖屏時持續定位與語音播報</strong>，騎乘時請<strong>保持此畫面在前景、螢幕開啟</strong>並允許定位權限（建議插電）；開始時會啟用 Screen Wake Lock 螢幕常亮防止自動熄滅，回到前景會自動重新啟用並恢復定位追蹤與語音。切到其他 App、縮小或鎖屏期間定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續原路線、不需重新規劃；若頁面被系統回收，重新打開也會自動接續上次導航（按結束導航或抵達後會清除保存狀態）。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。<strong>沒有即時路況</strong>，預估時間不含塞車。路線由 OSRM 公開服務以汽車路網規劃：程式把全台紅牌合法走廊建成環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64），任一起訖縣市都沿順／逆時針兩方向規劃比較，最佳看時間、最短看距離、快速路線優先快速道路走廊；三種模式程式都會逐段掃描回傳路名（含國道所有支線、雪山隧道／蔣渭水、台76八卦山隧道、市民／建國／新生高架、快速道路接國道末端段），任一命中就排除該候選，全部命中擋下不給開始並說明；開始前會顯示「已確認全程無國道」，國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。騎乘中程式每約 8 秒以目前 GPS 座標向 OSRM 查詢所在路名，若判定誤上國道／禁行路段，立即全螢幕紅色大字警告並語音重複「請立即駛離國道」，離開後自動解除並重新規劃合法路線；偵測失敗或無網路不誤報。但圖資仍可能有誤，<strong>開始前先在地圖上預覽整條路線、掃一遍路名</strong>，騎乘中以現場標誌為準。你輸入的地名會送到 Photon／OpenStreetMap 公開服務搜尋候選地點，起訖座標會送到 OSRM 公開服務規劃路線，騎乘中目前座標會定期送到 OSRM 查詢所在路名以偵測誤上國道；最近使用地點只存在這台裝置的瀏覽器裡，方便下次重選。偏離路線超過 50 公尺持續約 6 秒，程式會自動依目前選的模式（最佳／快速道路／最短）以目前位置重新規劃替代道路並語音提示；新路線同樣要通過禁行路段掃描，掃描不過會保留原路線並語音提醒回到原路線，重新規劃有冷卻時間不會頻繁觸發。</p>
+            <p class="nav-limits"><strong>先講清楚限制：</strong>按開始後進入全螢幕騎乘畫面，表單與清單會收起，只留右下角「選單・結束」小按鈕可展開語音、跟隨、螢幕方向（橫式／直式）與結束導航；地圖自動跟隨目前位置、依速度縮放（市區放大、快速道路縮小看遠），開始時先拉近；右側「＋／－」可再拉近或拉遠（會記住，疊加在自動縮放上），按中間的「自動」回到預設；拖動地圖後按左下「◎ 回到目前位置」回到跟隨。位置保持在畫面下三分之一。按「橫式」不依賴系統方向：程式會直接把整個畫面強制旋轉 90 度（同時仍會嘗試全螢幕與鎖定橫向作為輔助），你只要把手機實體橫放、機身頂部朝左，看到的就是橫式全螢幕導航畫面，App 鎖定直式也一樣可用；按「直式」立即轉回。程式內導航是 iPhone 網頁程式，<strong>無法在背景、縮小或鎖屏時持續定位與語音播報</strong>，騎乘時請<strong>保持此畫面在前景、螢幕開啟</strong>並允許定位權限（建議插電）；開始時會啟用 Screen Wake Lock 螢幕常亮防止自動熄滅，回到前景會自動重新啟用並恢復定位追蹤與語音。切到其他 App、縮小或鎖屏期間定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續原路線、不需重新規劃；若頁面被系統回收，重新打開也會自動接續上次導航（按結束導航或抵達後會清除保存狀態）。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。<strong>沒有即時路況</strong>，預估時間不含塞車。路線由 OSRM 公開服務以汽車路網規劃：程式把全台紅牌合法走廊建成環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64），任一起訖縣市都沿順／逆時針兩方向規劃比較，最佳路線看時間、最短路線看距離、快速道路路線優先快速道路走廊；三種模式程式都會逐段掃描回傳路名（含國道所有支線、雪山隧道／蔣渭水、台76八卦山隧道、市民／建國／新生高架、快速道路接國道末端段），任一命中就排除該候選，全部命中擋下不給開始並說明；開始前會顯示「已確認全程無國道」，國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。騎乘中程式每約 8 秒以目前 GPS 座標向 OSRM 查詢所在路名，若判定誤上國道／禁行路段，立即全螢幕紅色大字警告並語音重複「請立即駛離國道」，離開後自動解除並重新規劃合法路線；偵測失敗或無網路不誤報。但圖資仍可能有誤，<strong>開始前先在地圖上預覽整條路線、掃一遍路名</strong>，騎乘中以現場標誌為準。你輸入的地名會送到 Photon／OpenStreetMap 公開服務搜尋候選地點，起訖座標會送到 OSRM 公開服務規劃路線，騎乘中目前座標會定期送到 OSRM 查詢所在路名以偵測誤上國道；最近使用地點只存在這台裝置的瀏覽器裡，方便下次重選。偏離路線超過 50 公尺持續約 6 秒，程式會自動依目前選的模式（最佳／快速道路／最短）以目前位置重新規劃替代道路並語音提示；新路線同樣要通過禁行路段掃描，掃描不過會保留原路線並語音提醒回到原路線，重新規劃有冷卻時間不會頻繁觸發。</p>
         <div class="mode-diff" aria-label="導航方式說明" style="grid-template-columns:1fr">
           <div class="diff primary">
             <span class="diff-badge">導航方式</span><br />
-            <b>程式內導航</b>：按開始後進入<b>全螢幕騎乘畫面</b>（直式、橫式皆可；上方表單或騎乘選單按「<b>橫式</b>」會直接把畫面強制旋轉 90 度、不依賴系統方向，再把手機橫放（機身頂部朝左）就是橫式全螢幕，橫幅與底部資訊列會變矮；按「直式」轉回），頂部大字轉彎、底部剩餘距離／到達時間／速度，地圖依速度自動縮放，一次導航到終點，<b>不停站、不分段</b>。出發前可選<b>最佳（看時間）／快速路線（優先快速道路走廊）／最短（看距離）</b>，順／逆時針兩方向都會比較並標示距離與時間；偏離路線持續數秒會依目前模式自動重新規劃。<b>iPhone 網頁程式無法在背景、縮小或鎖屏時持續定位與語音播報</b>，騎乘時請保持此畫面在前景、螢幕開啟並允許定位（開始後自動啟用螢幕常亮；切走再回來會自動接續原路線與進度，不需重新規劃）。
+            <b>程式內導航</b>：按開始後進入<b>全螢幕騎乘畫面</b>（直式、橫式皆可；上方表單或騎乘選單按「<b>橫式</b>」會直接把畫面強制旋轉 90 度、不依賴系統方向，再把手機橫放（機身頂部朝左）就是橫式全螢幕，橫幅與底部資訊列會變矮；按「直式」轉回），頂部大字轉彎、底部剩餘距離／到達時間／速度，地圖依速度自動縮放，一次導航到終點，<b>不停站、不分段</b>。出發前可選<b>最佳路線（看時間）／快速道路路線（優先快速道路走廊）／最短路線（看距離）</b>，順／逆時針兩方向都會比較並標示距離與時間；偏離路線持續數秒會依目前模式自動重新規劃。<b>iPhone 網頁程式無法在背景、縮小或鎖屏時持續定位與語音播報</b>，騎乘時請保持此畫面在前景、螢幕開啟並允許定位（開始後自動啟用螢幕常亮；切走再回來會自動接續原路線與進度，不需重新規劃）。
           </div>
         </div>
           <h3>運作原理</h3>
-          <p class="detail-text">輸入起點和終點（像 Google 地圖一樣打地名、點選候選即可，不必先加縣市名；也可以用目前位置或貼上座標），程式只用查證過的環島合法走廊排路線——西部台61＋台82／台64／台78接駁、南部台17／台1、南迴台9草埔森永隧道、東部台11海岸與台9縱谷、蘇花改、北宜台9、北部台2／台64接回台61——任一起訖縣市都沿順／逆時針兩方向規劃比較，在這個頁面裡直接導航：按開始後地圖全螢幕、頂部大字轉彎指示、底部顯示剩餘距離與速度、語音播報轉彎，<strong>A 點到 B 點一次完成，中間不停站、不分段</strong>。路線可選三種、產生方式真正不同：<strong>最佳路線</strong>（兩方向比較、看時間）、<strong>快速路線</strong>（密集經由點鎖走廊、優先快速道路，名稱依實際走廊顯示如台61快速／北宜＋蘇花改／南迴台9）、<strong>最短路線</strong>（兩方向比較、看距離，可走台1／台17等省道），三種都逐段通過禁行路段掃描（國道、雪隧、台76八卦山隧道、禁行高架、快速接國道末端段一律排除；南迴改與蘇花改紅牌可走並標示）；騎乘中偏離路線會依目前選的模式<strong>自動重新規劃替代道路</strong>，不用邊騎邊操作。本程式不提供 Google 地圖連結：Google 把經由點當停靠站，也沒有經過禁行路段掃描，可能把你帶上國道，所以已移除。真的無法確認安全時（同縣市短程、地點不在本島支援縣市、候選全含禁行路段），會明確顯示「無法確認安全」與原因，不給未檢查的路線。</p>
+          <p class="detail-text">輸入起點和終點（像 Google 地圖一樣打地名、點選候選即可，不必先加縣市名；也可以用目前位置或貼上座標），程式只用查證過的環島合法走廊排路線——西部台61＋台82／台64／台78接駁、南部台17／台1、南迴台9草埔森永隧道、東部台11海岸與台9縱谷、蘇花改、北宜台9、北部台2／台64接回台61——任一起訖縣市都沿順／逆時針兩方向規劃比較，在這個頁面裡直接導航：按開始後地圖全螢幕、頂部大字轉彎指示、底部顯示剩餘距離與速度、語音播報轉彎，<strong>A 點到 B 點一次完成，中間不停站、不分段</strong>。路線可選三種、產生方式真正不同：<strong>最佳路線</strong>（兩方向比較、看時間）、<strong>快速道路路線</strong>（密集經由點鎖走廊、優先快速道路，走廊如台61快速／北宜＋蘇花改／南迴台9會以小字註明）、<strong>最短路線</strong>（兩方向比較、看距離，可走台1／台17等省道），三種都逐段通過禁行路段掃描（國道、雪隧、台76八卦山隧道、禁行高架、快速接國道末端段一律排除；南迴改與蘇花改紅牌可走並標示）；騎乘中偏離路線會依目前選的模式<strong>自動重新規劃替代道路</strong>，不用邊騎邊操作。本程式不提供 Google 地圖連結：Google 把經由點當停靠站，也沒有經過禁行路段掃描，可能把你帶上國道，所以已移除。真的無法確認安全時（同縣市短程、地點不在本島支援縣市、候選全含禁行路段），會明確顯示「無法確認安全」與原因，不給未檢查的路線。</p>
       <section class="card" id="whyCard" aria-label="運作原理">
         <h2>為什麼這樣排路線？</h2>
         <div class="setting-rows">
           <div class="setting-row">
             <span class="mark yes" aria-hidden="true">✓</span>
-            <span><b>程式內導航：OSRM 整段規劃＋即時定位</b><span class="why">把環島走廊的座標經由點（附行進方向角，避免吸附到對向車道）一次送給 OSRM 公開路由服務，取得整段路線幾何與轉彎步驟，在頁面地圖（Leaflet＋OpenStreetMap）畫出來。按開始後以瀏覽器定位持續追蹤，顯示目前位置、剩餘距離與下一個轉彎，並用語音播報，全程一次執行到終點。三種路線模式用<b>不同的經由點分別產生</b>，不是同一批候選換個挑法：<b>最佳路線</b>順／逆時針兩方向都用疏化走廊點加台1省道變體產生候選，以時間為主、距離與快速道路占比加權挑選；<b>快速路線</b>用密集走廊經由點強制沿走廊走，優先快速道路占比最高的一條（不繞荒謬大圈），名稱依實際走廊顯示（台61快速／北宜＋蘇花改／南迴台9等）；<b>最短路線</b>兩方向都用直達替代、疏化走廊點與台1省道錨點產生候選，挑距離最短的，可走台1／台17／台9丁等較短路段。三種模式各自逐段排除含國道、雪隧、台76八卦山隧道、市民／建國／新生高架、快速接國道末端段的候選，兩方向距離與時間都顯示供比較；若某兩種模式結果相同會註明。偏離路線超過 50 公尺持續約 6 秒會<b>自動重新規劃</b>：依目前選的模式以目前位置重新產生替代道路，語音提示「已重新規劃路線」；掃描不過就保留原路線並提醒回到原路線，並有冷卻時間避免頻繁重規劃。OSRM 是汽車路網，所以仍靠走廊經由點鎖定合法路線，程式另外掃描回傳路名，發現國道或禁行機車高架就擋下。</span></span>
+            <span><b>程式內導航：OSRM 整段規劃＋即時定位</b><span class="why">把環島走廊的座標經由點（附行進方向角，避免吸附到對向車道）一次送給 OSRM 公開路由服務，取得整段路線幾何與轉彎步驟，在頁面地圖（Leaflet＋OpenStreetMap）畫出來。按開始後以瀏覽器定位持續追蹤，顯示目前位置、剩餘距離與下一個轉彎，並用語音播報，全程一次執行到終點。三種路線模式用<b>不同的經由點分別產生</b>，不是同一批候選換個挑法：<b>最佳路線</b>順／逆時針兩方向都用疏化走廊點加台1省道變體產生候選，以時間為主、距離與快速道路占比加權挑選；<b>快速道路路線</b>用密集走廊經由點強制沿走廊走，優先快速道路占比最高的一條（不繞荒謬大圈），走廊（台61快速／北宜＋蘇花改／南迴台9等）以小字註明；<b>最短路線</b>兩方向都用直達替代、疏化走廊點與台1省道錨點產生候選，挑距離最短的，可走台1／台17／台9丁等較短路段。三種模式各自逐段排除含國道、雪隧、台76八卦山隧道、市民／建國／新生高架、快速接國道末端段的候選，兩方向距離與時間都顯示供比較；若某兩種模式結果相同會註明。偏離路線超過 50 公尺持續約 6 秒會<b>自動重新規劃</b>：依目前選的模式以目前位置重新產生替代道路，語音提示「已重新規劃路線」；掃描不過就保留原路線並提醒回到原路線，並有冷卻時間避免頻繁重規劃。OSRM 是汽車路網，所以仍靠走廊經由點鎖定合法路線，程式另外掃描回傳路名，發現國道或禁行機車高架就擋下。</span></span>
           </div>
           <div class="setting-row">
             <span class="mark yes" aria-hidden="true">✓</span>
@@ -2061,7 +2064,7 @@
         </ul>
       </section>
 
-      <footer>主要模式為程式內導航：依你選定起訖地點的地址自動判斷縣市，沿環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64）順／逆時針兩方向規劃比較，以座標經由點向 OSRM 公開服務取得整段路線，在頁面地圖（新版 MapLibre＋OpenFreeMap 向量地圖，可切換經典 Leaflet 圖磚）上一次導航到終點，不停站、不分段；可選最佳（看時間）、快速路線（優先快速道路走廊）或最短（看距離）三種路線，偏離時依目前模式自動重新規劃替代道路，三種都逐段通過禁行路段掃描，南迴改與蘇花改紅牌可走並標示。路線服務沒有回應或掃描不通過時不提供路線，也不改用其他地圖程式。真的無法確認安全時不提供路線並說明原因。地圖與路線資料 © OpenStreetMap contributors；新版地圖圖磚 OpenFreeMap © OpenMapTiles。</footer>
+      <footer>主要模式為程式內導航：依你選定起訖地點的地址自動判斷縣市，沿環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64）順／逆時針兩方向規劃比較，以座標經由點向 OSRM 公開服務取得整段路線，在頁面地圖（新版 MapLibre＋OpenFreeMap 向量地圖，可切換經典 Leaflet 圖磚）上一次導航到終點，不停站、不分段；可選最佳路線（看時間）、快速道路路線（優先快速道路走廊）或最短路線（看距離）三種路線，偏離時依目前模式自動重新規劃替代道路，三種都逐段通過禁行路段掃描，南迴改與蘇花改紅牌可走並標示。路線服務沒有回應或掃描不通過時不提供路線，也不改用其他地圖程式。真的無法確認安全時不提供路線並說明原因。地圖與路線資料 © OpenStreetMap contributors；新版地圖圖磚 OpenFreeMap © OpenMapTiles。</footer>
         </div>
       </details>
     </main>
@@ -3223,6 +3226,45 @@
           selectedPlaces[target] = null;
           renderPlaceMeta(target);
         }
+        /* 候選/最近使用只在明確 tap 時選取：pointerdown 只記錄起點，
+           移動超過 10px 視為捲動清單（pointercancel 亦然），不觸發；
+           放開後由 click 選取並再檢查位移與按壓時間，避免輕碰誤選。 */
+        function bindSuggestTap(btn, handler) {
+          var start = null;
+          btn.addEventListener("pointerdown", function (e) {
+            start = { x: e.clientX, y: e.clientY, t: Date.now(),
+                      id: e.pointerId, moved: false };
+            var box = btn.closest ? btn.closest(".suggest") : null;
+            if (box) box.dataset.pointerActive = "1";
+            /* 滑鼠按下時避免輸入框失焦把清單收掉；觸控不 preventDefault，
+               讓清單可正常捲動，失焦收合由 blur 的延遲檢查處理。 */
+            if (e.pointerType === "mouse") e.preventDefault();
+          });
+          btn.addEventListener("pointermove", function (e) {
+            if (!start || e.pointerId !== start.id) return;
+            if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+              start.moved = true;
+            }
+          });
+          function endPointer(e) {
+            var box = btn.closest ? btn.closest(".suggest") : null;
+            if (box) box.dataset.pointerActive = "";
+            if (e.type === "pointercancel") start = null;
+          }
+          btn.addEventListener("pointerup", endPointer);
+          btn.addEventListener("pointercancel", endPointer);
+          btn.addEventListener("click", function (e) {
+            if (start) {
+              var dist = Math.hypot(e.clientX - start.x,
+                                    e.clientY - start.y);
+              var dt = Date.now() - start.t;
+              var moved = start.moved;
+              start = null;
+              if (moved || dist > 10 || dt > 800) return;
+            }
+            handler(e);
+          });
+        }
         function renderSuggestItems(target, items, headText, isRecent) {
           var els = placeEls[target];
           var state = placeSearchState[target];
@@ -3252,8 +3294,7 @@
           els.input.setAttribute("aria-expanded", "true");
           els.box.querySelectorAll(".suggest-item").forEach(function (btn) {
             var idx = Number(btn.getAttribute("data-idx"));
-            btn.addEventListener("pointerdown", function (e) {
-              e.preventDefault();
+            bindSuggestTap(btn, function () {
               setSelectedPlace(target, items[idx], { focusNext: true });
             });
             btn.addEventListener("mouseenter", function () {
@@ -3262,8 +3303,7 @@
           });
           var clearBtn = els.box.querySelector("[data-clear-recent]");
           if (clearBtn) {
-            clearBtn.addEventListener("pointerdown", function (e) {
-              e.preventDefault();
+            bindSuggestTap(clearBtn, function () {
               clearRecentPlaces();
               hideSuggest(target);
             });
@@ -3369,7 +3409,16 @@
             handlePlaceKeydown(target, e);
           });
           input.addEventListener("blur", function () {
-            setTimeout(function () { hideSuggest(target); }, 180);
+            var box = placeEls[target].box;
+            (function checkHide() {
+              if (box.dataset.pointerActive) {
+                setTimeout(checkHide, 200);
+                return;
+              }
+              setTimeout(function () {
+                if (!box.dataset.pointerActive) hideSuggest(target);
+              }, 180);
+            })();
           });
         });
         document.addEventListener("pointerdown", function (e) {
@@ -3905,7 +3954,7 @@
              express＝快速路線（密集走廊點、優先快速道路走廊），
              shortest＝最短（順逆時針比較、距離最短） */
           routeMode: "best", candidates: null, excludedAlt: 0,
-          corridor: "ring", expressLabel: "快速走廊路線", plans: null,
+          corridor: "ring", expressLabel: "", plans: null,
           /* 偏離自動重新規劃：持續偏離判定＋冷卻時間 */
           offSince: 0, offFixes: 0, lastAutoReplanAt: 0,
           /* 螢幕方向偏好（landscape／portrait），開始導航時重新套用 */
@@ -5976,7 +6025,8 @@
             }
             /* 三張卡盡量給三條不同的路：快速道路或最短跟最佳是同一條時，
                改給另一條合理的替代路線（距離、時間都不超過最佳的 1.3 倍）。
-               最佳本身就是最短時，最佳卡標「最佳＝最短」，第三張改叫「替代路線」。 */
+               最佳本身就是最短時，最佳卡小字註明「與最短相同」，
+               第三張主名稱仍為「最短路線」，小字註明替代選擇。 */
             if (candidates.best) {
               var b0 = candidates.best;
               var used = [b0];
@@ -5996,9 +6046,9 @@
                 var wasBest = sameRoute(candidates.shortest, b0);
                 var altS = pickModeCandidate("shortest", sane.filter(distinctFrom));
                 if (altS) {
-                  if (wasBest) candidates.bestLabel = "最佳＝最短";
+                  if (wasBest) candidates.bestNote = "與最短相同";
                   candidates.shortest = altS;
-                  candidates.shortestLabel = "替代路線";
+                  candidates.shortestNote = "替代選擇";
                 }
               }
             }
@@ -6010,48 +6060,54 @@
           }
         }
 
-        /* 快速路線名稱依實際選到的走廊顯示：
-           台61占比高→台61快速路線；北宜＋蘇花改→北宜＋蘇花改路線；
-           南部＋南迴→南迴台9路線；台11／縱谷／台2各自命名；
-           跨區混合走廊→快速走廊路線。 */
+        /* 快速道路路線的走廊註記（按鈕小字，主名稱固定「快速道路路線」）：
+           台61占比高→台61快速；北宜＋蘇花改→北宜＋蘇花改；
+           南部＋南迴→南迴台9；台11／縱谷／台2各自命名；
+           跨區混合走廊→不註記。 */
         function expressLabelForRoute(route) {
-          if (!route) return "快速走廊路線";
+          if (!route) return "";
           var zones = route.planZones || [];
           function has(z) { return zones.indexOf(z) !== -1; }
           var share61 = route.distance
             ? (route.refKm && route.refKm["61"] || 0) * 1000 / route.distance
             : 0;
-          if (share61 >= 0.4) return "台61快速路線";
-          if (has("西濱段") && zones.length <= 2) return "台61快速路線";
+          if (share61 >= 0.4) return "台61快速";
+          if (has("西濱段") && zones.length <= 2) return "台61快速";
           if (has("北宜段") && has("蘇花改段") &&
               !has("西濱段") && !has("南迴段") && !has("東海岸段") &&
               !has("縱谷段")) {
-            return "北宜＋蘇花改路線";
+            return "北宜＋蘇花改";
           }
           if (has("南迴段") && !has("西濱段") && !has("東海岸段") &&
               !has("縱谷段") && !has("蘇花改段")) {
-            return "南迴台9路線";
+            return "南迴台9";
           }
-          if (has("東海岸段") && zones.length <= 2) return "台11海岸路線";
-          if (has("縱谷段") && zones.length <= 2) return "台9縱谷路線";
-          if (has("北海岸段") && zones.length <= 2) return "台2濱海路線";
-          if (has("北宜段") && zones.length <= 2) return "北宜公路路線";
-          if (has("蘇花改段") && zones.length <= 2) return "蘇花改路線";
-          if (has("南部段") && zones.length <= 1) return "台17／台1路線";
-          return "快速走廊路線";
+          if (has("東海岸段") && zones.length <= 2) return "台11海岸";
+          if (has("縱谷段") && zones.length <= 2) return "台9縱谷";
+          if (has("北海岸段") && zones.length <= 2) return "台2濱海";
+          if (has("北宜段") && zones.length <= 2) return "北宜公路";
+          if (has("蘇花改段") && zones.length <= 2) return "蘇花改";
+          if (has("南部段") && zones.length <= 1) return "台17／台1";
+          return "";
         }
         function expressLabelForPlan(plan) {
-          if (!plan) return "快速走廊路線";
+          if (!plan) return "";
           return expressLabelForRoute({ planZones: plan.zones,
                                         refKm: {}, distance: 0 });
         }
 
+        /* 三種模式主名稱固定：最佳路線／快速道路路線／最短路線；
+           走廊、同路線等資訊只放在按鈕小字註記。 */
         function routeModeLabel(mode) {
           mode = mode || nav.routeMode;
-          if (mode === "express") return nav.expressLabel;
-          var cl = nav.candidates || {};
-          return mode === "shortest" ? (cl.shortestLabel || "最短路線")
-                                     : (cl.bestLabel || "最佳路線");
+          if (mode === "express") return "快速道路路線";
+          return mode === "shortest" ? "最短路線" : "最佳路線";
+        }
+        function expressCorridorNote() {
+          var s = nav.expressLabel || "";
+          if (!s || s === "快速道路路線" || s === "快速走廊路線" ||
+              s === "快速路線") return "";
+          return s.replace(/路線$/, "");
         }
 
         /* 兩條路線是否實質相同（距離差 ≤60 公尺且時間差 ≤45 秒） */
@@ -6064,10 +6120,10 @@
         /* 更新三種模式按鈕上的距離時間與比較說明；
            切換模式立即換上該模式的路線在地圖預覽（見 setRouteMode） */
         function renderRouteModeInfo() {
-          routeModeExpressLabel.textContent = nav.expressLabel;
+          routeModeExpressLabel.textContent = "快速道路路線";
           var cl = nav.candidates || {};
-          if (routeModeBestLabelEl) routeModeBestLabelEl.textContent = cl.bestLabel || "最佳路線";
-          if (routeModeShortestLabelEl) routeModeShortestLabelEl.textContent = cl.shortestLabel || "最短路線";
+          if (routeModeBestLabelEl) routeModeBestLabelEl.textContent = "最佳路線";
+          if (routeModeShortestLabelEl) routeModeShortestLabelEl.textContent = "最短路線";
           var btns = { best: routeModeBestBtn, express: routeModeExpressBtn,
                        shortest: routeModeShortestBtn };
           var infos = { best: routeModeBestInfo, express: routeModeExpressInfo,
@@ -6089,8 +6145,8 @@
             });
             routeModeNote.innerHTML =
               "正在沿環島走廊<strong>順時針與逆時針兩方向</strong>分別規劃三種路線：" +
-              "<strong>最佳</strong>看時間、<strong>最短</strong>看距離、" +
-              "<strong>快速路線</strong>優先快速道路走廊。" +
+              "<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、" +
+              "<strong>快速道路路線</strong>優先快速道路走廊。" +
               "含國道本線／支線、雪山隧道、台76八卦山隧道或禁行機車高架的候選一律排除；" +
               "南迴改與蘇花改紅牌可走，會標示在路線資訊。";
             return;
@@ -6103,16 +6159,26 @@
             routeModeNote.innerHTML =
               "程式沿環島走廊（台61、台17／台1、南迴台9、台11／台9縱谷、" +
               "蘇花改、北宜台9、台2／台64）<strong>順時針與逆時針兩方向</strong>" +
-              "都規劃再比較：<strong>最佳</strong>看時間、<strong>最短</strong>看距離、" +
-              "<strong>快速路線</strong>密集經由點鎖走廊、優先快速道路。" +
+              "都規劃再比較：<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、" +
+              "<strong>快速道路路線</strong>密集經由點鎖走廊、優先快速道路。" +
               "含國道、雪隧或禁行機車高架的候選一律排除。";
             return;
           }
           var anyRoute = c.best || c.express || c.shortest;
           Object.keys(infos).forEach(function (mode) {
             if (c[mode]) {
+              var subNote = "";
+              if (mode === "best") {
+                subNote = cl.bestNote ||
+                  (sameRoute(c.best, c.shortest) ? "與最短相同" : "");
+              } else if (mode === "express") {
+                subNote = expressCorridorNote();
+              } else if (mode === "shortest") {
+                subNote = cl.shortestNote || "";
+              }
               infos[mode].textContent = fmtDist(c[mode].distance) +
-                "\n約 " + fmtDuration(c[mode].duration);
+                "\n約 " + fmtDuration(c[mode].duration) +
+                (subNote ? "\n" + subNote : "");
               btns[mode].disabled = false;
             } else {
               infos[mode].textContent = "含禁行路段\n已擋下";
@@ -6138,9 +6204,10 @@
           }
           note += "共比較 " + c.poolCount + " 條候選" +
             (c.excluded ? "，已排除 " + c.excluded + " 條含禁行路段的" : "") +
-            "；<strong>最佳</strong>依時間挑選、<strong>最短</strong>依距離挑選、" +
-            "<strong>" + escapeHtml(nav.expressLabel) +
-            "</strong>優先快速道路走廊。三種都逐段通過禁行路段掃描" +
+            "；<strong>最佳路線</strong>依時間挑選、<strong>最短路線</strong>依距離挑選、" +
+            "<strong>快速道路路線</strong>" +
+            (expressCorridorNote() ? "（" + escapeHtml(expressCorridorNote()) + "）" : "") +
+            "優先快速道路走廊。三種都逐段通過禁行路段掃描" +
             "（國道本線／支線、雪山隧道／蔣渭水、台76八卦山隧道、" +
             "市民／建國／新生高架、快速道路接國道末端段皆排除；" +
             "國道3甲可走會標示）。";
@@ -6151,7 +6218,7 @@
             note += "本次最短路線的候選全含禁行路段，已改用其他模式中距離最短的安全路線。";
           }
           if (!c.express) {
-            note += "本次快速路線含禁行路段，已擋下，請改選最佳或最短路線。";
+            note += "本次快速道路路線含禁行路段，已擋下，請改選最佳路線或最短路線。";
           }
           var pairs = [["best", "express"], ["best", "shortest"],
                        ["express", "shortest"]];
@@ -6308,7 +6375,7 @@
             blockedNames: data.blockedNames || [],
             fallback: data.fallback || {},
             corridor: data.corridor || "ring",
-            expressLabel: data.expressLabel || "快速走廊路線",
+            expressLabel: data.expressLabel || "",
             directionSummary: data.directionSummary || [],
             blockedPreview: null
           };
@@ -10132,7 +10199,7 @@
             var localPlan = buildLocalPlan(fromCity);
             nav.corridor = "local";
             nav.plans = [localPlan];
-            nav.expressLabel = "快速路線";
+            nav.expressLabel = "";
             segSummary.textContent = fromCity.name + "市區路線・起訖直接規劃";
             setVerdict("wait", "市區路線，路線掃描確認中…",
               "起訖都在" + escapeHtml(fromCity.name) + "，沒有環島走廊可以鎖定，" +
@@ -10250,7 +10317,7 @@
             nav.corridor = saved.corridor ||
               (candidates && candidates.corridor) || "west";
             nav.expressLabel = saved.expressLabel ||
-              (candidates && candidates.expressLabel) || "快速走廊路線";
+              (candidates && candidates.expressLabel) || "";
             nav.candidates = candidates;
             nav.excludedAlt = candidates ? candidates.excluded : 0;
             nav.nodes = saved.nodes || null;
