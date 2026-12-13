@@ -906,6 +906,42 @@
         margin: 0; border: 0; border-radius: 0;
       }
       body.ride-mode .leaflet-control-zoom { display: none; }
+      /* 騎乘中省電精簡：精度圈不畫、比例尺移除（見 setRideScale），
+         浮動元件改平面（不加陰影），定位精度只在不準時才顯示 */
+      body.ride-mode .pos-accuracy { display: none; }
+      body.ride-mode .nav-banner,
+      body.ride-mode .nav-stats,
+      body.ride-mode #rideMenuBtn,
+      body.ride-mode .btn-replan,
+      body.ride-mode #navFollowBtn[aria-pressed="false"],
+      body.ride-mode #rideZoom button { box-shadow: none !important; }
+      body.ride-mode #statSpeedSub:empty { display: none; }
+      #statSpeedSub.warn { color: #ffb020; font-weight: 700; }
+      /* 騎乘縮放鈕：右側中間，＋拉近／自動／－拉遠，
+         設定會記住並疊加在依速度的自動縮放上 */
+      #rideZoom { display: none; }
+      body.ride-mode #rideZoom {
+        display: flex; flex-direction: column; gap: 8px;
+        position: fixed; z-index: 1140; /* 測速／警示橫幅（1150 以上）要蓋在縮放鈕上面 */
+        right: max(var(--sa-right), 12px);
+        top: 50%; transform: translateY(-50%);
+      }
+      body.ride-mode #rideZoom button {
+        appearance: none; font: inherit; cursor: pointer;
+        width: 56px; height: 56px; padding: 0;
+        border-radius: 16px; border: 2px solid rgba(255, 255, 255, 0.85);
+        background: #101820; color: #fff;
+        font-size: 30px; font-weight: 900; line-height: 1;
+        touch-action: manipulation;
+      }
+      body.ride-mode #rideZoom #rideZoomAuto {
+        height: 40px; font-size: 14px; font-weight: 900;
+      }
+      body.ride-mode #rideZoom #rideZoomAuto.biased { background: #ffb020; color: #231600; border-color: #fff; }
+      :root[data-theme="night"] body.ride-mode #rideZoom button:not(.biased) {
+        background: #0b1118; border-color: rgba(255, 255, 255, 0.55);
+      }
+      body.ride-mode.ride-menu-open #rideZoom { display: none; }
       body.ride-mode .leaflet-control-attribution {
         margin-bottom: calc(var(--ride-bottom-h) + var(--sa-bottom) + 4px);
         font-size: 9px;
@@ -1113,6 +1149,9 @@
         .seg-btn { min-height: 64px; padding: 13px 16px; }
         /* 騎乘全螢幕：橫幅與底部列變矮，路線不被遮住 */
         body.ride-mode { --ride-bottom-h: 68px; }
+        body.ride-mode #rideZoom { gap: 6px; }
+        body.ride-mode #rideZoom button { width: 48px; height: 48px; font-size: 26px; }
+        body.ride-mode #rideZoom #rideZoomAuto { height: 34px; font-size: 13px; }
         body.ride-mode .nav-banner {
           top: max(var(--sa-top), 8px);
           left: max(var(--sa-left), 10px);
@@ -1674,6 +1713,11 @@
               </div>
             </div>
             <button type="button" id="rideMenuBtn" hidden aria-expanded="false" aria-controls="ridePanel">☰ 選單・結束</button>
+            <div id="rideZoom" role="group" aria-label="地圖縮放">
+              <button type="button" id="rideZoomIn" aria-label="拉近地圖">＋</button>
+              <button type="button" id="rideZoomAuto" aria-label="縮放：自動，點一下回到自動縮放">自動</button>
+              <button type="button" id="rideZoomOut" aria-label="拉遠地圖">－</button>
+            </div>
           </div>
 
         </div>
@@ -1721,7 +1765,7 @@
               <summary id="stepsSummary">轉彎步驟</summary>
               <ol class="steps-list" id="stepsList"></ol>
             </details>
-            <p class="nav-limits"><strong>先講清楚限制：</strong>按開始後進入全螢幕騎乘畫面，表單與清單會收起，只留右下角「選單・結束」小按鈕可展開語音、跟隨、螢幕方向（橫式／直式）與結束導航；地圖自動跟隨目前位置、依速度縮放（市區放大、快速道路縮小看遠），位置保持在畫面下三分之一。按「橫式」不依賴系統方向：程式會直接把整個畫面強制旋轉 90 度（同時仍會嘗試全螢幕與鎖定橫向作為輔助），你只要把手機實體橫放、機身頂部朝左，看到的就是橫式全螢幕導航畫面，App 鎖定直式也一樣可用；按「直式」立即轉回。程式內導航是 iPhone 網頁程式，<strong>無法在背景、縮小或鎖屏時持續定位與語音播報</strong>，騎乘時請<strong>保持此畫面在前景、螢幕開啟</strong>並允許定位權限（建議插電）；開始時會啟用 Screen Wake Lock 螢幕常亮防止自動熄滅，回到前景會自動重新啟用並恢復定位追蹤與語音。切到其他 App、縮小或鎖屏期間定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續原路線、不需重新規劃；若頁面被系統回收，重新打開也會自動接續上次導航（按結束導航或抵達後會清除保存狀態）。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。<strong>沒有即時路況</strong>，預估時間不含塞車。路線由 OSRM 公開服務以汽車路網規劃：程式把全台紅牌合法走廊建成環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64），任一起訖縣市都沿順／逆時針兩方向規劃比較，最佳看時間、最短看距離、快速路線優先快速道路走廊；三種模式程式都會逐段掃描回傳路名（含國道所有支線、雪山隧道／蔣渭水、台76八卦山隧道、市民／建國／新生高架、快速道路接國道末端段），任一命中就排除該候選，全部命中擋下不給開始並說明；開始前會顯示「已確認全程無國道」，國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。騎乘中程式每約 8 秒以目前 GPS 座標向 OSRM 查詢所在路名，若判定誤上國道／禁行路段，立即全螢幕紅色大字警告並語音重複「請立即駛離國道」，離開後自動解除並重新規劃合法路線；偵測失敗或無網路不誤報。但圖資仍可能有誤，<strong>開始前先在地圖上預覽整條路線、掃一遍路名</strong>，騎乘中以現場標誌為準。你輸入的地名會送到 Photon／OpenStreetMap 公開服務搜尋候選地點，起訖座標會送到 OSRM 公開服務規劃路線，騎乘中目前座標會定期送到 OSRM 查詢所在路名以偵測誤上國道；最近使用地點只存在這台裝置的瀏覽器裡，方便下次重選。偏離路線超過 50 公尺持續約 6 秒，程式會自動依目前選的模式（最佳／快速道路／最短）以目前位置重新規劃替代道路並語音提示；新路線同樣要通過禁行路段掃描，掃描不過會保留原路線並語音提醒回到原路線，重新規劃有冷卻時間不會頻繁觸發。</p>
+            <p class="nav-limits"><strong>先講清楚限制：</strong>按開始後進入全螢幕騎乘畫面，表單與清單會收起，只留右下角「選單・結束」小按鈕可展開語音、跟隨、螢幕方向（橫式／直式）與結束導航；地圖自動跟隨目前位置、依速度縮放（市區放大、快速道路縮小看遠），開始時先拉近；右側「＋／－」可再拉近或拉遠（會記住，疊加在自動縮放上），按中間的「自動」回到預設；拖動地圖後按左下「◎ 回到目前位置」回到跟隨。位置保持在畫面下三分之一。按「橫式」不依賴系統方向：程式會直接把整個畫面強制旋轉 90 度（同時仍會嘗試全螢幕與鎖定橫向作為輔助），你只要把手機實體橫放、機身頂部朝左，看到的就是橫式全螢幕導航畫面，App 鎖定直式也一樣可用；按「直式」立即轉回。程式內導航是 iPhone 網頁程式，<strong>無法在背景、縮小或鎖屏時持續定位與語音播報</strong>，騎乘時請<strong>保持此畫面在前景、螢幕開啟</strong>並允許定位權限（建議插電）；開始時會啟用 Screen Wake Lock 螢幕常亮防止自動熄滅，回到前景會自動重新啟用並恢復定位追蹤與語音。切到其他 App、縮小或鎖屏期間定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續原路線、不需重新規劃；若頁面被系統回收，重新打開也會自動接續上次導航（按結束導航或抵達後會清除保存狀態）。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。<strong>沒有即時路況</strong>，預估時間不含塞車。路線由 OSRM 公開服務以汽車路網規劃：程式把全台紅牌合法走廊建成環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64），任一起訖縣市都沿順／逆時針兩方向規劃比較，最佳看時間、最短看距離、快速路線優先快速道路走廊；三種模式程式都會逐段掃描回傳路名（含國道所有支線、雪山隧道／蔣渭水、台76八卦山隧道、市民／建國／新生高架、快速道路接國道末端段），任一命中就排除該候選，全部命中擋下不給開始並說明；開始前會顯示「已確認全程無國道」，國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。騎乘中程式每約 8 秒以目前 GPS 座標向 OSRM 查詢所在路名，若判定誤上國道／禁行路段，立即全螢幕紅色大字警告並語音重複「請立即駛離國道」，離開後自動解除並重新規劃合法路線；偵測失敗或無網路不誤報。但圖資仍可能有誤，<strong>開始前先在地圖上預覽整條路線、掃一遍路名</strong>，騎乘中以現場標誌為準。你輸入的地名會送到 Photon／OpenStreetMap 公開服務搜尋候選地點，起訖座標會送到 OSRM 公開服務規劃路線，騎乘中目前座標會定期送到 OSRM 查詢所在路名以偵測誤上國道；最近使用地點只存在這台裝置的瀏覽器裡，方便下次重選。偏離路線超過 50 公尺持續約 6 秒，程式會自動依目前選的模式（最佳／快速道路／最短）以目前位置重新規劃替代道路並語音提示；新路線同樣要通過禁行路段掃描，掃描不過會保留原路線並語音提醒回到原路線，重新規劃有冷卻時間不會頻繁觸發。</p>
         <div class="mode-diff" aria-label="導航方式說明" style="grid-template-columns:1fr">
           <div class="diff primary">
             <span class="diff-badge">導航方式</span><br />
@@ -1857,6 +1901,7 @@
            切換只換圖磚與介面色票，不重建地圖、不中斷導航；
            路線藍線黑夜改亮藍。 */
         var THEME_STORAGE_KEY = "hongpai-theme-mode";
+        var ZOOM_BIAS_KEY = "hongpai-zoom-bias";
         var TILE_ATTRIBUTION_DAY =
           '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
         var TILE_ATTRIBUTION_NIGHT =
@@ -3241,6 +3286,9 @@
         var stepsSummary = document.getElementById("stepsSummary");
         var stepsListEl = document.getElementById("stepsList");
         var rideMenuBtn = document.getElementById("rideMenuBtn");
+        var rideZoomInBtn = document.getElementById("rideZoomIn");
+        var rideZoomOutBtn = document.getElementById("rideZoomOut");
+        var rideZoomAutoBtn = document.getElementById("rideZoomAuto");
         var wakeLockStatusEl = document.getElementById("wakeLockStatus");
         var statRemainingEl = document.getElementById("statRemaining");
         var statRemainingSubEl = document.getElementById("statRemainingSub");
@@ -3290,6 +3338,7 @@
           replanBusy: false, timer: null, arrived: false,
           speedKmh: null, lastFix: null, heading: null,
           lastZoomAt: 0, manualZoomUntil: 0, posCircle: null, programmaticView: false,
+          zoomBias: loadZoomBias(), scaleControl: null,
           /* 路線模式：best＝最佳（順逆時針比較、時間優先），
              express＝快速路線（密集走廊點、優先快速道路走廊），
              shortest＝最短（順逆時針比較、距離最短） */
@@ -4726,7 +4775,8 @@
           nav.tileLayer = navTiles[0];
           nav.tileLabelLayer = navTiles[1];
           nav.layerGroup = L.layerGroup().addTo(nav.map);
-          L.control.scale({ imperial: false, position: "bottomleft" }).addTo(nav.map);
+          nav.scaleControl = null;
+          setRideScale(document.body.classList.contains("ride-mode"));
           nav.map.on("dragstart", function () {
             if (nav.navigating && nav.follow) {
               nav.follow = false;
@@ -4738,6 +4788,14 @@
             /* 手動捏合縮放後 20 秒內不被速度自動縮放蓋掉 */
             if (nav.navigating && !nav.programmaticView) {
               nav.manualZoomUntil = Date.now() + 20000;
+            }
+          });
+          nav.map.on("zoomend", function () {
+            /* 騎乘中手指縮放＝調整縮放偏好，記住並疊加到自動縮放 */
+            if (nav.navigating && nav.follow && !nav.programmaticView &&
+                document.body.classList.contains("ride-mode")) {
+              setZoomBias(nav.zoomBias + Math.round(nav.map.getZoom()) -
+                          autoZoom(nav.speedKmh, nav.latestDistToNext));
             }
           });
           nav.mapSignature = currentMapSignature();
@@ -4760,9 +4818,11 @@
           } else {
             nav.posMarker.setLatLng([pos.lat, pos.lng]);
           }
-          if (!nav.posCircle) {
+          if (document.body.classList.contains("ride-mode")) {
+            /* 騎乘中不畫精度圈 */
+          } else if (!nav.posCircle) {
             nav.posCircle = L.circle([pos.lat, pos.lng], {
-              radius: nav.lastAccuracy || 0, color: "#1a73e8", weight: 1,
+              radius: nav.lastAccuracy || 0, color: "#1a73e8", weight: 1, className: "pos-accuracy",
               opacity: 0.35, fillColor: "#1a73e8", fillOpacity: 0.12
             }).addTo(nav.map);
           } else {
@@ -4788,7 +4848,7 @@
                      nav.route.latlngs.length) {
             /* 剛開始導航還沒定位：停在路線起點，不要被預覽的
                整條路線縮放蓋回去 */
-            followView(nav.route.latlngs[0], 16, false);
+            followView(nav.route.latlngs[0], autoZoom(null, null), false);
           } else if (refit && nav.route && !nav.navigating) {
             var pts = nav.route.latlngs.map(function (p) { return [p.lat, p.lng]; });
             var pad = layoutOrientation() === "landscape" ? 18 : 24;
@@ -5671,11 +5731,69 @@
           if (nav.navigating) stopNavigation(false);
         });
 
+        /* 騎乘縮放偏好：＋／－按鈕或手指捏合，記住相對自動縮放的
+           差值（-3～+3），之後依速度自動縮放時一起疊加 */
+        function loadZoomBias() {
+          try {
+            var v = parseInt(window.localStorage.getItem(ZOOM_BIAS_KEY), 10);
+            if (v >= -3 && v <= 3) return v;
+          } catch (e) { /* 存取被擋就用 0 */ }
+          return 0;
+        }
+        function setZoomBias(v) {
+          v = Math.max(-3, Math.min(3, Math.round(v)));
+          nav.zoomBias = v;
+          try { window.localStorage.setItem(ZOOM_BIAS_KEY, String(v)); }
+          catch (e) { /* 存不了就只套用這次 */ }
+          updateZoomUi();
+        }
+        function autoZoom(speedKmh, distToNext) {
+          return Math.max(11, Math.min(19,
+            targetZoomFor(speedKmh, distToNext) + (nav.zoomBias || 0)));
+        }
+        function updateZoomUi() {
+          if (!rideZoomAutoBtn) return;
+          var b = nav.zoomBias || 0;
+          setText(rideZoomAutoBtn, b === 0 ? "自動" : (b > 0 ? "近+" + b : "遠" + b));
+          rideZoomAutoBtn.classList.toggle("biased", b !== 0);
+          rideZoomAutoBtn.setAttribute("aria-label", b === 0
+            ? "縮放：自動"
+            : "縮放已調整 " + (b > 0 ? "拉近 " + b : "拉遠 " + (-b)) + " 級，點一下回到自動縮放");
+        }
+        /* 依偏好重新套用縮放：跟隨中直接以新縮放重新置中，
+           沒在跟隨就只改縮放層級 */
+        function applyZoomPreference(step) {
+          if (!nav.map) return;
+          nav.manualZoomUntil = 0;
+          nav.lastZoomAt = Date.now();
+          if (nav.follow && nav.currentPos) {
+            followView(nav.displayPos || nav.currentPos,
+                       autoZoom(nav.speedKmh, nav.latestDistToNext), false);
+            nav.lastFollowAt = Date.now();
+          } else {
+            nav.programmaticView = true;
+            var z = Math.max(11, Math.min(19, (nav.map.getZoom() || 16) + (step || 0)));
+            if (!step && nav.currentPos) z = autoZoom(nav.speedKmh, nav.latestDistToNext);
+            nav.map.setZoom(z, { animate: false });
+            setTimeout(function () { nav.programmaticView = false; }, 80);
+          }
+        }
+        /* 比例尺每次地圖移動都會改寫 DOM，騎乘中用不到就移除 */
+        function setRideScale(ride) {
+          if (!nav.map) return;
+          if (ride && nav.scaleControl) {
+            nav.map.removeControl(nav.scaleControl);
+            nav.scaleControl = null;
+          } else if (!ride && !nav.scaleControl) {
+            nav.scaleControl = L.control.scale({ imperial: false, position: "bottomleft" }).addTo(nav.map);
+          }
+        }
+
         /* 依速度決定縮放：市區放大看路口，快速道路縮小看遠；
            接近轉彎時至少放大到能看清路口 */
         function targetZoomFor(speedKmh, distToNext) {
           var z;
-          if (speedKmh == null) z = 16;
+          if (speedKmh == null) z = 17;
           else if (speedKmh < 12) z = 17;
           else if (speedKmh < 32) z = 16;
           else if (speedKmh < 55) z = 15;
@@ -5854,8 +5972,13 @@
             ("0" + etaDate.getMinutes()).slice(-2));
           setText(statSpeedEl,
             r.speedKmh != null ? Math.round(r.speedKmh) + " km/h" : "—");
-          setText(statSpeedSubEl,
-            r.accuracy ? "定位 ±" + Math.round(r.accuracy) + " 公尺" : "");
+          /* 騎乘中只在定位不準（>30 公尺）才顯示精度，少一行常駐文字 */
+          var rideNow = document.body.classList.contains("ride-mode");
+          var poorFix = r.accuracy && r.accuracy > 30;
+          setText(statSpeedSubEl, !r.accuracy ? ""
+            : (rideNow && !poorFix) ? ""
+            : (poorFix ? "定位不準 ±" : "定位 ±") + Math.round(r.accuracy) + " 公尺");
+          statSpeedSubEl.classList.toggle("warn", !!poorFix);
           /* 步驟清單只動前後兩個項目，不整列掃描 */
           if (r.nextIdx !== nav.prevNextIdx) {
             var prevLi = nav.stepLiByIdx[nav.prevNextIdx];
@@ -5881,9 +6004,11 @@
             nav.posMarker.setLatLng([pos.lat, pos.lng]);
             nav.lastMarkerPos = { lat: pos.lat, lng: pos.lng };
           }
-          if (!nav.posCircle) {
+          if (document.body.classList.contains("ride-mode")) {
+            /* 騎乘中不畫精度圈（省一條 SVG 路徑的重算） */
+          } else if (!nav.posCircle) {
             nav.posCircle = L.circle([pos.lat, pos.lng], {
-              radius: nav.lastAccuracy || 0, color: "#1a73e8", weight: 1,
+              radius: nav.lastAccuracy || 0, color: "#1a73e8", weight: 1, className: "pos-accuracy",
               opacity: 0.35, fillColor: "#1a73e8", fillOpacity: 0.12
             }).addTo(nav.map);
             nav.lastCirclePos = { lat: pos.lat, lng: pos.lng };
@@ -5909,7 +6034,7 @@
           if (!nav.follow) return;
           var desiredZoom = Date.now() < nav.manualZoomUntil
             ? nav.map.getZoom()
-            : targetZoomFor(nav.speedKmh, nav.latestDistToNext);
+            : autoZoom(nav.speedKmh, nav.latestDistToNext);
           var curZoom = nav.map.getZoom() || 16;
           var zoomDue = desiredZoom !== curZoom &&
                         Date.now() - nav.lastZoomAt > 5000;
@@ -5986,9 +6111,9 @@
             updateMarkerAndMap(nowMs, settled);
           }
           if (!settled) {
-            /* 巡航約 3fps、一般約 30fps、接近轉彎全速，省電又順暢 */
+            /* 巡航約 3fps、一般約 20fps、接近轉彎全速，省電又順暢 */
             scheduleSmooth(nav.powerMode === "cruise" ? 320
-                         : nav.powerMode === "near" ? 0 : 24);
+                         : nav.powerMode === "near" ? 0 : 50);
           } else {
             nav.lastTickAt = 0;
           }
@@ -6353,7 +6478,7 @@
           }
           scheduleMapRelayout(false);
           if (nav.map && nav.currentPos && nav.follow) {
-            followView(nav.currentPos, targetZoomFor(nav.speedKmh, null), false);
+            followView(nav.currentPos, autoZoom(nav.speedKmh, null), false);
           }
           if (awayMs >= 3000 || nav.resumeAnnouncePending) {
             showOrientToast("已回到前景：自動接續原路線與進度，不需重新規劃。請保持此畫面在前景、螢幕開啟");
@@ -6385,6 +6510,9 @@
 
         function enterRideMode() {
           document.body.classList.add("ride-mode");
+          setRideScale(true);
+          if (nav.posCircle) { nav.posCircle.remove(); nav.posCircle = null; }
+          updateZoomUi();
           closeRideMenu();
           rideMenuBtn.hidden = false;
           window.scrollTo(0, 0);
@@ -6410,7 +6538,7 @@
             nav.map.invalidateSize();
             var p = nav.currentPos || (nav.route && nav.route.latlngs[0]);
             if (p) {
-              followView(p, nav.currentPos ? targetZoomFor(nav.speedKmh, null) : 16, false);
+              followView(p, nav.currentPos ? autoZoom(nav.speedKmh, null) : autoZoom(null, null), false);
             }
           }, 90);
           scheduleMapRelayout(false);
@@ -6418,6 +6546,7 @@
 
         function exitRideMode() {
           if (!document.body.classList.contains("ride-mode")) return;
+          setTimeout(function () { setRideScale(false); }, 0);
           document.body.classList.remove("ride-mode");
           closeRideMenu();
           rideMenuBtn.hidden = true;
@@ -6623,6 +6752,23 @@
           if (nav.navigating) stopNavigation(false);
           else startNavigation();
         });
+        /* 騎乘縮放鈕：＋／－各調一級並記住；「自動」回到依速度自動縮放 */
+        rideZoomInBtn.addEventListener("click", function () {
+          if (nav.follow && nav.currentPos &&
+              autoZoom(nav.speedKmh, nav.latestDistToNext) >= 19) return;
+          setZoomBias(nav.zoomBias + 1);
+          applyZoomPreference(1);
+        });
+        rideZoomOutBtn.addEventListener("click", function () {
+          if (nav.follow && nav.currentPos &&
+              autoZoom(nav.speedKmh, nav.latestDistToNext) <= 11) return;
+          setZoomBias(nav.zoomBias - 1);
+          applyZoomPreference(-1);
+        });
+        rideZoomAutoBtn.addEventListener("click", function () {
+          setZoomBias(0);
+          applyZoomPreference(0);
+        });
         rideMenuBtn.addEventListener("click", function () {
           var open = document.body.classList.toggle("ride-menu-open");
           rideMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
@@ -6691,7 +6837,7 @@
             if (nav.map && nav.currentPos) {
               nav.displayPos = { lat: nav.currentPos.lat, lng: nav.currentPos.lng };
               nav.lastFollowPos = null;
-              followView(nav.currentPos, targetZoomFor(nav.speedKmh, null), true);
+              followView(nav.currentPos, autoZoom(nav.speedKmh, null), true);
               scheduleSmooth(0);
             }
             closeRideMenu();
