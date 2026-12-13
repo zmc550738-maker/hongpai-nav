@@ -7639,6 +7639,14 @@
           /* iOS 偶爾不觸發 onend：依字數估計時間，逾時當作播完 */
           voiceQ.watchdog = setTimeout(function () { voiceFinish(item); },
             2500 + item.text.length * 330);
+          /* 背景音樂（Spotify 等）：iOS Safari 的語音預設會搶走音訊、讓音樂暫停。
+             支援 Audio Session API（Safari 16.4 以上）時，宣告成「短暫提示音」，
+             讓系統在語音播完後恢復原本的音樂；不支援就維持原樣。 */
+          try {
+            if (navigator.audioSession && navigator.audioSession.type !== "transient") {
+              navigator.audioSession.type = "transient";
+            }
+          } catch (e) { /* 不支援就略過 */ }
           try { window.speechSynthesis.speak(u); }
           catch (e) { voiceFinish(item); }
         }
@@ -9643,7 +9651,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.8";
+        var APP_VERSION = "2026-12-13.9";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
