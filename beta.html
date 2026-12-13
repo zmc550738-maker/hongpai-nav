@@ -1568,12 +1568,12 @@
                  calc(20px + var(--sa-bottom)) calc(20px + var(--sa-left));
         overflow-y: auto;
         box-shadow: inset 0 0 0 8px #fff;
-        animation: dangerPulse 1.1s ease-in-out infinite alternate;
+        animation: dangerPulse 0.6s ease-in-out infinite alternate;
       }
       #dangerOverlay[hidden] { display: none !important; }
       @keyframes dangerPulse {
-        from { box-shadow: inset 0 0 0 8px #fff; }
-        to { box-shadow: inset 0 0 0 8px #ffd60a; }
+        from { box-shadow: inset 0 0 0 12px #fff; background-color: #a5001f; }
+        to { box-shadow: inset 0 0 0 12px #ffd60a; background-color: #e0002a; }
       }
       @media (prefers-reduced-motion: reduce) {
         #dangerOverlay { animation: none; }
@@ -3647,7 +3647,8 @@
              ＋語音重複，離開後自動解除並重新規劃合法路線 */
           followResumeTimer: 0, autoRefollow: false,
           danger: {
-            active: false, kind: "", road: "", hits: 0, clearHits: 0, failCount: 0,
+            active: false, kind: "", road: "", roadType: "freeway",
+            hits: 0, clearHits: 0, failCount: 0,
             lastCheckAt: 0, inFlight: false, suppressedUntil: 0,
             voiceTimer: 0, alertClearTimer: 0
           }
@@ -3779,13 +3780,26 @@
           if (!nameN) return { state: "unknown", label: "" };
           if (nameN.indexOf("芳苑草屯線") !== -1) {
             if (pos && pos.lng >= 120.58) {
-              return { state: "forbidden", label: "台76線八卦山隧道段" };
+              return { state: "forbidden", label: "台76線八卦山隧道段",
+                       roadType: "expressway" };
             }
             return { state: "legal", label: name };
           }
           var cls = classifyForbiddenRoad(name, "", "", "", "");
-          if (cls.blocked) return { state: "forbidden", label: cls.blocked };
+          if (cls.blocked) {
+            return { state: "forbidden", label: cls.blocked,
+                     roadType: forbiddenRoadType(cls.blocked) };
+          }
           return { state: "legal", label: name };
+        }
+        /* 命中的是國道（含支線、雪隧）還是紅牌禁行的快速道路／高架／
+           八卦山隧道：警示文字與語音不同，警示等級相同 */
+        function forbiddenRoadType(label) {
+          var t = normalizeRoadText(label);
+          if (/國道|高速公路|國(1甲|10|2|4|6|8|1|3|5)|支線|環線|聯絡線|蔣渭水|雪山隧道|雪隧|水沙連|freeway|nationalhighway/i.test(t)) {
+            return "freeway";
+          }
+          return "expressway";
         }
         /* 誤上國道判定狀態機（純函式，可用模擬座標序列驗證）：
            observation = { state: forbidden/legal/unknown/failed,
@@ -6549,7 +6563,17 @@
           if (nav.danger.kind === "replan") {
             return "警告，新路線含禁行路段，不要跟隨，請回到原路線。";
           }
+          if (nav.danger.roadType === "expressway") {
+            return "警告，您已進入紅牌禁行道路。靠右行駛，由最近出口駛離，切勿停車或逆向。";
+          }
           return "警告，您已誤上國道。靠右行駛，由最近交流道駛離，切勿停車或逆向。";
+        }
+        function dangerVibrate() {
+          /* iPhone Safari 不支援震動，Android 會長震三次 */
+          if (navigator.vibrate) {
+            try { navigator.vibrate([600, 200, 600, 200, 600, 200, 600]); }
+            catch (e) { /* 忽略 */ }
+          }
         }
         function startDangerVoiceRepeat() {
           stopDangerVoiceRepeat();
@@ -6558,8 +6582,9 @@
             if (nav.danger.active &&
                 document.visibilityState === "visible") {
               speakDanger(dangerVoiceText());
+              dangerVibrate();
             }
-          }, 15000);
+          }, 10000);
         }
         function stopDangerVoiceRepeat() {
           if (nav.danger.voiceTimer) {
@@ -6584,6 +6609,15 @@
               "<li>若已誤上國道，靠右由最近交流道駛離</li>" +
               "<li>靠邊停車確認再操作</li>";
             dangerDismissBtn.textContent = "知道了，回到原路線";
+          } else if (nav.danger.roadType === "expressway") {
+            dangerTitleEl.innerHTML =
+              "您已進入<br />紅牌禁行道路！<br />請盡快駛離";
+            dangerRoadEl.textContent = "目前所在道路：" +
+              (roadLabel || "禁行快速道路");
+            dangerGuideEl.innerHTML =
+              "<li>保持冷靜</li><li>靠右行駛</li>" +
+              "<li>由最近出口駛離</li><li>切勿停車或逆向</li>";
+            dangerDismissBtn.textContent = "我不在禁行道路上（誤報，關閉警告）";
           } else {
             dangerTitleEl.innerHTML =
               "您已誤上國道！<br />請立即駛離國道<br />以免發生危險";
@@ -6595,10 +6629,7 @@
             dangerDismissBtn.textContent = "我不在國道上（誤報，關閉警告）";
           }
           dangerOverlayEl.hidden = false;
-          if (navigator.vibrate) {
-            try { navigator.vibrate([300, 120, 300, 120, 300]); }
-            catch (e) { /* 忽略 */ }
-          }
+          dangerVibrate();
           startDangerVoiceRepeat();
         }
         function hideDangerOverlay() {
@@ -6612,13 +6643,17 @@
         }
         /* 已離開國道：解除警告，自動重新規劃回合法路線 */
         function exitDangerAndReplan() {
+          var exitType = nav.danger.roadType;
           hideDangerOverlay();
+          nav.danger.roadType = exitType;
           nav.offRoute = true;
           nav.offSince = Date.now();
           nav.offFixes = 0;
+          var wasExpressway = nav.danger.roadType === "expressway";
           showNavAlert("<strong>✅ 已離開國道／禁行路段。</strong>" +
             "正在自動重新規劃合法路線，請依新指示騎乘。", "ok");
-          speakDanger("已離開國道，正在重新規劃路線。");
+          speakDanger(wasExpressway ? "已離開禁行道路，正在重新規劃路線。"
+                                    : "已離開國道，正在重新規劃路線。");
           if (!nav.arrived && nav.navigating) {
             setTimeout(function () { autoReplan(true); }, 600);
           }
@@ -6660,6 +6695,7 @@
             d.hits = next.hits;
             d.clearHits = next.clearHits;
             if (next.action === "activate") {
+              d.roadType = cls.roadType || "freeway";
               showDangerOverlay("freeway", cls.label);
             } else if (next.action === "clear" &&
                        d.active && d.kind === "freeway") {
@@ -6684,7 +6720,7 @@
             /* 使用者確認是誤報：暫停偵測 3 分鐘，避免反覆跳警告；
                之後仍會恢復偵測 */
             nav.danger.suppressedUntil = Date.now() + 180000;
-            showNavAlert("已關閉誤上國道警告（誤報），3 分鐘後恢復偵測。" +
+            showNavAlert("已關閉誤上國道／禁行道路警告（誤報），3 分鐘後恢復偵測。" +
               "若其實在國道上，請靠右由最近交流道駛離。", false);
           }
         });
