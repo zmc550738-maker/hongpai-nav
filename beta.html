@@ -1510,6 +1510,17 @@
         box-shadow: 0 8px 20px rgba(10, 84, 143, 0.3);
       }
       .btn-plan:active { filter: brightness(0.88); }
+      /* 一鍵回家 */
+      .home-row { display: flex; gap: 10px; margin-top: 14px; }
+      .btn-home {
+        appearance: none; font: inherit; cursor: pointer; flex: 1;
+        min-height: 60px; border: 0; border-radius: 16px;
+        background: #0f6b3e; color: #fff; font-size: 20px; font-weight: 900;
+        box-shadow: 0 6px 16px rgba(15, 107, 62, 0.3);
+      }
+      .btn-home:active { filter: brightness(0.88); }
+      .btn-home[disabled] { opacity: 0.6; }
+      .home-row .btn-ghost { min-height: 60px; padding: 10px 16px; font-size: 15px; }
       .btn-clear { color: var(--red); border-color: var(--red); }
       #navCard[hidden] { display: none !important; }
       body.ride-mode #navCard { display: block !important; }
@@ -1748,6 +1759,10 @@
           <span class="locate-status" id="locateStatus" role="status"></span>
         </div>
         <button type="button" class="btn-plan" id="planBtn">規劃路線</button>
+        <div class="home-row">
+          <button type="button" class="btn-home" id="homeGoBtn">🏠 一鍵回家</button>
+          <button type="button" class="btn-ghost" id="homeSetBtn">設定家</button>
+        </div>
       </section>
 
       <section class="card" id="navCard" hidden aria-label="路線安全確認與導航">
@@ -9639,6 +9654,111 @@
           chipsBox.appendChild(b);
         });
 
+        /* ================= 一鍵回家 =================
+           先在終點選好家的地址按「設定家」（只存在這支手機）。之後按「一鍵回家」：
+           起點自動用目前位置、終點換成家，規劃完成且通過禁行掃描就直接開始導航；
+           路線被擋下或規劃失敗則停在規劃畫面讓你確認，不會自動出發。 */
+        var HOME_KEY = "hongpai-home-v1";
+        var homeGoBtn = document.getElementById("homeGoBtn");
+        var homeSetBtn = document.getElementById("homeSetBtn");
+        function loadHome() {
+          try { var h = JSON.parse(readPref(HOME_KEY, "null")); return h && isFinite(h.lat) ? h : null; }
+          catch (e) { return null; }
+        }
+        function renderHomeBtns() {
+          var h = loadHome();
+          homeGoBtn.textContent = h ? "🏠 一鍵回家" : "🏠 一鍵回家（先設定家）";
+          homeSetBtn.textContent = h ? "更改家" : "設定家";
+          homeGoBtn.title = h ? "家：" + (h.name || "") : "";
+        }
+        function homeMsg(text, ok) {
+          locateStatus.textContent = text;
+          locateStatus.className = "locate-status" + (ok ? " ok" : "");
+        }
+        homeSetBtn.addEventListener("click", function () {
+          var d = selectedPlaces.destination;
+          if (!d) {
+            homeMsg("請先在「終點」輸入你家的地址並從清單點選，再按「設定家」。");
+            destEl.focus();
+            return;
+          }
+          if (!window.confirm("把「" + d.name + "」設為家？")) return;
+          var keep = {};
+          ["name", "address", "lat", "lng", "cityName", "osmValue", "osmKey", "src",
+           "preciseNote", "approxNote"].forEach(function (k) { if (d[k] != null) keep[k] = d[k]; });
+          keep.name = keep.name || "家";
+          writePref(HOME_KEY, JSON.stringify(keep));
+          renderHomeBtns();
+          homeMsg("已設定家：" + keep.name + "。之後按「🏠 一鍵回家」就會從目前位置導航回家。", true);
+        });
+        var homeWait = 0;
+        function homeAutoStart(key) {
+          clearInterval(homeWait);
+          var t0 = Date.now();
+          homeWait = setInterval(function () {
+            if (nav.key && key && nav.key !== key) { clearInterval(homeWait); return; }
+            if (nav.navigating) { clearInterval(homeWait); return; }
+            if (Date.now() - t0 > 60000) {
+              clearInterval(homeWait);
+              homeMsg("回家路線還沒規劃完成，請確認網路後按「規劃路線」。");
+              homeGoBtn.disabled = false;
+              return;
+            }
+            if (nav.fetching || !nav.route) return;
+            clearInterval(homeWait);
+            homeGoBtn.disabled = false;
+            if (!navStartBtn.disabled && !(nav.route.blocked && nav.route.blocked.length)) {
+              homeMsg("回家路線已規劃，開始導航。", true);
+              navStartBtn.click();
+            } else {
+              homeMsg("回家路線沒有通過安全掃描，未自動出發，請看下方說明。");
+              if (navCardEl) navCardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+          }, 400);
+        }
+        homeGoBtn.addEventListener("click", function () {
+          var home = loadHome();
+          if (!home) {
+            homeMsg("還沒設定家：請先在「終點」選好你家的地址，再按「設定家」。");
+            destEl.focus();
+            return;
+          }
+          if (nav.navigating && !window.confirm("結束目前的導航，改成導航回家？")) return;
+          if (nav.navigating) stopNavigation(false);
+          /* iPhone 規定語音要在點擊當下先啟動一次，之後自動開始導航才唸得出來 */
+          try {
+            var u0 = new SpeechSynthesisUtterance("規劃回家路線");
+            u0.lang = "zh-TW"; u0.volume = 0.6;
+            window.speechSynthesis.speak(u0);
+          } catch (e) { /* 不支援語音就略過 */ }
+          if (!navigator.geolocation) { homeMsg("此裝置不支援定位，無法自動用目前位置當起點。"); return; }
+          homeGoBtn.disabled = true;
+          homeMsg("定位中…");
+          navigator.geolocation.getCurrentPosition(function (pos) {
+            var lat = pos.coords.latitude, lng = pos.coords.longitude;
+            if (haversineKm({ lat: lat, lng: lng }, home) * 1000 < 150) {
+              homeGoBtn.disabled = false;
+              homeMsg("你已經在家附近了（150 公尺內）。", true);
+              return;
+            }
+            reversePlace(lat, lng).then(function (place) {
+              place.name = "目前位置";
+              if (!place.address || place.address.indexOf(",") !== -1) {
+                var c = cityForCoords(lat, lng);
+                place.address = (c ? c.name + "・" : "") + lat.toFixed(5) + ", " + lng.toFixed(5);
+              }
+              setSelectedPlace("origin", place, { remember: false });
+              setSelectedPlace("destination", JSON.parse(JSON.stringify(home)), { remember: false });
+              homeMsg("回家路線規劃中（含禁行路段掃描），完成後自動開始導航…", true);
+              setTimeout(function () { homeAutoStart(nav.key); }, 900);
+            });
+          }, function () {
+            homeGoBtn.disabled = false;
+            homeMsg("定位失敗，請到空曠處再按一次「一鍵回家」。");
+          }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 });
+        });
+        renderHomeBtns();
+
         if (planBtn) planBtn.addEventListener("click", function () {
           if (!originEl.value.trim()) { originEl.focus(); return; }
           if (!destEl.value.trim()) { destEl.focus(); return; }
@@ -9651,7 +9771,7 @@
            不經快取查一次 version.json：版本不同時，剛開啟、沒有在導航
            就直接換成新版；已規劃路線或導航中只顯示「有新版本」按鈕，
            不打斷騎乘，按下或結束導航後再更新。 */
-        var APP_VERSION = "2026-12-13.9";
+        var APP_VERSION = "2026-12-13.10";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
