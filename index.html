@@ -1036,12 +1036,12 @@
         top: max(var(--sa-top), 10px);
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
-        padding: 16px 20px; gap: 18px;
+        padding: 14px 16px; gap: 14px;
       }
-      /* 騎乘中轉彎卡放大，眼角一瞄就看得到 */
-      body.ride-mode .nav-arrow { font-size: 88px; min-width: 92px; }
-      body.ride-mode .nav-distance { font-size: clamp(48px, 14vw, 66px); }
-      body.ride-mode .nav-instruction { font-size: clamp(24px, 7vw, 32px); margin-top: 4px; }
+      /* 騎乘中轉彎卡放大，眼角一瞄就看得到（距離不換行） */
+      body.ride-mode .nav-arrow { font-size: 76px; min-width: 78px; }
+      body.ride-mode .nav-distance { font-size: clamp(44px, 13vw, 62px); white-space: nowrap; }
+      body.ride-mode .nav-instruction { font-size: clamp(23px, 6.6vw, 30px); margin-top: 4px; }
       body.ride-mode #navAlertArea {
         position: fixed; z-index: 1150;
         left: max(var(--sa-left), 10px);
