@@ -10264,7 +10264,7 @@
           return (d.getMonth() + 1) + "/" + d.getDate() + "（" + w + "） " +
                  ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
         }
-        function rideAvg(rd) { return rd.moving > 60 ? rd.dist / rd.moving * 3.6 : 0; }
+        function rideAvg(rd) { return rd.moving > 60 ? Math.min(rd.dist / rd.moving * 3.6, rd.max || 999) : 0; }
         function renderRidesList() {
           var list = ridesLoad();
           rideDetailEl.hidden = true;
