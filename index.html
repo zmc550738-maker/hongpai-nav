@@ -1516,6 +1516,38 @@
       .btn-plan:active { filter: brightness(0.88); }
       /* 一鍵回家 */
       .home-row { display: flex; gap: 10px; margin-top: 14px; }
+      .rides-btn { width: 100%; margin-top: 10px; min-height: 52px; font-size: 16px; }
+      .route-gpx-btn { width: 100%; margin-top: 10px; min-height: 50px; font-size: 15px; }
+      .rides-modal { position: fixed; inset: 0; z-index: 5000; background: rgba(15, 23, 42, 0.55);
+        display: flex; align-items: flex-end; justify-content: center; }
+      .rides-modal[hidden] { display: none; }
+      body.rides-open { overflow: hidden; }
+      .rides-panel { background: var(--card, #fff); color: inherit; width: 100%; max-width: 760px;
+        max-height: 92vh; overflow-y: auto; border-radius: 18px 18px 0 0;
+        padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); box-sizing: border-box; }
+      .rides-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .rides-head h2 { margin: 0; font-size: 22px; }
+      .rides-empty { font-size: 16px; line-height: 1.6; }
+      .ride-item { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%;
+        text-align: left; margin-top: 10px; padding: 12px 14px; border-radius: 12px;
+        border: 1px solid rgba(100, 116, 139, 0.45); background: rgba(148, 163, 184, 0.12);
+        color: inherit; font: inherit; cursor: pointer; }
+      .ri-date { font-size: 13px; opacity: 0.75; }
+      .ri-route { font-size: 17px; font-weight: 700; }
+      .ri-stats { font-size: 14px; }
+      .ri-over { color: #dc2626; }
+      .rides-clear { width: 100%; margin-top: 16px; color: #b91c1c; }
+      #rideDetail h3 { font-size: 17px; margin: 12px 0 8px; }
+      .ride-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .ride-stats div { background: rgba(148, 163, 184, 0.14); border-radius: 10px; padding: 8px; text-align: center; }
+      .ride-stats b { display: block; font-size: 17px; }
+      .ride-stats span { font-size: 12px; opacity: 0.75; }
+      #rideMap { height: 46vh; min-height: 260px; margin-top: 10px; border-radius: 12px; overflow: hidden; }
+      .ride-events { font-size: 14px; line-height: 1.5; }
+      .ride-actions { display: flex; gap: 10px; }
+      .ride-actions .btn-plan { flex: 1; margin: 0; }
+      .ride-del { color: #b91c1c; }
+      .ride-note { font-size: 12px; opacity: 0.75; line-height: 1.5; }
       .btn-home {
         appearance: none; font: inherit; cursor: pointer; flex: 1;
         min-height: 60px; border: 0; border-radius: 16px;
@@ -1767,6 +1799,7 @@
           <button type="button" class="btn-home" id="homeGoBtn">🏠 一鍵回家</button>
           <button type="button" class="btn-ghost" id="homeSetBtn">設定家</button>
         </div>
+        <button type="button" class="btn-ghost rides-btn" id="ridesBtn">🗂 騎乘紀錄（行車軌跡）</button>
       </section>
 
       <section class="card" id="navCard" hidden aria-label="路線安全確認與導航">
@@ -1814,6 +1847,7 @@
               <div class="nav-controls">
                 <button type="button" class="btn-start" id="navStartBtn" disabled>開始全螢幕導航</button>
               </div>
+              <button type="button" class="btn-ghost route-gpx-btn" id="routeGpxBtn" hidden>📤 匯出這條路線 GPX（分享給車友）</button>
               <p class="precheck" id="preCheck" role="note">出發前：<span class="shendun-reminder">測速提醒已內建（固定式為主、區間有限），仍建議手動開啟神盾</span><span class="power-hint" id="powerHint" role="status">建議插電</span></p>
               <div class="nav-controls" id="navToolControls">
                 <button type="button" class="btn-ghost" id="navVoiceBtn" aria-pressed="true">播報：語音</button>
@@ -2032,6 +2066,27 @@
         </div>
       </details>
     </main>
+    <div class="rides-modal" id="ridesModal" hidden role="dialog" aria-label="騎乘紀錄">
+      <div class="rides-panel">
+        <div class="rides-head">
+          <h2>騎乘紀錄</h2>
+          <button type="button" class="btn-ghost" id="ridesClose">關閉</button>
+        </div>
+        <div id="ridesList"></div>
+        <div id="rideDetail" hidden>
+          <button type="button" class="btn-ghost" id="rideBack">← 回清單</button>
+          <h3 id="rideDetailTitle"></h3>
+          <div class="ride-stats" id="rideDetailStats"></div>
+          <div id="rideMap"></div>
+          <p class="ride-events" id="rideDetailEvents"></p>
+          <div class="ride-actions">
+            <button type="button" class="btn-plan" id="rideGpxBtn">📤 匯出 GPX</button>
+            <button type="button" class="btn-ghost ride-del" id="rideDelBtn">刪除這筆</button>
+          </div>
+          <p class="ride-note">紀錄只存在這台手機的瀏覽器，刪除 App 或清除 Safari 網站資料會一起消失；重要的趟次先匯出 GPX 保存。</p>
+        </div>
+      </div>
+    </div>
     <button type="button" id="updateBar" hidden>🔄 有新版本，點這裡更新</button>
     <div id="orientToast" role="status" aria-live="polite" hidden></div>
     <div id="g3Banner" role="status" aria-live="assertive" hidden>
@@ -7471,6 +7526,7 @@
         /* 把選定模式的路線套用到地圖／步驟／開始按鈕 */
         function applyPlannedRoute(route) {
           nav.route = route;
+          (function (b) { if (b) b.hidden = !(route && route.latlngs && !route.blocked.length); })(document.getElementById("routeGpxBtn"));
           if (route.planNodes) nav.nodes = route.planNodes;
           nav.lastSeg = 0; nav.lastS = 0; nav.fixOn = false; nav.predS = null; nav.announced = {}; nav.arrived = false;
           nav.offRoute = false; nav.offSince = 0; nav.offFixes = 0; nav.offAnnounced = false;
@@ -7560,6 +7616,7 @@
           navStatusEl.insertAdjacentElement("afterend", p);
         }
         function planInAppRoute(plans, fromCity, toCity, key) {
+          (function (b) { if (b) b.hidden = true; })(document.getElementById("routeGpxBtn"));
           nav.fetching = true;
           nav.route = null;
           nav.candidates = null;
@@ -7703,6 +7760,7 @@
         }
 
         function clearInAppRoute() {
+          (function (b) { if (b) b.hidden = true; })(document.getElementById("routeGpxBtn"));
           if (nav.timer) clearTimeout(nav.timer);
           if (nav.navigating) stopNavigation(false);
           hideCamBanner();
@@ -7937,6 +7995,7 @@
         /* speak(text, urgent, prio, tag)：一般播報，受語音開關控制；
            誤上國道警告中一般播報先讓路 */
         function speak(text, urgent, prio, tag) {
+          if (prio === VP.OVER) rideEvent("over", text);
           if (nav.danger.active) return;
           if (!nav.voice) return;
           voiceSay(text, prio == null ? VP.INFO : prio,
@@ -7988,6 +8047,7 @@
           }
         }
         function showDangerOverlay(kind, roadLabel, blockedNames) {
+          if (kind !== "replan") rideEvent("danger", "誤上國道／禁行路段警告" + (roadLabel ? "：" + roadLabel : ""));
           nav.danger.active = true;
           nav.danger.kind = kind;
           nav.danger.road = roadLabel || "";
@@ -8698,6 +8758,7 @@
             }
           }
           if (speedKmh != null) nav.speedKmh = speedKmh < 1.5 ? 0 : speedKmh;
+          rideOnFix(pos, c.accuracy, nav.speedKmh);
           speedKmh = nav.speedKmh;
           if (c.heading != null && !isNaN(c.heading) && speedKmh != null && speedKmh > 5) {
             nav.heading = c.heading;
@@ -9131,6 +9192,7 @@
           var progress = resumeState && resumeState.progress ? resumeState.progress : null;
           var resuming = !!progress;
           nav.navigating = true;
+          rideStart(resuming);
           nav.backgroundedAt = 0;
           nav.resumeAnnouncePending = false;
           nav.posErrorShown = false;
@@ -9252,6 +9314,7 @@
         }
 
         function stopNavigation(keepBanner) {
+          if (nav.ride) rideFinish();
           /* 結束導航：走過變灰的效果一併清掉 */
           nav.fixOn = false; nav.predS = null; nav.passedF = null;
           try { if (nav.gl && nav.gl.getLayer && nav.gl.getLayer("hp-route-line")) nav.gl.setPaintProperty("hp-route-line", "line-gradient", undefined); } catch (e) { /* 略過 */ }
@@ -9535,6 +9598,7 @@
             navStatusEl.innerHTML = "<strong>已重新規劃路線（" + routeModeLabel() + "）：剩餘 " +
               fmtDist(route.distance) + "，約 " + fmtDuration(route.duration) +
               "</strong>，已通過禁行路段掃描，一次導航到終點。";
+            rideEvent("replan", "偏離後重新規劃（" + routeModeLabel() + "）");
             speak("已重新規劃路線" +
                   (route.steps[0] ? "。" + route.steps[0].instruction.replace(/^出發，?/, "") : ""), true);
             /* 新路線也要保存，切背景回來接續的是替代道路 */
@@ -10021,7 +10085,304 @@
           window.addEventListener("resize", syncBannerH);
           syncBannerH();
         })();
-        var APP_VERSION = "2026-12-13.20";
+        /* ================= 騎乘紀錄（行車軌跡）與 GPX 匯出 =================
+           按開始導航自動記錄，結束或抵達時存檔；只存在這台手機的瀏覽器
+           （localStorage），不上傳。每約 5 秒或 20 公尺記一點，另記超速、
+           重新規劃、誤上國道警告等事件。可在清單看地圖軌跡、匯出 GPX、刪除。
+           規劃好的路線也能匯出 GPX 分享給車友。 */
+        var RIDES_KEY = "hongpai-rides-v1";
+        var RIDE_CUR_KEY = "hongpai-ride-cur-v1";
+        var RIDES_MAX = 60;
+        function ridesLoad() {
+          try { var a = JSON.parse(localStorage.getItem(RIDES_KEY) || "[]"); return Array.isArray(a) ? a : []; }
+          catch (e) { return []; }
+        }
+        function ridesSave(list) {
+          list = list.slice(0, RIDES_MAX);
+          while (true) {
+            try { localStorage.setItem(RIDES_KEY, JSON.stringify(list)); return true; }
+            catch (e) {
+              if (list.length <= 1) return false;
+              list = list.slice(0, list.length - 1);   /* 空間不足：丟最舊的 */
+            }
+          }
+        }
+        function rideSaveCurrent() {
+          if (!nav.ride) return;
+          try { localStorage.setItem(RIDE_CUR_KEY, JSON.stringify(nav.ride)); } catch (e) { /* 略過 */ }
+          nav.rideSavedAt = Date.now();
+        }
+        function rideSimplify(latlngs, minM) {
+          var out = [], last = null;
+          (latlngs || []).forEach(function (p, i) {
+            if (!last || i === latlngs.length - 1 || haversineKm(last, p) * 1000 >= minM) {
+              out.push([+p.lat.toFixed(5), +p.lng.toFixed(5)]); last = p;
+            }
+          });
+          return out;
+        }
+        function rideStart(resuming) {
+          var cur = null;
+          try { cur = JSON.parse(localStorage.getItem(RIDE_CUR_KEY) || "null"); } catch (e) { cur = null; }
+          if (resuming && cur && cur.key === nav.key) { nav.ride = cur; return; }
+          if (cur) { nav.ride = cur; rideFinish(); }
+          var r = nav.route || {};
+          nav.ride = {
+            id: Date.now(), key: nav.key, start: Date.now(), end: Date.now(),
+            from: (selectedPlaces.origin && selectedPlaces.origin.name) || originEl.value.trim() || "起點",
+            to: (selectedPlaces.destination && selectedPlaces.destination.name) || destEl.value.trim() || "終點",
+            mode: routeModeLabel(), planDist: r.distance || 0, planDur: r.duration || 0,
+            plan: rideSimplify(r.latlngs, 80),
+            pts: [], ev: [], dist: 0, moving: 0, max: 0
+          };
+          nav.rideLastFix = null;
+          rideSaveCurrent();
+        }
+        function rideOnFix(pos, accuracy, speedKmh) {
+          var rd = nav.ride;
+          if (!rd || !nav.navigating) return;
+          if (accuracy && accuracy > 60) return;   /* 定位太飄的不記 */
+          var now = Date.now(), t = Math.round((now - rd.start) / 1000);
+          var lf = nav.rideLastFix;
+          if (lf) {
+            var dt = (now - lf.at) / 1000;
+            if (dt > 0 && dt < 30 && speedKmh != null && speedKmh > 3) rd.moving += dt;
+          }
+          nav.rideLastFix = { at: now };
+          if (speedKmh != null && speedKmh < 250 && speedKmh > rd.max) rd.max = speedKmh;
+          var last = rd.pts[rd.pts.length - 1];
+          var d = last ? haversineKm({ lat: last[0], lng: last[1] }, pos) * 1000 : Infinity;
+          if (!last || d >= 20 || (t - last[2] >= 5 && d >= 5)) {
+            if (last && d < 2000) rd.dist += d;   /* 跳點（隧道出口等）超過 2 公里不計 */
+            rd.pts.push([+pos.lat.toFixed(5), +pos.lng.toFixed(5), t,
+                         speedKmh == null ? -1 : Math.round(speedKmh)]);
+          }
+          rd.end = now;
+          if (!nav.rideSavedAt || now - nav.rideSavedAt > 30000) rideSaveCurrent();
+        }
+        function rideEvent(type, text) {
+          var rd = nav.ride;
+          if (!rd || !nav.navigating || !nav.currentPos) return;
+          var now = Date.now();
+          nav.rideEvAt = nav.rideEvAt || {};
+          if (nav.rideEvAt[type] && now - nav.rideEvAt[type] < 20000) return;
+          nav.rideEvAt[type] = now;
+          rd.ev.push([type, +nav.currentPos.lat.toFixed(5), +nav.currentPos.lng.toFixed(5),
+                      Math.round((now - rd.start) / 1000), String(text || "").slice(0, 60),
+                      nav.speedKmh == null ? -1 : Math.round(nav.speedKmh)]);
+          rideSaveCurrent();
+        }
+        function rideFinish() {
+          var rd = nav.ride;
+          nav.ride = null;
+          try { localStorage.removeItem(RIDE_CUR_KEY); } catch (e) { /* 略過 */ }
+          if (!rd || rd.pts.length < 2 || rd.dist < 200) return;   /* 太短的不存 */
+          var list = ridesLoad().filter(function (x) { return x.id !== rd.id; });
+          list.unshift(rd);
+          ridesSave(list);
+        }
+        document.addEventListener("visibilitychange", function () {
+          if (document.visibilityState === "hidden") rideSaveCurrent();
+        });
+
+        /* ---------- GPX ---------- */
+        function gpxEsc(s) {
+          return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+          });
+        }
+        function gpxBuild(name, desc, trkPts, wpts) {
+          var x = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+            '<gpx version="1.1" creator="紅牌重機導航" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+            "<metadata><name>" + gpxEsc(name) + "</name><desc>" + gpxEsc(desc) + "</desc></metadata>\n";
+          (wpts || []).forEach(function (w) {
+            x += '<wpt lat="' + w.lat + '" lon="' + w.lng + '"><name>' + gpxEsc(w.name) + "</name>" +
+                 (w.desc ? "<desc>" + gpxEsc(w.desc) + "</desc>" : "") + "</wpt>\n";
+          });
+          x += "<trk><name>" + gpxEsc(name) + "</name><trkseg>\n";
+          trkPts.forEach(function (p) {
+            x += '<trkpt lat="' + p.lat + '" lon="' + p.lng + '">' +
+                 (p.time ? "<time>" + new Date(p.time).toISOString() + "</time>" : "") + "</trkpt>\n";
+          });
+          return x + "</trkseg></trk>\n</gpx>\n";
+        }
+        function gpxFileName(s) {
+          return s.replace(/[\\\/:*?"<>|&#'%]/g, "").replace(/\s+/g, "_").slice(0, 80) + ".gpx";
+        }
+        /* iPhone 用分享選單（可直接傳 LINE）；不支援就下載 */
+        function gpxDeliver(xml, fileName, title) {
+          var blob = new Blob([xml], { type: "application/gpx+xml" });
+          var file = null;
+          try { file = new File([blob], fileName, { type: "application/gpx+xml" }); } catch (e) { file = null; }
+          if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+            navigator.share({ files: [file], title: title }).catch(function () { /* 使用者取消 */ });
+            return;
+          }
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url; a.download = fileName;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        }
+        function exportPlannedGpx() {
+          var r = nav.route;
+          if (!r || !r.latlngs || r.blocked.length) return;
+          var from = (selectedPlaces.origin && selectedPlaces.origin.name) || originEl.value.trim() || "起點";
+          var to = (selectedPlaces.destination && selectedPlaces.destination.name) || destEl.value.trim() || "終點";
+          var label = routeModeLabel();
+          var name = from + " → " + to + "（" + label + "）";
+          var pts = rideSimplify(r.latlngs, 25).map(function (p) { return { lat: p[0], lng: p[1] }; });
+          var first = r.latlngs[0], last = r.latlngs[r.latlngs.length - 1];
+          var xml = gpxBuild(name,
+            "紅牌重機導航規劃：" + fmtDist(r.distance) + "・約 " + fmtDuration(r.duration) +
+            "。已逐段掃描無國道，騎乘時仍以現場標誌為準。",
+            pts,
+            [{ lat: first.lat.toFixed(6), lng: first.lng.toFixed(6), name: "起點：" + from },
+             { lat: last.lat.toFixed(6), lng: last.lng.toFixed(6), name: "終點：" + to }]);
+          gpxDeliver(xml, gpxFileName("紅牌重機_" + from + "_到_" + to + "_" + label), name);
+        }
+        function exportRideGpx(rd) {
+          var d = new Date(rd.start);
+          var stamp = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
+          var name = stamp + " " + rd.from + " → " + rd.to;
+          var evName = { over: "超速", replan: "重新規劃", danger: "國道警告" };
+          var xml = gpxBuild(name,
+            "騎乘紀錄：" + fmtDist(rd.dist) + "・移動 " + fmtDuration(rd.moving) + "・最高 " + Math.round(rd.max) + " km/h",
+            rd.pts.map(function (p) { return { lat: p[0], lng: p[1], time: rd.start + p[2] * 1000 }; }),
+            rd.ev.map(function (e) { return { lat: e[1], lng: e[2], name: evName[e[0]] || e[0], desc: e[4] }; }));
+          gpxDeliver(xml, gpxFileName("騎乘紀錄_" + stamp + "_" + rd.from + "_到_" + rd.to), name);
+        }
+
+        /* ---------- 紀錄清單／詳細畫面 ---------- */
+        var ridesModal = document.getElementById("ridesModal");
+        var ridesListEl = document.getElementById("ridesList");
+        var rideDetailEl = document.getElementById("rideDetail");
+        var rideMapObj = null;
+        function fmtRideDate(ts) {
+          var d = new Date(ts);
+          var w = "日一二三四五六".charAt(d.getDay());
+          return (d.getMonth() + 1) + "/" + d.getDate() + "（" + w + "） " +
+                 ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+        }
+        function rideAvg(rd) { return rd.moving > 60 ? rd.dist / rd.moving * 3.6 : 0; }
+        function renderRidesList() {
+          var list = ridesLoad();
+          rideDetailEl.hidden = true;
+          ridesListEl.hidden = false;
+          if (!list.length) {
+            ridesListEl.innerHTML = '<p class="rides-empty">還沒有紀錄。按「開始全螢幕導航」就會自動記錄，結束或抵達後存在這裡（只存在這台手機）。</p>';
+            return;
+          }
+          ridesListEl.innerHTML = list.map(function (rd) {
+            var nOver = rd.ev.filter(function (e) { return e[0] === "over"; }).length;
+            return '<button type="button" class="ride-item" data-id="' + rd.id + '">' +
+              '<span class="ri-date">' + fmtRideDate(rd.start) + "</span>" +
+              '<span class="ri-route">' + escapeHtml(rd.from) + " → " + escapeHtml(rd.to) + "</span>" +
+              '<span class="ri-stats">' + fmtDist(rd.dist) + "・" + fmtDuration((rd.end - rd.start) / 1000) +
+              (nOver ? '・<b class="ri-over">超速 ' + nOver + " 次</b>" : "") + "</span></button>";
+          }).join("") +
+          '<button type="button" class="btn-ghost rides-clear" id="ridesClearAll">全部清除</button>';
+        }
+        function openRideDetail(id) {
+          var rd = ridesLoad().filter(function (x) { return String(x.id) === String(id); })[0];
+          if (!rd) return;
+          ridesListEl.hidden = true;
+          rideDetailEl.hidden = false;
+          var evName = { over: "超速", replan: "重新規劃", danger: "國道警告" };
+          var counts = {};
+          rd.ev.forEach(function (e) { counts[e[0]] = (counts[e[0]] || 0) + 1; });
+          document.getElementById("rideDetailTitle").textContent = fmtRideDate(rd.start) + "　" + rd.from + " → " + rd.to;
+          document.getElementById("rideDetailStats").innerHTML =
+            "<div><b>" + fmtDist(rd.dist) + "</b><span>里程</span></div>" +
+            "<div><b>" + fmtDuration((rd.end - rd.start) / 1000) + "</b><span>總時間</span></div>" +
+            "<div><b>" + fmtDuration(rd.moving) + "</b><span>移動時間</span></div>" +
+            "<div><b>" + Math.round(rideAvg(rd)) + "</b><span>平均 km/h</span></div>" +
+            "<div><b>" + Math.round(rd.max) + "</b><span>最高 km/h</span></div>" +
+            "<div><b>" + escapeHtml(rd.mode || "") + "</b><span>路線</span></div>";
+          document.getElementById("rideDetailEvents").innerHTML = rd.ev.length
+            ? Object.keys(counts).map(function (k) { return (evName[k] || k) + " " + counts[k] + " 次"; }).join("・") +
+              "（地圖上標點；藍線＝實際軌跡，灰虛線＝原規劃路線）"
+            : "這趟沒有超速、重新規劃或國道警告。（藍線＝實際軌跡，灰虛線＝原規劃路線）";
+          rideDetailEl.dataset.id = rd.id;
+          setTimeout(function () { drawRideMap(rd); }, 30);
+        }
+        function drawRideMap(rd) {
+          var el = document.getElementById("rideMap");
+          if (!window.L) { el.textContent = "地圖載入失敗（可匯出 GPX 用其他 App 看）"; return; }
+          if (rideMapObj) { rideMapObj.remove(); rideMapObj = null; }
+          rideMapObj = L.map(el, { zoomControl: true, attributionControl: true });
+          L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(rideMapObj);
+          var layers = [];
+          if (rd.plan && rd.plan.length > 1) {
+            layers.push(L.polyline(rd.plan, { color: "#64748b", weight: 4, opacity: 0.7, dashArray: "6 8" }).addTo(rideMapObj));
+          }
+          var line = L.polyline(rd.pts.map(function (p) { return [p[0], p[1]]; }),
+            { color: "#1d4ed8", weight: 5, opacity: 0.9 }).addTo(rideMapObj);
+          layers.push(line);
+          var s = rd.pts[0], e = rd.pts[rd.pts.length - 1];
+          L.circleMarker([s[0], s[1]], { radius: 8, color: "#fff", weight: 2, fillColor: "#15803d", fillOpacity: 1 })
+            .addTo(rideMapObj).bindTooltip("出發 " + fmtRideDate(rd.start));
+          L.circleMarker([e[0], e[1]], { radius: 8, color: "#fff", weight: 2, fillColor: "#b91c1c", fillOpacity: 1 })
+            .addTo(rideMapObj).bindTooltip("結束");
+          var evColor = { over: "#dc2626", replan: "#f59e0b", danger: "#7f1d1d" };
+          var evName = { over: "超速", replan: "重新規劃", danger: "國道警告" };
+          rd.ev.forEach(function (ev) {
+            L.circleMarker([ev[1], ev[2]], { radius: 7, color: "#fff", weight: 2,
+              fillColor: evColor[ev[0]] || "#333", fillOpacity: 1 }).addTo(rideMapObj)
+              .bindPopup("<b>" + (evName[ev[0]] || ev[0]) + "</b><br>" + escapeHtml(ev[4]) +
+                (ev[5] >= 0 ? "<br>當時 " + ev[5] + " km/h" : ""));
+          });
+          rideMapObj.fitBounds(line.getBounds(), { padding: [24, 24] });
+        }
+        function openRides() {
+          ridesModal.hidden = false;
+          document.body.classList.add("rides-open");
+          renderRidesList();
+        }
+        function closeRides() {
+          ridesModal.hidden = true;
+          document.body.classList.remove("rides-open");
+          if (rideMapObj) { rideMapObj.remove(); rideMapObj = null; }
+        }
+        document.getElementById("ridesBtn").addEventListener("click", openRides);
+        document.getElementById("ridesClose").addEventListener("click", closeRides);
+        document.getElementById("rideBack").addEventListener("click", function () {
+          if (rideMapObj) { rideMapObj.remove(); rideMapObj = null; }
+          renderRidesList();
+        });
+        ridesListEl.addEventListener("click", function (e) {
+          var item = e.target.closest(".ride-item");
+          if (item) { openRideDetail(item.dataset.id); return; }
+          if (e.target.id === "ridesClearAll" && window.confirm("確定刪除全部騎乘紀錄？刪除後無法復原。")) {
+            ridesSave([]);
+            renderRidesList();
+          }
+        });
+        document.getElementById("rideGpxBtn").addEventListener("click", function () {
+          var id = rideDetailEl.dataset.id;
+          var rd = ridesLoad().filter(function (x) { return String(x.id) === String(id); })[0];
+          if (rd) exportRideGpx(rd);
+        });
+        document.getElementById("rideDelBtn").addEventListener("click", function () {
+          var id = rideDetailEl.dataset.id;
+          if (!window.confirm("刪除這筆騎乘紀錄？刪除後無法復原。")) return;
+          ridesSave(ridesLoad().filter(function (x) { return String(x.id) !== String(id); }));
+          if (rideMapObj) { rideMapObj.remove(); rideMapObj = null; }
+          renderRidesList();
+        });
+        document.getElementById("routeGpxBtn").addEventListener("click", exportPlannedGpx);
+        /* 上次導航被中斷（頁面被回收又沒接續）留下的未完成紀錄：直接存檔 */
+        (function () {
+          try {
+            if (localStorage.getItem(RIDE_CUR_KEY) && !loadSavedNavState()) {
+              nav.ride = JSON.parse(localStorage.getItem(RIDE_CUR_KEY));
+              rideFinish();
+            }
+          } catch (e) { /* 略過 */ }
+        })();
+
+        var APP_VERSION = "2026-12-13.21";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
