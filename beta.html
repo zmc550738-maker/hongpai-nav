@@ -10457,8 +10457,9 @@
              new name／depart／continue 直行不播、只更新轉彎卡，
              語音改盯下一個要播的步驟；詳細維持原本四段。
              下一步與再下一步相距 150 公尺內合併播
-             「…右轉，之後馬上左轉」，now 播完把後一步標已播，
-             避免兩次播報打架。 */
+             「…右轉，之後馬上左轉」，now 播完把後一步的
+             far／mid／near 標已播、保留後一步的 now，
+             第二個轉彎到路口時照常播「現在左轉」。 */
           if (next.type !== "arrive" && !nav.offRoute) {
             var voiceIdx = nextIdx;
             while (voiceIdx < nav.route.steps.length - 1 &&
@@ -10492,9 +10493,11 @@
                 nav.announced[voiceIdx + "-now"] = true;
                 stages.forEach(function (st) { nav.announced[voiceIdx + "-" + st.k] = true; });
                 if (combined) {
-                  nav.announced[followIdx + "-now"] = true;
+                  /* 只標 followIdx 的 far／mid／near，保留 followIdx-now：
+                     150 公尺在市區約 10～18 秒，第二個轉彎到路口時
+                     照常播「現在左轉」，避免騎士忘記（詳細模式同理） */
                   stages.forEach(function (st) { nav.announced[followIdx + "-" + st.k] = true; });
-                  /* 詳細模式的 near 也一併標掉 */
+                  /* 詳細模式的 near 也一併標掉（簡潔模式無 near，標了無妨） */
                   nav.announced[followIdx + "-near"] = true;
                 }
                 speak("現在" + voiceStep.instruction + combined, true, VP.TURN, "turn");
@@ -12128,7 +12131,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.9";
+        var APP_VERSION = "2026-12-14.10";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
