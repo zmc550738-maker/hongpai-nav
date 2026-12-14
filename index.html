@@ -5301,11 +5301,27 @@
           return d > 180 ? 360 - d : d;
         }
         /* 拍攝方向與行進方向是否相符：雙向都提醒，單向只提醒同向
-           （容許道路彎曲，方位差 70 度內算同向），方向不明保守提醒 */
+           （容許道路彎曲，方位差 40 度內算同向；舊版 70 度太寬，
+           平行路／對向車道常誤報），方向不明保守提醒 */
         function cameraDirectionOk(dir, heading) {
           if (dir === 9 || dir === -1 || heading == null || isNaN(heading)) return true;
-          return angleDiffDeg(dir, heading) <= 70;
+          return angleDiffDeg(dir, heading) <= 40;
         }
+        /* 國道測速排除：紅牌不能上國道，國道上的測速只會在走平面
+           平行路（台17／台1 傍國道）時誤報。地址以「國道X號」開頭
+           才算國道本線（平面道路地址含國道字樣當地標的不刪），
+           國3甲紅牌可走、保留。1,908 筆中國道 168 筆，排除 167、
+           保留國3甲 1 筆。 */
+        function cameraIsFreeway(addr) {
+          if (!addr) return false;
+          if (/^國道\s*3\s*甲|^國道三甲/.test(addr)) return false;
+          return /^國道(一|二|三|四|五|六|八|十|[0-9]+)號/.test(addr);
+        }
+        /* 快速道路編號（沿線門檻放寬用，與 EXPRESS_REFS 同清單；
+           此處先定義，避免呼叫順序問題） */
+        var CAM_EXPRESS_REFS = { "61": 1, "62": 1, "63": 1, "64": 1,
+          "65": 1, "66": 1, "68": 1, "72": 1, "74": 1, "76": 1,
+          "78": 1, "82": 1, "84": 1, "86": 1, "88": 1 };
         function cameraDirLabel(dir) {
           switch (dir) {
             case 9: return "雙向";
@@ -5323,7 +5339,9 @@
         }
         /* 找出沿線測速點：把路線線段放進經緯度格網（省電／快速，
            不必逐段比對全部 1,908 筆），每支測速點只投影到鄰近
-           線段；離路線 130 公尺內且方向相符才列入，依沿路線距離
+           線段；離路線 45 公尺內（快速道路路段 60 公尺）且方向
+           相符才列入（舊版 130 公尺太寬，橋上橋下／平行路誤報），
+           依沿路線距離
            s 排序。結果快取在 route._camList，騎乘中只查前方數支。 */
         function camerasAlongRoute(route) {
           if (!route || !route.latlngs || route.latlngs.length < 2) return [];
@@ -5347,15 +5365,48 @@
               }
             }
           }
-          function routeBearingAt(seg) {
-            var j = seg;
-            while (j < pts.length - 1 && cum[j] - cum[seg] < 80) j++;
-            if (j === seg) j = seg + 1;
-            return bearingDeg(pts[seg], pts[j]);
+          /* 路線里程 s 處的座標（線性內插） */
+          function routePointAt(s) {
+            var total = cum[cum.length - 1];
+            s = Math.max(0, Math.min(total, s));
+            var lo = 0, hi = cum.length - 1;
+            while (lo < hi - 1) {
+              var mid = (lo + hi) >> 1;
+              if (cum[mid] <= s) lo = mid; else hi = mid;
+            }
+            var segLen = cum[lo + 1] - cum[lo];
+            var t = segLen > 0 ? (s - cum[lo]) / segLen : 0;
+            return { lat: pts[lo].lat + (pts[lo + 1].lat - pts[lo].lat) * t,
+                     lng: pts[lo].lng + (pts[lo + 1].lng - pts[lo].lng) * t };
+          }
+          /* 投影點前後各 30 公尺的方位：舊版從線段起點往前 80 公尺，
+             彎道／路口附近方位偏差大、方向比對不準 */
+          function routeBearingAt(s) {
+            return bearingDeg(routePointAt(s - 30), routePointAt(s + 30));
+          }
+          /* 沿線橫向門檻：一般 45 公尺；投影點落在快速道路 step
+             （ref 為快速編號或路名含快速公路／快速道路）放寬 60 */
+          function camOffLimit(s) {
+            var steps = route.steps || [];
+            var lo = 0, hi = steps.length - 1, idx = -1;
+            while (lo <= hi) {
+              var mid = (lo + hi) >> 1;
+              if (steps[mid].cum <= s) { idx = mid; lo = mid + 1; }
+              else hi = mid - 1;
+            }
+            if (idx < 0) return 45;
+            var st = steps[idx];
+            var refs = (st.ref || "").split(";");
+            for (var i = 0; i < refs.length; i++) {
+              if (CAM_EXPRESS_REFS[refs[i].trim()]) return 60;
+            }
+            if (/快速公路|快速道路/.test(st.name || "")) return 60;
+            return 45;
           }
           var out = [];
           for (var c = 0; c < CAMERAS.length; c++) {
             var cam = CAMERAS[c];
+            if (cameraIsFreeway(cam[5])) continue;
             var cand = grid[keyOf(cam[0], cam[1])];
             if (!cand) continue;
             var kx = 111320 * Math.cos(cam[0] * Math.PI / 180), ky = 110540;
@@ -5375,8 +5426,8 @@
                          s: cum[si] + t * (cum[si + 1] - cum[si]) };
               }
             }
-            if (!best || best.off > 130) continue;
-            var brg = routeBearingAt(best.seg);
+            if (!best || best.off > camOffLimit(best.s)) continue;
+            var brg = routeBearingAt(best.s);
             if (!cameraDirectionOk(cam[3], brg)) continue;
             out.push({
               id: c, lat: cam[0], lng: cam[1], limit: cam[2],
@@ -5418,7 +5469,7 @@
             (intervalCount ? "（含區間測速 " + intervalCount + " 支，紫色標示）" : "") +
             (nav.camAlert
               ? (cams.length ? "，地圖已標示速限；" : "；") +
-                "騎乘中依車速約 20 秒前語音提醒、約 8 秒前再提醒一次，超速變紅警告；" +
+                "騎乘中依車速約 15 秒前語音提醒（市區約 300 公尺）、約 8 秒前再提醒一次，超速變紅警告；" +
                 "區間測速會顯示平均速度。偏離路線時也照常比對前方測速。"
               : "，但<strong>測速提醒目前關閉</strong>（按下方「測速提醒」可開啟）。") +
             "資料以固定式為主、區間測速資料有限，仍建議搭配神盾，並以現場標誌為準。";
@@ -5429,7 +5480,9 @@
         function camAlertDistances(speedKmh) {
           var v = rideSpeedMs(speedKmh);
           return {
-            far: Math.max(450, v * 20),
+            /* far：市區降到 300 公尺（舊版至少 450，市區常還沒轉彎
+               就先報、或報到平行路的測速），上限 600 */
+            far: Math.min(600, Math.max(300, v * 15)),
             near: Math.max(150, v * 8),
             over: Math.max(300, v * 12)
           };
@@ -5441,6 +5494,7 @@
         function buildCamGrid() {
           camGrid = {};
           for (var i = 0; i < CAMERAS.length; i++) {
+            if (cameraIsFreeway(CAMERAS[i][5])) continue;
             var k = Math.floor(CAMERAS[i][0] / 0.01) + ":" + Math.floor(CAMERAS[i][1] / 0.01);
             (camGrid[k] || (camGrid[k] = [])).push(i);
           }
@@ -5464,8 +5518,9 @@
                 var along = ex * hx + ey * hy;
                 var lateral = Math.abs(ex * hy - ey * hx);
                 if (along < -30 || along > maxAhead) continue;
-                /* 在行進方向正前方的窄帶內（遠一點容許道路微彎） */
-                if (lateral > 40 + Math.max(0, along) * 0.08) continue;
+                /* 在行進方向正前方的窄帶內（遠一點容許道路微彎，
+                   上限 50 公尺；舊版 40+8% 無上限太寬） */
+                if (lateral > Math.min(50, 25 + Math.max(0, along) * 0.04)) continue;
                 if (!cameraDirectionOk(c[3], heading)) continue;
                 if (!best || along < best.dist) {
                   best = { dist: along, cam: {
@@ -11797,7 +11852,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.2";
+        var APP_VERSION = "2026-12-14.3";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
