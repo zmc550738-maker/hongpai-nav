@@ -4269,34 +4269,81 @@
            命中須同時符合該快速編號 ref 或路名關鍵字，避免誤擋
            平行平面道路；規劃逐段掃描（路段幾何逐點）與騎乘中
            nearest 判定共用，騎乘誤入同樣跳禁行警告。 */
+        /* 合法出口側邊界一律用 OSM 匝道分岔節點（主線與匝道共用
+           node）校正：邊界落在分岔點外側（合法側），合法下交流道
+           的主線幾何不進框，穿過禁行段的主線幾何必進框。各框
+           邊界節點 id 註在該段上方（2026-12-14 OSM API 查核）。 */
         var FORBIDDEN_SEGMENTS = [
+          /* 台65 北界：南下土城一出口分岔 node 2171470814
+             (24.980775,121.438463)、北上匯入 node 2171476586
+             (24.980753,121.438607)；n 取分岔點以南 24.98065，
+             10.4km 測速點 (24.98016) 雖在框內屬禁行段起點
+             10k+980 以南，合法下土城一的主線止於分岔點不進框 */
           { label: "台65線土城一交流道～土城交流道（接國道3號末端段，禁行大型重機）",
             refs: ["65"], names: ["五股土城線", "台65"],
-            s: 24.96498, n: 24.98078, w: 121.43227, e: 121.43927 },
+            s: 24.96498, n: 24.98065, w: 121.43227, e: 121.43927 },
+          /* 台74 北界：南下大里二出口分岔 node 2154790695
+             (24.092374,120.685737)、北上匯入 node 11329329589
+             (24.095524,120.689084)；主線彎曲使出口分岔緯度低於
+             匯入點，n 取出口分岔以南 24.09225，合法下大里二
+             不進框，穿過往霧峰的主線必進框 */
           { label: "台74線大里二交流道～霧峰交流道（接國道3號末端段，禁行大型重機）",
             refs: ["74"], names: ["快官霧峰線", "台74"],
-            s: 24.05500, n: 24.09552, w: 120.68220, e: 120.69257 },
+            s: 24.05500, n: 24.09225, w: 120.68220, e: 120.69257 },
+          /* 台76 西界：東行林厝出口分岔 node 698991217
+             (23.940026,120.592579)、西行匯入 node 698993189
+             (23.940087,120.592579)；出口匝道整段在框外（最東
+             120.600014,23.940988，緯度低於框南界 23.94130），
+             w=120.60000 在分岔點以東，合法下林厝不進框 */
           { label: "台76線林厝交流道～中興系統交流道（八卦山隧道段，禁行大型重機）",
             refs: ["76"], names: ["芳苑草屯線", "八卦山隧道", "台76"],
             s: 23.94130, n: 23.95951, w: 120.60000, e: 120.65353 },
+          /* 台78 西界：東行古坑出口分岔 node 3158772720
+             (23.667160,120.531295)、西行匯入 node 3158772721
+             (23.667675,120.532009)；東側匯入/出口分岔 node
+             4451452554、990043737 在框內（進出禁行段照擋），
+             w=120.54000 在合法分岔點以東 */
           { label: "台78線古坑交流道～古坑系統交流道（接國道3號末端段，禁行大型重機）",
             refs: ["78"], names: ["台西古坑線", "台78"],
             s: 23.66517, n: 23.67107, w: 120.54000, e: 120.57019 },
+          /* 台82 西界：東行嘉義出口分岔 node 2049300148
+             (23.429430,120.444855)、西行匯入 node 2074609776
+             (23.429524,120.444848)；東側分岔 node 2074609875
+             (23.433206,120.455695)、2049300214
+             (23.433116,120.455731)，w 取其以東 120.45585 */
           { label: "台82線嘉義交流道～水上系統交流道（接國道3號末端段，禁行大型重機）",
             refs: ["82"], names: ["東石嘉義線", "台82"],
-            s: 23.43059, n: 23.43355, w: 120.45650, e: 120.46513 },
+            s: 23.43059, n: 23.43355, w: 120.45585, e: 120.46513 },
+          /* 台88 東界：西行鳳山出口/東行匯入西側分岔 node
+             1178815269 (22.590847,120.353667)、1178815343
+             (22.590924,120.353689)；東側分岔 node 1178815206、
+             1178814493 (lng 120.36406)，e 取西側分岔以西
+             120.35355，合法下鳳山不進框 */
           { label: "台88線五甲系統交流道～鳳山交流道（接國道1號末端段，禁行大型重機）",
             refs: ["88"], names: ["高雄潮州線", "台88"],
-            s: 22.59078, n: 22.59698, w: 120.34247, e: 120.35250 },
+            s: 22.59078, n: 22.59698, w: 120.34247, e: 120.35355 },
+          /* 環東 北界：南下經貿一路出口分岔 node 752946501
+             (25.059131,121.621467)、北上匯入 node 934570637
+             (25.059474,121.621076)；n 取分岔點以南 25.05900，
+             合法下經貿一路不進框，續往南港連絡道必進框 */
           { label: "環東大道經貿一路出口～南港連絡道（接國道3號末端段，禁行大型重機）",
             refs: [], names: ["環東大道", "環東高架"],
-            s: 25.05227, n: 25.06357, w: 121.61350, e: 121.62420 },
+            s: 25.05227, n: 25.05900, w: 121.61350, e: 121.62420 },
+          /* 建國 南界：北上民權東路出口分岔 node 648172632
+             (25.058251,121.536968)；南下出口分岔 node
+             632564984 (25.061829,121.537238)、南下匯入 node
+             648172627 (25.061755,121.536794)，s 取南下分岔
+             以北 25.06200，合法民權東路進出不進框 */
           { label: "建國高架民權東路出口～國道1號（接國道末端段，禁行大型重機）",
             refs: [], names: ["建國快速道路", "建國高架", "圓山交流道"],
-            s: 25.06739, n: 25.07401, w: 121.52867, e: 121.54230 },
+            s: 25.06200, n: 25.07401, w: 121.52867, e: 121.54230 },
+          /* 大中 西界：東行大中路出口分岔 node 1389952813
+             (22.685188,120.305867)、入口匯入 node 261695285
+             (22.684005,120.307185)；w 取匯入點以東 120.30735，
+             合法下大中路不進框，續往國道10號必進框 */
           { label: "大中快速道路接國道10號段（禁行大型重機）",
             refs: [], names: ["高雄都會區快速道路", "大中高架", "大中路高架"],
-            s: 22.67861, n: 22.68621, w: 120.31100, e: 120.32000 }
+            s: 22.67861, n: 22.68621, w: 120.30735, e: 120.32000 }
         ];
         function forbiddenSegmentHit(name, refParts, pos) {
           if (!pos) return null;
@@ -4324,7 +4371,9 @@
           if (!latlngs || !cum) return null;
           var out = [];
           for (var i = 0; i < latlngs.length; i++) {
-            if (cum[i] >= startM - 30 && cum[i] <= endM + 30) {
+            /* 只容許 5 公尺累計誤差：溢出太多會把匝道分岔點後
+               的點算進合法主線段，禁行框邊界就失效 */
+            if (cum[i] >= startM - 5 && cum[i] <= endM + 5) {
               out.push(latlngs[i]);
             }
           }
@@ -4909,9 +4958,28 @@
           return /國道3號?甲|國3甲|台北聯絡/.test(normalizeRoadText(vhNamesText(e))) ||
             (e && e.names || []).some(function (n) { return normalizeRoadText(n) === "3甲"; });
         }
+        /* edge 實際座標：trace_attributes 的 shape 以
+           begin_shape_index／end_shape_index 切出該 edge 的點 */
+        function vhEdgePts(e, posHint) {
+          if (e && e._pts && e._pts.length) return e._pts;
+          return posHint ? [posHint] : null;
+        }
+        function vhSegmentHit(e, posHint) {
+          if (!e || !(e.names && e.names.length)) return null;
+          var refParts = [];
+          (e.names || []).forEach(function (n) {
+            var m = normalizeRoadText(n).match(/^(?:台)?(\d+)(?:線)?$/);
+            if (m) refParts.push(m[1]);
+          });
+          return forbiddenSegmentHit(vhNamesText(e), refParts,
+                                     vhEdgePts(e, posHint));
+        }
         function vhOkRef(e, posHint) {
           var names = e && e.names || [];
           if (!names.length) return false;
+          /* 快速編號末端禁行段（台65/74/76/78/82/88 等）：
+             用 edge 實際座標命中座標框就不算可走，不被編號放行 */
+          if (vhSegmentHit(e, posHint)) return false;
           if (allowedElevated(vhNamesText(e), posHint)) return true;
           if (classifyForbiddenRoad(vhNamesText(e), "", "", "", "", posHint).blocked) return false;
           return names.some(function (n) {
@@ -4921,8 +4989,9 @@
         }
         /* 這段是不是紅牌禁行的國道等級道路（有路名的） */
         function vhForbiddenMotorway(e, posHint) {
-          return !!e && e.road_class === "motorway" && !!(e.names && e.names.length) &&
-            !vhIsGuo3Jia(e) && !vhOkRef(e, posHint);
+          if (!e || !(e.names && e.names.length) || vhIsGuo3Jia(e)) return false;
+          if (vhSegmentHit(e, posHint)) return true;
+          return e.road_class === "motorway" && !vhOkRef(e, posHint);
         }
         /* 依序掃描比對到的路段，回傳 [{label, m}] */
         function vhScanEdges(edges, posHint) {
@@ -4931,6 +5000,12 @@
           var i = 0;
           while (i < edges.length) {
             var e = edges[i];
+            var segHit = vhSegmentHit(e, posHint);
+            if (segHit) {
+              add(segHit.label, (e.length || 0) * 1000);
+              i++;
+              continue;
+            }
             if (e.road_class !== "motorway") { i++; continue; }
             if (e.names && e.names.length) {
               if (vhForbiddenMotorway(e, posHint)) {
@@ -5040,7 +5115,7 @@
                  (rg[1] / 1000).toFixed(1) + " 公里「" + shown + "」";
         }
         /* 分段快取：同一可疑段在三種模式/重規劃間共用，命中免查 */
-        var VH_RANGE_CACHE_KEY = "vhRangeCacheV2";
+        var VH_RANGE_CACHE_KEY = "vhRangeCacheV3";
         function vhRangeKey(pts) {
           var a = pts[0], b = pts[pts.length - 1];
           return a.lat.toFixed(3) + "," + a.lng.toFixed(3) + ">" +
@@ -5065,7 +5140,7 @@
           } catch (e) {}
         }
         /* 複查結果快取：座標格(約100m)+可疑路名為 key，localStorage 存 50 筆 */
-        var VH_CACHE_KEY = "vhCacheV2";
+        var VH_CACHE_KEY = "vhCacheV3";
         function vhCacheKey(route, pts) {
           var names = (route.steps || []).filter(vhStepSuspect)
             .map(function (st) { return st.name || st.ref || "?"; }).join("|");
@@ -5237,8 +5312,19 @@
                 return vhPostRetry({
                   shape: ch.map(function (q) { return { lat: +q.lat.toFixed(6), lon: +q.lng.toFixed(6) }; }),
                   costing: "auto", shape_match: "map_snap",
-                  filters: { attributes: ["edge.road_class", "edge.names", "edge.length", "edge.use"], action: "include" }
-                }, deadlineAt).then(function (j) { return j.edges || []; });
+                  filters: { attributes: ["edge.road_class", "edge.names", "edge.length", "edge.use",
+                                          "edge.begin_shape_index", "edge.end_shape_index", "shape"],
+                             action: "include" }
+                }, deadlineAt).then(function (j) {
+                  var shapePts = j.shape ? decodePolyline6(j.shape) : [];
+                  return (j.edges || []).map(function (e) {
+                    if (shapePts.length && e.begin_shape_index != null) {
+                      e._pts = shapePts.slice(e.begin_shape_index,
+                        (e.end_shape_index != null ? e.end_shape_index : e.begin_shape_index) + 1);
+                    }
+                    return e;
+                  });
+                });
               });
             })).then(function (parts) {
               var edges = [].concat.apply([], parts);
@@ -5352,9 +5438,17 @@
             shape: trail.map(function (p) { return { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6) }; }),
             costing: "auto", shape_match: "map_snap",
             filters: { attributes: ["edge.road_class", "edge.names", "edge.length",
+                                    "edge.begin_shape_index", "edge.end_shape_index", "shape",
                                     "matched.distance_from_trace_point", "matched.edge_index", "matched.type"],
                        action: "include" }
           }, 6000).then(function (j) {
+            var shapePts = j.shape ? decodePolyline6(j.shape) : [];
+            (j.edges || []).forEach(function (e) {
+              if (shapePts.length && e.begin_shape_index != null) {
+                e._pts = shapePts.slice(e.begin_shape_index,
+                  (e.end_shape_index != null ? e.end_shape_index : e.begin_shape_index) + 1);
+              }
+            });
             var mp = (j.matched_points || []), last = mp[mp.length - 1];
             if (!last || last.type === "unmatched" || last.edge_index == null) return null;
             var e = (j.edges || [])[last.edge_index];
@@ -12247,7 +12341,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.12";
+        var APP_VERSION = "2026-12-14.13";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
