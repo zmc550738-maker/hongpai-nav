@@ -5300,12 +5300,90 @@
           var d = Math.abs((a - b) % 360);
           return d > 180 ? 360 - d : d;
         }
-        /* 拍攝方向與行進方向是否相符：雙向都提醒，單向只提醒同向
-           （容許道路彎曲，方位差 40 度內算同向；舊版 70 度太寬，
-           平行路／對向車道常誤報），方向不明保守提醒 */
+        /* 拍攝方向與行進方向是否相符：雙向都提醒，單向只提醒同向，
+           方向不明（9／-1）保守提醒。容許差依 dir 精度分級：
+           資料有 1,100 筆（58%）dir 只標四方位（0／90／180／270），
+           斜向道路實際方位與標註差到 45 度很常見，容許 60 度才
+           不漏報；dir 標八方位（45／135／225／315）精度較好，
+           容許 40 度減少平行路／對向誤報；其他值用 50 度。 */
         function cameraDirectionOk(dir, heading) {
           if (dir === 9 || dir === -1 || heading == null || isNaN(heading)) return true;
-          return angleDiffDeg(dir, heading) <= 40;
+          var tol = (dir % 90 === 0) ? 60 : (dir % 45 === 0 ? 40 : 50);
+          return angleDiffDeg(dir, heading) <= tol;
+        }
+        /* 橋上／橋下區分：水平距離分不開立體交叉（左營高架橋下
+           中華一路與橋上測速水平距離幾乎是 0），改用地址與路線
+           step 的立體字樣配對。測速地址含「高架／陸橋／橋上／
+           匝道」視為立體測速；但「高架下／橋下／陸橋前／高架橋前」
+           是橋下或橋前平面測速、「陸橋南路」只是路名，不算立體。
+           一般河橋地址多只寫橋名（不含上述字樣），不啟用配對，
+           避免誤殺平面道路過橋的測速。 */
+        function cameraElevatedAddr(addr) {
+          if (!addr) return false;
+          if (/高架(道)?下|陸橋下|橋下|陸橋前|高架橋前|陸橋南路/.test(addr)) return false;
+          return /高架|陸橋|橋上|匝道/.test(addr);
+        }
+        /* 路線 step 是否立體（高架／陸橋／快速道路／匝道／快速
+           編號／白名單高架範圍內且路名相符） */
+        function routeStepElevated(st, pos) {
+          if (!st) return false;
+          var name = st.name || "";
+          if (/高架|陸橋|快速公路|快速道路/.test(name)) return true;
+          if (st.type === "on ramp" || st.type === "off ramp") return true;
+          var refs = (st.ref || "").split(";");
+          for (var i = 0; i < refs.length; i++) {
+            if (CAM_EXPRESS_REFS[refs[i].trim()]) return true;
+          }
+          if (typeof allowedElevated === "function" &&
+              allowedElevated(name, pos)) return true;
+          return false;
+        }
+        /* 測速地址是否指同一條編號道路（台XX線）或同路名：
+           快速道路上的測速地址常只寫「台61線…」不含高架字樣，
+           陸橋測速地址常寫「台1丁線…（新光陸橋）」而 step 路名
+           是一般路名，這類同路測速不能被立體配對誤殺。 */
+        function cameraAddrRefMatchesStep(addr, st) {
+          if (!addr || !st) return false;
+          var refs = (st.ref || "").split(";");
+          for (var i = 0; i < refs.length; i++) {
+            var r = refs[i].trim();
+            if (r && (addr.indexOf("台" + r + "線") !== -1 ||
+                      addr.indexOf("臺" + r + "線") !== -1)) return true;
+          }
+          var name = (st.name || "").trim();
+          if (/^(台|臺)[0-9]/.test(name) && addr.indexOf(name) !== -1) return true;
+          return false;
+        }
+        function cameraAddrMatchesStep(addr, st) {
+          if (!addr || !st) return false;
+          if (cameraAddrRefMatchesStep(addr, st)) return true;
+          var name = (st.name || "").trim();
+          if (name.length >= 3 && addr.indexOf(name) !== -1) return true;
+          return false;
+        }
+        /* 立體配對：立體測速只在路線走立體時列入；路線走立體時，
+           平面測速（地址無高架／橋字樣、也非同路）不列入。
+           例外：同編號道路（台XX線）視為同路；只有「橋上」字樣
+           且地址含 step 路名者是同路過河橋，照常列入。 */
+        function cameraLevelOk(addr, st, pos) {
+          if (!st) return true; /* 無 step 資訊保守列入 */
+          var camElev = cameraElevatedAddr(addr);
+          var routeElev = routeStepElevated(st, pos);
+          if (camElev && !routeElev) {
+            /* 同編號道路連續段（台1丁線新光陸橋）或同路名
+               只有「橋上」字樣（雅潭路橋上）才例外；地址含
+               地面路名當地標的匝道口／高架測速不例外 */
+            if (cameraAddrRefMatchesStep(addr, st)) return true;
+            if (!/高架|陸橋|匝道/.test(addr) &&
+                cameraAddrMatchesStep(addr, st)) return true;
+            return false;
+          }
+          if (routeElev && !camElev) {
+            if (cameraAddrMatchesStep(addr, st)) return true;
+            if (/橋/.test(addr || "") && !/橋下|橋前/.test(addr)) return true;
+            return false;
+          }
+          return true;
         }
         /* 國道測速排除：紅牌不能上國道，國道上的測速只會在走平面
            平行路（台17／台1 傍國道）時誤報。地址以「國道X號」開頭
@@ -5384,9 +5462,8 @@
           function routeBearingAt(s) {
             return bearingDeg(routePointAt(s - 30), routePointAt(s + 30));
           }
-          /* 沿線橫向門檻：一般 45 公尺；投影點落在快速道路 step
-             （ref 為快速編號或路名含快速公路／快速道路）放寬 60 */
-          function camOffLimit(s) {
+          /* 路線里程 s 處所在的 step（step.cum 為起點里程） */
+          function stepAtS(s) {
             var steps = route.steps || [];
             var lo = 0, hi = steps.length - 1, idx = -1;
             while (lo <= hi) {
@@ -5394,8 +5471,13 @@
               if (steps[mid].cum <= s) { idx = mid; lo = mid + 1; }
               else hi = mid - 1;
             }
-            if (idx < 0) return 45;
-            var st = steps[idx];
+            return idx < 0 ? null : steps[idx];
+          }
+          /* 沿線橫向門檻：一般 45 公尺；投影點落在快速道路 step
+             （ref 為快速編號或路名含快速公路／快速道路）放寬 60 */
+          function camOffLimit(s) {
+            var st = stepAtS(s);
+            if (!st) return 45;
             var refs = (st.ref || "").split(";");
             for (var i = 0; i < refs.length; i++) {
               if (CAM_EXPRESS_REFS[refs[i].trim()]) return 60;
@@ -5429,6 +5511,24 @@
             if (!best || best.off > camOffLimit(best.s)) continue;
             var brg = routeBearingAt(best.s);
             if (!cameraDirectionOk(cam[3], brg)) continue;
+            /* 橋上／橋下立體配對：投影點 step 與測速立體屬性
+               不符就排除（橋下騎平面不報橋上測速、橋上不報
+               橋下平面測速）。投影點落在上下橋交界附近時 step
+               可能已切換到平面／還沒切到高架，前後 70 公尺內
+               有相符 step 也算相符，避免下橋處測速被誤殺；
+               橋下平面路線前後都是平面 step，不受影響。 */
+            var camPos = { lat: cam[0], lng: cam[1] };
+            if (!cameraLevelOk(cam[5], stepAtS(best.s), camPos)) {
+              var nearSteps = [stepAtS(best.s - 70), stepAtS(best.s + 70)];
+              var levelOk = false;
+              for (var q = 0; q < nearSteps.length; q++) {
+                if (nearSteps[q] &&
+                    cameraLevelOk(cam[5], nearSteps[q], camPos)) {
+                  levelOk = true; break;
+                }
+              }
+              if (!levelOk) continue;
+            }
             out.push({
               id: c, lat: cam[0], lng: cam[1], limit: cam[2],
               dir: cam[3], interval: !!cam[4], addr: cam[5],
@@ -5522,6 +5622,9 @@
                    上限 50 公尺；舊版 40+8% 無上限太寬） */
                 if (lateral > Math.min(50, 25 + Math.max(0, along) * 0.04)) continue;
                 if (!cameraDirectionOk(c[3], heading)) continue;
+                /* 偏離模式沒有路線 step 資訊，無法做橋上／橋下
+                   立體配對，保守列入（寧可多報橋上測速，也不
+                   漏報平面測速）；回到路線上後由沿線清單把關 */
                 if (!best || along < best.dist) {
                   best = { dist: along, cam: {
                     id: list[n], lat: c[0], lng: c[1], limit: c[2],
@@ -11852,7 +11955,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.3";
+        var APP_VERSION = "2026-12-14.4";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
