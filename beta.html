@@ -4172,7 +4172,13 @@
           /* 台76八卦山隧道 */
           "八卦山隧道",
           /* 禁行機車高架（其他縣市查無大型重機開放公告，維持擋下）：
-             新北台1三重中山高架。台北市區快速（高架）道路依台北市
+             新北台1三重中山高架：未確認，保守禁行——查無開放大型
+             重機公告，待現場確認入口標誌禁3／禁15。
+             基隆西岸高架（港西高架）維持禁行：全長約965公尺、
+             雙向單車道、直接銜接國道1號，兩方向都進國道；
+             2026年1月11輛大型重機經大業隧道到西岸高架，被國道警
+             依道交條例第92條第7項第1款舉發。
+             台北市區快速（高架）道路依台北市
              警局交大 2012-06-26 公告大型重機可行駛，不在此列，
              見下方 ALLOWED_ELEVATED 台北白名單。
              「南港系統」是環東大道接國道3號的系統交流道，指示牌
@@ -7048,7 +7054,7 @@
             var cur = buildCandidatesFromPools(pools);
             ["best","express","shortest","excluded","poolCount","blockedNames",
              "fallback","blockedPreview","directionSummary","expressLabel",
-             "bestNote","shortestNote"].forEach(function (k) { c[k] = cur[k]; });
+             "bestNote","shortestNote","expressNote"].forEach(function (k) { c[k] = cur[k]; });
             var now = [c.best, c.express, c.shortest].filter(function (r, i, a) {
               return r && a.indexOf(r) === i;
             });
@@ -7178,40 +7184,66 @@
               candidates.shortest = avail[0];
               candidates.fallback.shortest = true;
             }
-            /* 三張卡盡量給三條不同的路：快速道路或最短跟最佳是同一條時，
-               改給另一條合理的替代路線（距離、時間都不超過最佳的 1.3 倍）。
-               最佳本身就是最短時，最佳卡小字註明「與最短相同」，
-               第三張主名稱仍為「最短路線」，小字註明替代選擇。 */
+            /* 三張卡給三條不同的路（使用者明確要求）：
+               - 快速道路跟最佳／最短同一條時，改給另一條替代；
+               - 最佳跟最短同一條時，最短卡保留真正最短，最佳卡改給
+                 「最佳替代」：從 sane 候選（距離、時間都不超過原最佳
+                 1.3 倍）用 best 評分（pickModeCandidate "best"）挑跟
+                 最短、快速道路都不同的那條，小字註明
+                 「最短路線即最佳；此為替代」；真的找不到替代時，
+                 才保留「與最短相同／與最佳相同」。 */
             if (candidates.best) {
               var b0 = candidates.best;
-              var used = [b0];
               var sane = safeAll.filter(function (r) {
                 return r.distance <= b0.distance * 1.3 + 3000 &&
                        r.duration <= b0.duration * 1.3 + 900;
               });
-              var distinctFrom = function (r) {
-                return !used.some(function (u) { return sameRoute(u, r); });
+              var distinctFrom = function (list) {
+                return function (r) {
+                  return !list.some(function (u) {
+                    return u && sameRoute(u, r);
+                  });
+                };
               };
-              if (candidates.express && sameRoute(candidates.express, b0)) {
-                var altE = pickModeCandidate("express", sane.filter(distinctFrom));
+              if (candidates.express &&
+                  (sameRoute(candidates.express, b0) ||
+                   (candidates.shortest &&
+                    sameRoute(candidates.express, candidates.shortest) &&
+                    !sameRoute(candidates.shortest, b0)))) {
+                var altE = pickModeCandidate("express",
+                  sane.filter(distinctFrom([b0, candidates.shortest])));
                 if (altE) candidates.express = altE;
               }
-              if (candidates.express) used.push(candidates.express);
-              /* 最短路線保留真正最短的一條，即使與最佳/快速道路相同，
-                 只加小字註明，不換成較長的替代路線。 */
-              if (candidates.shortest) {
-                if (sameRoute(candidates.shortest, b0)) {
+              if (candidates.shortest &&
+                  sameRoute(candidates.shortest, b0)) {
+                var altB = pickModeCandidate("best",
+                  sane.filter(distinctFrom(
+                    [candidates.shortest, candidates.express])));
+                if (altB) {
+                  candidates.best = altB;
+                  candidates.bestNote = "最短路線即最佳；此為替代";
+                  candidates.shortestNote = "";
+                } else {
                   candidates.bestNote = "與最短相同";
                   candidates.shortestNote = "與最佳相同";
-                } else if (candidates.express &&
-                           sameRoute(candidates.shortest, candidates.express)) {
-                  candidates.shortestNote = "與快速道路相同";
                 }
+              } else if (candidates.shortest && candidates.express &&
+                         sameRoute(candidates.shortest, candidates.express)) {
+                candidates.shortestNote = "與快速道路相同";
               }
             }
             if (candidates.express) {
-              candidates.expressLabel =
-                expressLabelForRoute(candidates.express);
+              /* 快速道路卡名副其實：經過的快速道路（台61～88 等
+                 EXPRESS_REFS 編號）合計不到 5 公里時，副標明說
+                 此路段無可行駛快速道路，不讓人以為有走快速道路。 */
+              if (expressKm(candidates.express) < 5) {
+                candidates.expressNote = "此路段無可行駛快速道路";
+                candidates.expressLabel = candidates.expressNote;
+              } else {
+                candidates.expressNote = "";
+                candidates.expressLabel =
+                  expressLabelForRoute(candidates.express);
+              }
             }
             return candidates;
           }
@@ -7333,7 +7365,7 @@
                 subNote = cl.bestNote ||
                   (sameRoute(c.best, c.shortest) ? "與最短相同" : "");
               } else if (mode === "express") {
-                subNote = expressCorridorNote();
+                subNote = cl.expressNote || expressCorridorNote();
               } else if (mode === "shortest") {
                 subNote = cl.shortestNote || "";
               }
@@ -12349,7 +12381,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.15";
+        var APP_VERSION = "2026-12-14.16";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {

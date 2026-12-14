@@ -209,7 +209,7 @@
       fnApp(h, "sameRoute"),
       ";return { CITIES: CITIES, buildRingPlans: buildRingPlans," +
       " modePointSets: modePointSets, fetchSetsPool: fetchSetsPool," +
-      " buildCandidatesFromPools: buildCandidatesFromPools," +
+      " buildCandidatesFromPools: buildCandidatesFromPools, expressKm: expressKm," +
       " sameRoute: sameRoute, fmtDuration: fmtDuration };"
     ].join("\n");
     return (new Function(code))();
@@ -268,7 +268,13 @@
       out.push("  " + pair[1] + "：" + (route.distance / 1000).toFixed(1) + " 公里，" +
         app.fmtDuration(route.duration) + "，方向 " + (route.direction || "?") +
         "，經由 " + (route.viaLabel || "—") +
-        (c.fallback && c.fallback[pair[0]] ? "（退回其他模式安全路線）" : ""));
+        (c.fallback && c.fallback[pair[0]] ? "（退回其他模式安全路線）" : "") +
+        (pair[0] === "best" && c.bestNote ? "；最佳註記：" + c.bestNote : "") +
+        (pair[0] === "shortest" && c.shortestNote ? "；最短註記：" + c.shortestNote : "") +
+        (pair[0] === "express" ? "；快速道路合計 " +
+          (app.expressKm ? app.expressKm(route).toFixed(1) : "?") + " 公里" +
+          (c.expressNote ? "；副標：" + c.expressNote
+            : (c.expressLabel ? "；副標：" + c.expressLabel : "")) : ""));
       out.push("    編號：" + (refs.join(",") || "無"));
       out.push("    路名（≥1km路段）：" + (names.slice(0, 20).join("、") || "無") +
         (names.length > 20 ? "…（共" + names.length + "個）" : ""));
@@ -288,6 +294,7 @@
     out.push("  三卡：" + distinct + " 條不同路線（共 " + present.length + " 張卡" +
       (sameTxt.length ? "；" + sameTxt.join("、") : "") + "）" +
       (c.bestNote ? "；最佳註記：" + c.bestNote : "") +
+      (c.expressNote ? "；快速副標：" + c.expressNote : "") +
       (c.shortestNote ? "；最短註記：" + c.shortestNote : ""));
     return out;
   }
