@@ -850,7 +850,20 @@
         box-shadow: 0 10px 28px rgba(0,0,0,0.45);
       }
       #camBanner.interval { background: #4c1d95; border-color: #c4b5fd; }
-      #camBanner.overspeed { background: #b30d28; border-color: #fff; }
+      /* 依車速分級（2026-12-14.7）：遠且慢黃、接近速限橘、超速紅閃 */
+      #camBanner.level-low { background: #7a5c00; border-color: #ffd60a; }
+      #camBanner.level-mid { background: #9a3d00; border-color: #ffb020; }
+      #camBanner.overspeed { background: #b30d28; border-color: #fff;
+        animation: camOverFlash 0.9s ease-in-out infinite alternate; }
+      @keyframes camOverFlash {
+        from { background: #b30d28; } to { background: #e0113a; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #camBanner.overspeed { animation: none; }
+      }
+      #camBanner .cam-speed { font-weight: 900; }
+      #camBanner.overspeed .cam-speed { font-size: 1.55em; }
+      body.cam-overspeed #statSpeed { font-size: 1.45em; color: #ff5c73; }
       .cam-limit-badge {
         flex: none; width: 62px; height: 62px; border-radius: 50%;
         background: #fff; color: #111; border: 6px solid #d90429;
@@ -1948,7 +1961,7 @@
         </div>
 
         <h3>測速照相提醒</h3>
-        <p class="detail-text">內建警政署固定式測速照相資料共 1,908 筆（座標、速限、拍攝方向、地址），其中地址或方向標示「區間測速」者 51 筆。規劃路線後，地圖會標示沿線（路線 130 公尺內）且拍攝方向與行進方向相符的測速點並顯示全程支數：雙向都提醒，單向只提醒同向，方向不明保守提醒。騎乘中依車速約 15 秒前（市區約 300 公尺）語音播報「前方XXX公尺測速照相，速限XX」並顯示橫幅，約 8 秒前再提醒一次，超速時橫幅變紅警告；偏離路線時改用目前位置與行進方向比對前方測速點，照常提醒。區間測速以紫色標示，通過時進入區間模式，顯示平均速度與剩餘距離，平均超速會警告。提醒可在路線畫面或騎乘選單開關，預設開啟。資料以固定式為主、區間測速資料有限（區間只有一個座標點，起訖位置是從地址里程推估，畫面標「估計」；判不出長度的追蹤 3 公里後請依現場標誌），也可能有新增、移設或座標誤差，仍建議搭配神盾測速照相，並以現場標誌與速限為準。</p>
+        <p class="detail-text">測速資料：警政署固定式測速（2026-12-13取得，1,908支）。內建資料共 1,908 筆（座標、速限、拍攝方向、地址），其中地址或方向標示「區間測速」者 51 筆。規劃路線後，地圖會標示沿線（路線 130 公尺內）且拍攝方向與行進方向相符的測速點並顯示全程支數：雙向都提醒，單向只提醒同向，方向不明保守提醒。騎乘中依車速約 15 秒前（市區約 300 公尺）語音播報「前方XXX公尺測速照相，速限XX」並顯示橫幅，橫幅依車速分級（遠且慢黃色、接近速限橘色、超速紅色閃爍）；車速在速限減 10 以下只播一次，接近速限時約 8 秒前再提醒一次，超速立即語音警告並每 3 秒響警示音直到降回速限內；偏離路線時改用目前位置與行進方向比對前方測速點，照常提醒。區間測速以紫色標示，通過時進入區間模式，顯示平均速度與剩餘距離，平均超速會警告。提醒可在路線畫面或騎乘選單開關，預設開啟。資料以固定式為主、區間測速資料有限（區間只有一個座標點，起訖位置是從地址里程推估，畫面標「估計」；判不出長度的追蹤 3 公里後請依現場標誌），也可能有新增、移設或座標誤差，仍建議搭配神盾測速照相，並以現場標誌與速限為準。</p>
         <div class="chips-head">
           <span>常用城市快速填入</span>
           <div class="segmented" role="group" aria-label="城市填入目標">
@@ -5569,7 +5582,17 @@
         function hideCamBanner() {
           nav.camActiveId = null;
           nav.camBannerKey = "";
+          document.body.classList.remove("cam-overspeed");
           if (camBannerEl) camBannerEl.hidden = true;
+        }
+        /* 車速分級（2026-12-14.7）：over＝speed>limit（不加容許值）；
+           mid＝速限-10<speed<=limit，或已進入近距離門檻；
+           low＝遠於近距離且 speed<=limit-10；車速不明保守當 mid 提醒 */
+        function camSpeedLevel(speedKmh, limit, dist, nearD) {
+          if (speedKmh == null) return "mid";
+          if (speedKmh > limit) return "over";
+          if (speedKmh > limit - 10) return "mid";
+          return dist <= nearD ? "mid" : "low";
         }
         function renderCamSummary(route) {
           if (!camSummaryEl) return;
@@ -5585,7 +5608,7 @@
                 "騎乘中依車速約 15 秒前語音提醒（市區約 300 公尺）、約 8 秒前再提醒一次，超速變紅警告；" +
                 "區間測速會顯示平均速度。偏離路線時也照常比對前方測速。"
               : "，但<strong>測速提醒目前關閉</strong>（按下方「測速提醒」可開啟）。") +
-            "資料以固定式為主、區間測速資料有限，仍建議搭配神盾，並以現場標誌為準。";
+            "測速資料：警政署固定式測速（2026-12-13取得，1,908支），區間測速資料有限，仍建議搭配神盾，並以現場標誌為準。";
           camSummaryEl.hidden = false;
         }
 
@@ -5757,6 +5780,7 @@
             camBannerTitleEl.textContent = title;
             camBannerSubEl.textContent = sub;
             camBannerEl.className = "interval" + (over ? " overspeed" : "");
+            document.body.classList.toggle("cam-overspeed", !!over);
           }
           nav.camActiveId = null;
           camBannerEl.hidden = false;
@@ -5782,7 +5806,15 @@
             var cams = camerasAlongRoute(nav.route);
             for (var i = 0; i < cams.length; i++) {
               var d = cams[i].s - s;
-              if (d < -40) continue; /* 已通過 */
+              if (d < -40) {
+                /* 超速狀態通過測速點：播一聲提示音，平常不出聲 */
+                var pst = nav.camAnnounced[cams[i].id];
+                if (pst && pst.overActive && !pst.passedTone) {
+                  pst.passedTone = true; pst.overActive = false;
+                  if (nav.voice) playTone("cam");
+                }
+                continue;
+              } /* 已通過 */
               if (d > showD + 200) break; /* 只看前方一小段，省電節流 */
               /* 實際行進方向與拍攝方向明顯不符（例如騎反方向）就不提醒 */
               if (nav.heading != null && speedKmh != null && speedKmh > 20 &&
@@ -5798,23 +5830,36 @@
             return;
           }
           var over = speedKmh != null && speedKmh > cam.limit;
+          var level = camSpeedLevel(speedKmh, cam.limit, dist, D.near);
           var st = nav.camAnnounced[cam.id] ||
                    (nav.camAnnounced[cam.id] = {});
-          if (dist <= D.near) {
-            if (!st.near) {
-              st.near = true; st.far = true;
-              speak(cameraVoiceText(cam, dist, speedKmh, "near"), over,
-                    over ? VP.OVER : VP.CAM, over ? "over" : "cam");
-              if (over) st.over = true;
+          var nowMs = Date.now();
+          if (over && dist <= D.over) {
+            /* 超速：立即語音一次，之後每 3 秒短警示音，降回速限內停 */
+            if (!st.overActive) {
+              st.overActive = true; st.overToneAt = nowMs;
+              st.far = true; if (dist <= D.near) st.near = true;
+              speak("超速，速限" + cam.limit + "，請減速", true, VP.OVER, "over");
+            } else if (nowMs - (st.overToneAt || 0) >= 3000) {
+              st.overToneAt = nowMs;
+              if (nav.voice) playTone("over");
             }
-          } else if (!st.far && dist <= D.far) {
-            st.far = true;
-            speak(cameraVoiceText(cam, dist, speedKmh, "far"), false, VP.CAM, "cam");
-            if (over) st.over = true;
-          }
-          if (over && !st.over && dist <= D.over) {
-            st.over = true;
-            speak("超速，前方測速，速限" + cam.limit + "，請減速", true, VP.OVER, "over");
+          } else {
+            if (!over) st.overActive = false;
+            if (dist <= D.near) {
+              if (!st.near) {
+                st.near = true;
+                /* 語音分級純依車速：<=速限-10 near 不講（顏色近距離轉橘不影響） */
+                if (!(speedKmh != null && speedKmh <= cam.limit - 10) || !st.far) {
+                  speak(cameraVoiceText(cam, dist, speedKmh, "near"), over,
+                        over ? VP.OVER : VP.CAM, over ? "over" : "cam");
+                }
+                st.far = true;
+              }
+            } else if (!st.far && dist <= D.far) {
+              st.far = true;
+              speak(cameraVoiceText(cam, dist, speedKmh, "far"), false, VP.CAM, "cam");
+            }
           }
           /* 區間測速（估計模式）：通過資料座標點時進入區間 */
           var passD = Math.max(20, rideSpeedMs(speedKmh) * 1.5);
@@ -5833,17 +5878,19 @@
             : "前方 " + fmtDist(dist);
           var title = distText + (cam.interval ? "區間測速" : "測速照相");
           var sub = "速限 " + cam.limit + " km/h" +
-            (speedKmh != null ? "・目前 " + Math.round(speedKmh) + " km/h" : "") +
+            (speedKmh != null ? "・目前 <span class=\"cam-speed\">" +
+              Math.round(speedKmh) + " km/h</span>" : "") +
             (over ? "・超速！請減速" : cam.interval ? "・請保持速限內" : "") +
-            (cam.addr ? "・" + cam.addr : "");
-          var key = cam.id + "|" + title + "|" + sub + "|" + over;
+            (cam.addr ? "・" + escapeHtml(cam.addr) : "");
+          var key = cam.id + "|" + title + "|" + sub + "|" + level;
           if (key !== nav.camBannerKey) {
             nav.camBannerKey = key;
             camLimitBadgeEl.textContent = cam.limit;
             camBannerTitleEl.textContent = title;
-            camBannerSubEl.textContent = sub;
-            camBannerEl.className = (cam.interval ? "interval" : "") +
-                                    (over ? " overspeed" : "");
+            camBannerSubEl.innerHTML = sub;
+            camBannerEl.className = (cam.interval ? "interval " : "") +
+              (over ? "overspeed" : "level-" + level);
+            document.body.classList.toggle("cam-overspeed", !!over);
           }
           camBannerEl.hidden = false;
         }
@@ -11968,7 +12015,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.6";
+        var APP_VERSION = "2026-12-14.7";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
