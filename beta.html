@@ -7054,7 +7054,7 @@
             var cur = buildCandidatesFromPools(pools);
             ["best","express","shortest","excluded","poolCount","blockedNames",
              "fallback","blockedPreview","directionSummary","expressLabel",
-             "bestNote","shortestNote","expressNote"].forEach(function (k) { c[k] = cur[k]; });
+             "bestNote","shortestNote","expressNote","bestLabel"].forEach(function (k) { c[k] = cur[k]; });
             var now = [c.best, c.express, c.shortest].filter(function (r, i, a) {
               return r && a.indexOf(r) === i;
             });
@@ -7116,6 +7116,63 @@
           })();
           c._vhPromise = runRound(pending, 1);
           return c;
+        }
+        /* 兩條路線的路段重疊比例：把 b 的幾何每約 50 公尺取一點
+           放入約 100 公尺格網，a 每約 100 公尺取樣、加權該取樣段
+           長度，取樣點離 b 任一點 ≤40 公尺視為重疊路段；
+           回傳重疊長度佔 a 全長的比例（0~1）。替代路線用來避免
+           只是市區繞一圈、主線幾乎全同的假替代。 */
+        function routeOverlapRatio(a, b) {
+          if (!a || !b || !a.latlngs || !b.latlngs || !a.distance)
+            return 1;
+          var cell = 0.001, grid = {};
+          function key(lat, lng) {
+            return Math.floor(lat / cell) + "," + Math.floor(lng / cell);
+          }
+          function addPt(pt) {
+            var k = key(pt.lat, pt.lng);
+            (grid[k] = grid[k] || []).push(pt);
+          }
+          var i, segLen, n, t;
+          for (i = 1; i < b.latlngs.length; i++) {
+            segLen = haversineKm(b.latlngs[i - 1], b.latlngs[i]) * 1000;
+            n = Math.max(1, Math.ceil(segLen / 50));
+            for (t = 0; t < n; t++) {
+              addPt({ lat: b.latlngs[i - 1].lat +
+                        (b.latlngs[i].lat - b.latlngs[i - 1].lat) * t / n,
+                      lng: b.latlngs[i - 1].lng +
+                        (b.latlngs[i].lng - b.latlngs[i - 1].lng) * t / n });
+            }
+          }
+          if (b.latlngs.length) addPt(b.latlngs[b.latlngs.length - 1]);
+          var overlap = 0, total = 0;
+          for (i = 1; i < a.latlngs.length; i++) {
+            segLen = haversineKm(a.latlngs[i - 1], a.latlngs[i]) * 1000;
+            n = Math.max(1, Math.ceil(segLen / 100));
+            for (t = 0; t < n; t++) {
+              var pt = { lat: a.latlngs[i - 1].lat +
+                           (a.latlngs[i].lat - a.latlngs[i - 1].lat) *
+                           (t + 0.5) / n,
+                         lng: a.latlngs[i - 1].lng +
+                           (a.latlngs[i].lng - a.latlngs[i - 1].lng) *
+                           (t + 0.5) / n };
+              var w = segLen / n, hit = false;
+              for (var dLat = -1; dLat <= 1 && !hit; dLat++) {
+                for (var dLng = -1; dLng <= 1 && !hit; dLng++) {
+                  var pts = grid[key(pt.lat + dLat * cell,
+                                     pt.lng + dLng * cell)] || [];
+                  for (var q = 0; q < pts.length; q++) {
+                    if (haversineKm(pt, pts[q]) * 1000 <= 40) {
+                      hit = true; break;
+                    }
+                  }
+                }
+              }
+              total += w;
+              if (hit) overlap += w;
+            }
+          }
+          return total ? overlap / total : 1;
         }
         function buildCandidatesFromPools(pools) {
           var modes = ["best", "express", "shortest"];
@@ -7187,11 +7244,16 @@
             /* 三張卡給三條不同的路（使用者明確要求）：
                - 快速道路跟最佳／最短同一條時，改給另一條替代；
                - 最佳跟最短同一條時，最短卡保留真正最短，最佳卡改給
-                 「最佳替代」：從 sane 候選（距離、時間都不超過原最佳
-                 1.3 倍）用 best 評分（pickModeCandidate "best"）挑跟
-                 最短、快速道路都不同的那條，小字註明
-                 「最短路線即最佳；此為替代」；真的找不到替代時，
-                 才保留「與最短相同／與最佳相同」。 */
+                 「替代路線」（主標改名，小字「最短路線即最佳」）：
+                 從 sane 候選用 best 評分挑跟最短、快速道路都不同
+                 的那條，條件收緊為距離 ≤ 原最佳 1.15 倍、時間
+                 ≤ 1.2 倍、與最短路線路段重疊 < 70%
+                 （routeOverlapRatio 幾何取樣），避免市區繞一圈的
+                 假替代（如台北→宜蘭繞忠孝橋多 19 公里即被淘汰）；
+                 找不到符合條件的替代時不硬湊：最佳卡不給路線
+                 （只給快速＋最短兩張不同路線的卡），加註
+                 「無合理替代路線」，最短卡小字註明即最佳。 */
+            candidates.bestLabel = "最佳路線";
             if (candidates.best) {
               var b0 = candidates.best;
               var sane = safeAll.filter(function (r) {
@@ -7216,16 +7278,22 @@
               }
               if (candidates.shortest &&
                   sameRoute(candidates.shortest, b0)) {
-                var altB = pickModeCandidate("best",
-                  sane.filter(distinctFrom(
-                    [candidates.shortest, candidates.express])));
+                var altPool = safeAll.filter(function (r) {
+                  return r.distance <= b0.distance * 1.15 &&
+                         r.duration <= b0.duration * 1.2 &&
+                         routeOverlapRatio(r, candidates.shortest) < 0.7;
+                }).filter(distinctFrom(
+                    [candidates.shortest, candidates.express]));
+                var altB = pickModeCandidate("best", altPool);
+                candidates.bestLabel = "替代路線";
                 if (altB) {
                   candidates.best = altB;
-                  candidates.bestNote = "最短路線即最佳；此為替代";
+                  candidates.bestNote = "最短路線即最佳";
                   candidates.shortestNote = "";
                 } else {
-                  candidates.bestNote = "與最短相同";
-                  candidates.shortestNote = "與最佳相同";
+                  candidates.best = null;
+                  candidates.bestNote = "無合理替代路線";
+                  candidates.shortestNote = "最短路線即最佳";
                 }
               } else if (candidates.shortest && candidates.express &&
                          sameRoute(candidates.shortest, candidates.express)) {
@@ -7294,7 +7362,9 @@
         function routeModeLabel(mode) {
           mode = mode || nav.routeMode;
           if (mode === "express") return "快速道路路線";
-          return mode === "shortest" ? "最短路線" : "最佳路線";
+          if (mode === "shortest") return "最短路線";
+          return (nav.candidates && nav.candidates.bestLabel) ||
+                 "最佳路線";
         }
         function expressCorridorNote() {
           var s = nav.expressLabel || "";
@@ -7315,7 +7385,8 @@
         function renderRouteModeInfo() {
           routeModeExpressLabel.textContent = "快速道路路線";
           var cl = nav.candidates || {};
-          if (routeModeBestLabelEl) routeModeBestLabelEl.textContent = "最佳路線";
+          if (routeModeBestLabelEl) routeModeBestLabelEl.textContent =
+              cl.bestLabel || "最佳路線";
           if (routeModeShortestLabelEl) routeModeShortestLabelEl.textContent = "最短路線";
           var btns = { best: routeModeBestBtn, express: routeModeExpressBtn,
                        shortest: routeModeShortestBtn };
@@ -7374,7 +7445,8 @@
                 (subNote ? "\n" + subNote : "");
               btns[mode].disabled = false;
             } else {
-              infos[mode].textContent = "含禁行路段\n已擋下";
+              infos[mode].textContent = (mode === "best" && cl.bestNote)
+                ? cl.bestNote : "含禁行路段\n已擋下";
               btns[mode].disabled = true;
             }
           });
@@ -9379,7 +9451,7 @@
             }
             /* 目前選的模式被擋下時，自動切到第一個有安全路線的模式 */
             if (!candidates[nav.routeMode]) {
-              var order = ["best", "express", "shortest"];
+              var order = ["best", "shortest", "express"];
               for (var i = 0; i < order.length; i++) {
                 if (candidates[order[i]]) {
                   nav.routeMode = order[i];
@@ -12381,7 +12453,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.16";
+        var APP_VERSION = "2026-12-14.17";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {

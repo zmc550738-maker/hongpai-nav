@@ -204,7 +204,7 @@
       fnApp(h, "bearingDeg"), fnApp(h, "fetchWithTimeout"),
       sliceApp(h, "function roadLabel", "function parseOsrmRoute"),
       sliceApp(h, "function parseOsrmRoute", "function fetchAllCandidates"),
-      sliceApp(h, "function buildCandidatesFromPools", "function expressLabelForRoute"),
+      sliceApp(h, "function routeOverlapRatio", "function expressLabelForRoute"),
       sliceApp(h, "function expressLabelForRoute", "function expressLabelForPlan"),
       fnApp(h, "sameRoute"),
       ";return { CITIES: CITIES, buildRingPlans: buildRingPlans," +
@@ -251,10 +251,11 @@
       r.from.lat + "," + r.from.lng + " → " + r.to.lat + "," + r.to.lng +
       "）候選池 " + c.poolCount + " 條，掃描排除 " + c.excluded + " 條" +
       (c.blockedNames.length ? "（排除原因：" + c.blockedNames.join("、") + "）" : ""));
-    var cards = [["best", "最佳路線"], ["express", "快速道路路線"], ["shortest", "最短路線"]];
+    var cards = [["best", c.bestLabel || "最佳路線"], ["express", "快速道路路線"], ["shortest", "最短路線"]];
     cards.forEach(function (pair) {
       var route = c[pair[0]];
-      if (!route) { out.push("  " + pair[1] + "：無安全路線❌"); return; }
+      if (!route) { out.push("  " + pair[1] + "：" +
+        (pair[0] === "best" && c.bestNote ? c.bestNote : "無安全路線❌")); return; }
       var refs = Object.keys(route.refKm || {}).sort(function (a, b) {
         return route.refKm[b] - route.refKm[a];
       }).filter(function (k) { return route.refKm[k] >= 0.5; })
