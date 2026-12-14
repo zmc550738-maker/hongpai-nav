@@ -1980,13 +1980,13 @@
           <p class="detail-text" id="verdictDetail">規劃路線後顯示。</p>
           <div id="roadListArea"></div>
 
-              <p class="route-mode-note" id="routeModeNote" aria-live="polite">程式沿環島走廊順時針與逆時針兩方向都規劃再比較：<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、<strong>快速道路路線</strong>密集經由點鎖走廊、優先快速道路。所有候選逐段掃描路名：含國道本線／支線（國1甲、國2、國4、國6、國8、國10等）、雪山隧道、台76八卦山隧道或禁行機車高架、自行車道或大客車專用道一律排除，全部命中就擋下不給開始；國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。</p>
+              <p class="route-mode-note" id="routeModeNote" aria-live="polite">程式沿環島走廊順時針與逆時針兩方向都規劃再比較：<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、<strong>快速道路路線</strong>密集經由點鎖走廊、優先快速道路。所有候選逐段掃描路名：含國道本線／支線（國1甲、國2、國4、國6、國8、國10等）、雪山隧道、台76八卦山隧道段、快速道路接國道末端段或禁行機車高架、自行車道或大客車專用道一律排除，全部命中就擋下不給開始；國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。</p>
           <h3>轉彎步驟與限制說明</h3>
             <details class="steps-box" id="stepsBox" hidden>
               <summary id="stepsSummary">轉彎步驟</summary>
               <ol class="steps-list" id="stepsList"></ol>
             </details>
-            <p class="nav-limits"><strong>先講清楚限制：</strong>按開始後進入全螢幕騎乘畫面，表單與清單會收起，只留右下角「選單・結束」小按鈕可展開語音、跟隨、螢幕方向（橫式／直式）與結束導航；地圖自動跟隨目前位置、依速度縮放（市區放大、快速道路縮小看遠），開始時先拉近；右側「＋／－」可再拉近或拉遠（會記住，疊加在自動縮放上），按中間的「自動」回到預設；拖動地圖後按左下「◎ 回到目前位置」回到跟隨。位置保持在畫面下三分之一。按「橫式」不依賴系統方向：程式會直接把整個畫面強制旋轉 90 度（同時仍會嘗試全螢幕與鎖定橫向作為輔助），你只要把手機實體橫放、機身頂部朝左，看到的就是橫式全螢幕導航畫面，App 鎖定直式也一樣可用；按「直式」立即轉回。程式內導航是 iPhone 網頁程式，<strong>無法在背景、縮小或鎖屏時持續定位與語音播報</strong>，騎乘時請<strong>保持此畫面在前景、螢幕開啟</strong>並允許定位權限（建議插電）；開始時會啟用 Screen Wake Lock 螢幕常亮防止自動熄滅，回到前景會自動重新啟用並恢復定位追蹤與語音。切到其他 App、縮小或鎖屏期間定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續原路線、不需重新規劃；若頁面被系統回收，重新打開也會自動接續上次導航（按結束導航或抵達後會清除保存狀態）。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。<strong>沒有即時路況</strong>，預估時間不含塞車。路線由 OSRM 公開服務以汽車路網規劃：程式把全台紅牌合法走廊建成環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64），任一起訖縣市都沿順／逆時針兩方向規劃比較，最佳路線看時間、最短路線看距離、快速道路路線優先快速道路走廊；三種模式程式都會逐段掃描回傳路名（含國道所有支線、雪山隧道／蔣渭水、台76八卦山隧道、其他縣市禁行高架、快速道路接國道末端段；台北市區快速高架依 2012 年公告大型重機可走，不排除），任一命中就排除該候選，全部命中擋下不給開始並說明；開始前會顯示「已確認全程無國道」，國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。騎乘中程式每約 8 秒以目前 GPS 座標向 OSRM 查詢所在路名，若判定誤上國道／禁行路段，立即全螢幕紅色大字警告並語音重複「請立即駛離國道」，離開後自動解除並重新規劃合法路線；偵測失敗或無網路不誤報。但圖資仍可能有誤，<strong>開始前先在地圖上預覽整條路線、掃一遍路名</strong>，騎乘中以現場標誌為準。你輸入的地名會送到 Photon／OpenStreetMap 公開服務搜尋候選地點，起訖座標會送到 OSRM 公開服務規劃路線，騎乘中目前座標會定期送到 OSRM 查詢所在路名以偵測誤上國道；最近使用地點只存在這台裝置的瀏覽器裡，方便下次重選。偏離路線超過 50 公尺持續約 6 秒，程式會自動依目前選的模式（最佳／快速道路／最短）以目前位置重新規劃替代道路並語音提示；新路線同樣要通過禁行路段掃描，掃描不過會保留原路線並語音提醒回到原路線，重新規劃有冷卻時間不會頻繁觸發。</p>
+            <p class="nav-limits"><strong>先講清楚限制：</strong>按開始後進入全螢幕騎乘畫面，表單與清單會收起，只留右下角「選單・結束」小按鈕可展開語音、跟隨、螢幕方向（橫式／直式）與結束導航；地圖自動跟隨目前位置、依速度縮放（市區放大、快速道路縮小看遠），開始時先拉近；右側「＋／－」可再拉近或拉遠（會記住，疊加在自動縮放上），按中間的「自動」回到預設；拖動地圖後按左下「◎ 回到目前位置」回到跟隨。位置保持在畫面下三分之一。按「橫式」不依賴系統方向：程式會直接把整個畫面強制旋轉 90 度（同時仍會嘗試全螢幕與鎖定橫向作為輔助），你只要把手機實體橫放、機身頂部朝左，看到的就是橫式全螢幕導航畫面，App 鎖定直式也一樣可用；按「直式」立即轉回。程式內導航是 iPhone 網頁程式，<strong>無法在背景、縮小或鎖屏時持續定位與語音播報</strong>，騎乘時請<strong>保持此畫面在前景、螢幕開啟</strong>並允許定位權限（建議插電）；開始時會啟用 Screen Wake Lock 螢幕常亮防止自動熄滅，回到前景會自動重新啟用並恢復定位追蹤與語音。切到其他 App、縮小或鎖屏期間定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續原路線、不需重新規劃；若頁面被系統回收，重新打開也會自動接續上次導航（按結束導航或抵達後會清除保存狀態）。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。<strong>沒有即時路況</strong>，預估時間不含塞車。路線由 OSRM 公開服務以汽車路網規劃：程式把全台紅牌合法走廊建成環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64），任一起訖縣市都沿順／逆時針兩方向規劃比較，最佳路線看時間、最短路線看距離、快速道路路線優先快速道路走廊；三種模式程式都會逐段掃描回傳路名（含國道所有支線、雪山隧道／蔣渭水、台76八卦山隧道段、其他縣市禁行高架、快速道路接國道末端段（台65土城、台74霧峰、台78古坑、台82水上、台88五甲、環東南港、建國接國1、大中接國10）；台北市區快速高架依 2012 年公告、新北環河快速道路大型重機可走，不排除），任一命中就排除該候選，全部命中擋下不給開始並說明；開始前會顯示「已確認全程無國道」，國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。騎乘中程式每約 8 秒以目前 GPS 座標向 OSRM 查詢所在路名，若判定誤上國道／禁行路段，立即全螢幕紅色大字警告並語音重複「請立即駛離國道」，離開後自動解除並重新規劃合法路線；偵測失敗或無網路不誤報。但圖資仍可能有誤，<strong>開始前先在地圖上預覽整條路線、掃一遍路名</strong>，騎乘中以現場標誌為準。你輸入的地名會送到 Photon／OpenStreetMap 公開服務搜尋候選地點，起訖座標會送到 OSRM 公開服務規劃路線，騎乘中目前座標會定期送到 OSRM 查詢所在路名以偵測誤上國道；最近使用地點只存在這台裝置的瀏覽器裡，方便下次重選。偏離路線超過 50 公尺持續約 6 秒，程式會自動依目前選的模式（最佳／快速道路／最短）以目前位置重新規劃替代道路並語音提示；新路線同樣要通過禁行路段掃描，掃描不過會保留原路線並語音提醒回到原路線，重新規劃有冷卻時間不會頻繁觸發。</p>
         <div class="mode-diff" aria-label="導航方式說明" style="grid-template-columns:1fr">
           <div class="diff primary">
             <span class="diff-badge">導航方式</span><br />
@@ -1994,13 +1994,13 @@
           </div>
         </div>
           <h3>運作原理</h3>
-          <p class="detail-text">輸入起點和終點（像 Google 地圖一樣打地名、點選候選即可，不必先加縣市名；也可以用目前位置或貼上座標），程式只用查證過的環島合法走廊排路線——西部台61＋台82／台64／台78接駁、南部台17／台1、南迴台9草埔森永隧道、東部台11海岸與台9縱谷、蘇花改、北宜台9、北部台2／台64接回台61——任一起訖縣市都沿順／逆時針兩方向規劃比較，在這個頁面裡直接導航：按開始後地圖全螢幕、頂部大字轉彎指示、底部顯示剩餘距離與速度、語音播報轉彎，<strong>A 點到 B 點一次完成，中間不停站、不分段</strong>。路線可選三種、產生方式真正不同：<strong>最佳路線</strong>（兩方向比較、看時間）、<strong>快速道路路線</strong>（密集經由點鎖走廊、優先快速道路，走廊如台61快速／北宜＋蘇花改／南迴台9會以小字註明）、<strong>最短路線</strong>（兩方向比較、看距離，可走台1／台17等省道），三種都逐段通過禁行路段掃描（國道、雪隧、台76八卦山隧道、禁行高架、快速接國道末端段一律排除；南迴改與蘇花改紅牌可走並標示）；騎乘中偏離路線會依目前選的模式<strong>自動重新規劃替代道路</strong>，不用邊騎邊操作。本程式不提供 Google 地圖連結：Google 把經由點當停靠站，也沒有經過禁行路段掃描，可能把你帶上國道，所以已移除。真的無法確認安全時（同縣市短程、地點不在本島支援縣市、候選全含禁行路段），會明確顯示「無法確認安全」與原因，不給未檢查的路線。</p>
+          <p class="detail-text">輸入起點和終點（像 Google 地圖一樣打地名、點選候選即可，不必先加縣市名；也可以用目前位置或貼上座標），程式只用查證過的環島合法走廊排路線——西部台61＋台82／台64／台78接駁、南部台17／台1、南迴台9草埔森永隧道、東部台11海岸與台9縱谷、蘇花改、北宜台9、北部台2／台64接回台61——任一起訖縣市都沿順／逆時針兩方向規劃比較，在這個頁面裡直接導航：按開始後地圖全螢幕、頂部大字轉彎指示、底部顯示剩餘距離與速度、語音播報轉彎，<strong>A 點到 B 點一次完成，中間不停站、不分段</strong>。路線可選三種、產生方式真正不同：<strong>最佳路線</strong>（兩方向比較、看時間）、<strong>快速道路路線</strong>（密集經由點鎖走廊、優先快速道路，走廊如台61快速／北宜＋蘇花改／南迴台9會以小字註明）、<strong>最短路線</strong>（兩方向比較、看距離，可走台1／台17等省道），三種都逐段通過禁行路段掃描（國道、雪隧、台76八卦山隧道段、禁行高架、快速接國道末端段一律排除；南迴改與蘇花改紅牌可走並標示）；騎乘中偏離路線會依目前選的模式<strong>自動重新規劃替代道路</strong>，不用邊騎邊操作。本程式不提供 Google 地圖連結：Google 把經由點當停靠站，也沒有經過禁行路段掃描，可能把你帶上國道，所以已移除。真的無法確認安全時（同縣市短程、地點不在本島支援縣市、候選全含禁行路段），會明確顯示「無法確認安全」與原因，不給未檢查的路線。</p>
       <section class="card" id="whyCard" aria-label="運作原理">
         <h2>為什麼這樣排路線？</h2>
         <div class="setting-rows">
           <div class="setting-row">
             <span class="mark yes" aria-hidden="true">✓</span>
-            <span><b>程式內導航：OSRM 整段規劃＋即時定位</b><span class="why">把環島走廊的座標經由點（附行進方向角，避免吸附到對向車道）一次送給 OSRM 公開路由服務，取得整段路線幾何與轉彎步驟，在頁面地圖（Leaflet＋OpenStreetMap）畫出來。按開始後以瀏覽器定位持續追蹤，顯示目前位置、剩餘距離與下一個轉彎，並用語音播報，全程一次執行到終點。三種路線模式用<b>不同的經由點分別產生</b>，不是同一批候選換個挑法：<b>最佳路線</b>順／逆時針兩方向都用疏化走廊點加台1省道變體產生候選，以時間為主、距離與快速道路占比加權挑選；<b>快速道路路線</b>用密集走廊經由點強制沿走廊走，優先快速道路占比最高的一條（不繞荒謬大圈），走廊（台61快速／北宜＋蘇花改／南迴台9等）以小字註明；<b>最短路線</b>兩方向都用直達替代、疏化走廊點與台1省道錨點產生候選，挑距離最短的，可走台1／台17／台9丁等較短路段。三種模式各自逐段排除含國道、雪隧、台76八卦山隧道、其他縣市禁行高架、快速接國道末端段的候選（台北市區快速高架大型重機可走），兩方向距離與時間都顯示供比較；若某兩種模式結果相同會註明。偏離路線超過 50 公尺持續約 6 秒會<b>自動重新規劃</b>：依目前選的模式以目前位置重新產生替代道路，語音提示「已重新規劃路線」；掃描不過就保留原路線並提醒回到原路線，並有冷卻時間避免頻繁重規劃。OSRM 是汽車路網，所以仍靠走廊經由點鎖定合法路線，程式另外掃描回傳路名，發現國道或禁行機車高架就擋下。</span></span>
+            <span><b>程式內導航：OSRM 整段規劃＋即時定位</b><span class="why">把環島走廊的座標經由點（附行進方向角，避免吸附到對向車道）一次送給 OSRM 公開路由服務，取得整段路線幾何與轉彎步驟，在頁面地圖（Leaflet＋OpenStreetMap）畫出來。按開始後以瀏覽器定位持續追蹤，顯示目前位置、剩餘距離與下一個轉彎，並用語音播報，全程一次執行到終點。三種路線模式用<b>不同的經由點分別產生</b>，不是同一批候選換個挑法：<b>最佳路線</b>順／逆時針兩方向都用疏化走廊點加台1省道變體產生候選，以時間為主、距離與快速道路占比加權挑選；<b>快速道路路線</b>用密集走廊經由點強制沿走廊走，優先快速道路占比最高的一條（不繞荒謬大圈），走廊（台61快速／北宜＋蘇花改／南迴台9等）以小字註明；<b>最短路線</b>兩方向都用直達替代、疏化走廊點與台1省道錨點產生候選，挑距離最短的，可走台1／台17／台9丁等較短路段。三種模式各自逐段排除含國道、雪隧、台76八卦山隧道段、其他縣市禁行高架、快速接國道末端段的候選（台北市區快速高架與新北環河快速道路大型重機可走），兩方向距離與時間都顯示供比較；若某兩種模式結果相同會註明。偏離路線超過 50 公尺持續約 6 秒會<b>自動重新規劃</b>：依目前選的模式以目前位置重新產生替代道路，語音提示「已重新規劃路線」；掃描不過就保留原路線並提醒回到原路線，並有冷卻時間避免頻繁重規劃。OSRM 是汽車路網，所以仍靠走廊經由點鎖定合法路線，程式另外掃描回傳路名，發現國道或禁行機車高架就擋下。</span></span>
           </div>
           <div class="setting-row">
             <span class="mark yes" aria-hidden="true">✓</span>
@@ -2053,7 +2053,7 @@
           <li>
             <span class="num">6</span>
             <span><b>台76八卦山隧道禁行大型重機</b>
-              <span class="sub">它是快速道路但紅牌不能走。南投、彰化一帶的接駁段若被導向台76往南投方向，不要進隧道。</span></span>
+              <span class="sub">台76西段（林厝以西）紅牌可走，只有林厝交流道～中興系統交流道的八卦山隧道段禁行。往南投方向不要進隧道。</span></span>
           </li>
           <li>
             <span class="num">7</span>
@@ -4161,8 +4161,8 @@
            實測 OSRM 回傳：國道名如「福爾摩沙高速公路 ref=3」「高雄支線
            ref=10」「臺中環線 ref=4」「機場支線 ref=2」；ref 數字與省道
            重號（台3線 ref=3、台10線 ref=10），不能單看 ref，要看路名。
-           台76隧道段路名只是「東西向快速公路 芳苑草屯線 ref=76」，
-           無法只擋隧道段，規劃時整段台76排除（走廊不依賴台76）。
+           台76只擋林厝～中興系統（八卦山隧道段），以座標框禁行段
+           判定（見 FORBIDDEN_SEGMENTS），西段紅牌可走。
            國道3甲（台北聯絡線）紅牌可走：不擋下，但標示提醒。 */
         var BAD_ROAD_PATTERNS = [
           /* 國道本線與支線名稱 */
@@ -4226,10 +4226,12 @@
            南 24.98、西 121.48、東 121.63）。接國道的匝道（建國高架
            北端往國1、環東大道往南港系統／國3）仍由指示牌指向國道
            與國道 ref 規則擋下，大客車專用道也照樣擋。
-           環河快速名稱與新北環河快速道路重疊，新北段（板橋／中和／
-           永和）查無開放公告維持擋下：台北環河南北快速只到萬大路
-           （約緯度 25.026），故環河名稱用較緊的子框（南界 25.02）
-           區分，框外同名路段由 classifyForbiddenRoad 另行擋下。
+           環河快速名稱台北／新北重疊：台北環河南北快速只到萬大路
+           （約緯度 25.026），用較緊的子框（南界 25.02）；新北環河
+           快速道路依新北環快通行規定大型重機可走，另以其 OSM 幾何
+           範圍框放行（永和福和橋至三重，s25.01077 n25.07443
+           w121.48136 e121.51537）。框外同名路段由
+           classifyForbiddenRoad 另行擋下。
            水源／信義快速南端（新店環河路、萬芳交流道）緯度約
            24.98，南界略放寬到 24.975。 */
         var ALLOWED_ELEVATED = [
@@ -4253,8 +4255,81 @@
           { names: ["環河南北快速道路", "環河南北快速",
                     "環河快速道路", "環河快速",
                     "環河北路高架", "環河南路高架"],
-            s: 25.02, n: 25.13, w: 121.48, e: 121.63 }
+            s: 25.02, n: 25.13, w: 121.48, e: 121.63 },
+          /* 新北環河快速道路（新北環快通行規定大型重機可走，
+             範圍框取自 OSM 該路段幾何） */
+          { names: ["新北環河快速道路", "新北環河快速",
+                    "環河快速道路", "環河快速"],
+            s: 25.01077, n: 25.07443, w: 121.48136, e: 121.51537 }
         ];
+        /* 座標框禁行段（快速道路接國道末端段／隧道段）：依公路局
+           「大型重型機車開放及禁行路段」與高公局銜接點管制說明，
+           這些快速道路本線紅牌可走，只有下列末端段禁行。
+           範圍框取自 OSM 該路段主線幾何（交流道節點之間），
+           命中須同時符合該快速編號 ref 或路名關鍵字，避免誤擋
+           平行平面道路；規劃逐段掃描（路段幾何逐點）與騎乘中
+           nearest 判定共用，騎乘誤入同樣跳禁行警告。 */
+        var FORBIDDEN_SEGMENTS = [
+          { label: "台65線土城一交流道～土城交流道（接國道3號末端段，禁行大型重機）",
+            refs: ["65"], names: ["五股土城線", "台65"],
+            s: 24.96498, n: 24.98078, w: 121.43227, e: 121.43927 },
+          { label: "台74線大里二交流道～霧峰交流道（接國道3號末端段，禁行大型重機）",
+            refs: ["74"], names: ["快官霧峰線", "台74"],
+            s: 24.05500, n: 24.09552, w: 120.68220, e: 120.69257 },
+          { label: "台76線林厝交流道～中興系統交流道（八卦山隧道段，禁行大型重機）",
+            refs: ["76"], names: ["芳苑草屯線", "八卦山隧道", "台76"],
+            s: 23.94130, n: 23.95951, w: 120.60000, e: 120.65353 },
+          { label: "台78線古坑交流道～古坑系統交流道（接國道3號末端段，禁行大型重機）",
+            refs: ["78"], names: ["台西古坑線", "台78"],
+            s: 23.66517, n: 23.67107, w: 120.54000, e: 120.57019 },
+          { label: "台82線嘉義交流道～水上系統交流道（接國道3號末端段，禁行大型重機）",
+            refs: ["82"], names: ["東石嘉義線", "台82"],
+            s: 23.43059, n: 23.43355, w: 120.45650, e: 120.46513 },
+          { label: "台88線五甲系統交流道～鳳山交流道（接國道1號末端段，禁行大型重機）",
+            refs: ["88"], names: ["高雄潮州線", "台88"],
+            s: 22.59078, n: 22.59698, w: 120.34247, e: 120.35250 },
+          { label: "環東大道經貿一路出口～南港連絡道（接國道3號末端段，禁行大型重機）",
+            refs: [], names: ["環東大道", "環東高架"],
+            s: 25.05227, n: 25.06357, w: 121.61350, e: 121.62420 },
+          { label: "建國高架民權東路出口～國道1號（接國道末端段，禁行大型重機）",
+            refs: [], names: ["建國快速道路", "建國高架", "圓山交流道"],
+            s: 25.06739, n: 25.07401, w: 121.52867, e: 121.54230 },
+          { label: "大中快速道路接國道10號段（禁行大型重機）",
+            refs: [], names: ["高雄都會區快速道路", "大中高架", "大中路高架"],
+            s: 22.67861, n: 22.68621, w: 120.31100, e: 120.32000 }
+        ];
+        function forbiddenSegmentHit(name, refParts, pos) {
+          if (!pos) return null;
+          var positions = Array.isArray(pos) ? pos : [pos];
+          var nameN = normalizeRoadText(name);
+          for (var i = 0; i < FORBIDDEN_SEGMENTS.length; i++) {
+            var seg = FORBIDDEN_SEGMENTS[i];
+            var match = seg.refs.some(function (r) {
+              return refParts.indexOf(r) !== -1;
+            }) || seg.names.some(function (n) {
+              return nameN.indexOf(n) !== -1;
+            });
+            if (!match) continue;
+            for (var j = 0; j < positions.length; j++) {
+              var q = positions[j];
+              if (q && q.lat >= seg.s && q.lat <= seg.n &&
+                  q.lng >= seg.w && q.lng <= seg.e) return seg;
+            }
+          }
+          return null;
+        }
+        /* 路段幾何逐點（依累計距離切出該 step 的座標點），
+           讓長路段穿越座標框禁行段時掃描抓得到，不只看起點 */
+        function stepGeometryPoints(latlngs, cum, startM, endM) {
+          if (!latlngs || !cum) return null;
+          var out = [];
+          for (var i = 0; i < latlngs.length; i++) {
+            if (cum[i] >= startM - 30 && cum[i] <= endM + 30) {
+              out.push(latlngs[i]);
+            }
+          }
+          return out.length ? out : null;
+        }
         function allowedElevated(name, pos) {
           if (!pos || pos.lat == null || pos.lng == null) return null;
           var nameN = normalizeRoadText(name);
@@ -4292,10 +4367,10 @@
             return { blocked: label, guo3jia: guo3jia,
                      kind: kind || "freeway" };
           }
-          /* 台76整段排除（八卦山隧道禁行大型重機） */
-          if (refParts.indexOf("76") !== -1) {
-            return hit("台76線（八卦山隧道禁行大型重機，整段排除）");
-          }
+          /* 座標框禁行段（接國道末端段／八卦山隧道段）：台76 只擋
+             林厝～中興系統段，西段照常可走，不再整條排除 */
+          var segHit = forbiddenSegmentHit(name, refParts, pos);
+          if (segHit) return hit(segHit.label);
           var i, p;
           for (i = 0; i < BAD_ROAD_PATTERNS.length; i++) {
             p = BAD_ROAD_PATTERNS[i];
@@ -4311,16 +4386,17 @@
           if (/freeway|nationalhighway|motorway/i.test(nameN)) return hit(name);
           if (/bicycle|cycleway/i.test(nameN)) return hit(name, "bike");
           if (/busway/i.test(nameN)) return hit(name, "bus");
+          var posOne = Array.isArray(pos) ? pos[0] : pos;
           if (/高架/.test(nameStrip.text) && !refParts.length &&
-              !allowedElevated(name, pos)) {
+              !allowedElevated(name, posOne)) {
             return hit(name + "（市區高架路段，禁行機車）");
           }
           /* 環河快速名稱台北／新北重疊：台北段在白名單框內放行，
-             框外（新北環河快速道路，查無開放公告）維持擋下；
-             無座標時無法確認是台北段，寧可多擋 */
+             台北段與新北段都在白名單框內放行，框外同名維持擋下；
+             無座標時無法確認是開放段，寧可多擋 */
           if (/環河快速|環河高架/.test(nameStrip.text) &&
-              !allowedElevated(name, pos)) {
-            return hit(name + "（環河快速非台北公告開放段，禁行機車）");
+              !allowedElevated(name, posOne)) {
+            return hit(name + "（環河快速非公告開放段，禁行機車）");
           }
           /* 支線／環線／聯絡線＋國道 ref 組合（名稱未列在清單的新支線也擋） */
           var hasFreewayRef = refParts.some(function (r) {
@@ -4673,7 +4749,7 @@
           var nameN = normalizeRoadText(name);
           if (!nameN) return { state: "unknown", label: "" };
           if (nameN.indexOf("芳苑草屯線") !== -1) {
-            if (pos && pos.lng >= 120.58) {
+            if (pos && pos.lng >= 120.60) {
               return { state: "forbidden", label: "台76線八卦山隧道段",
                        roadType: "expressway" };
             }
@@ -4727,12 +4803,13 @@
            OSRM 汽車設定檔把 highway=motorway／motorway_link 標成
            intersections[].classes 含 "motorway"。台灣國道在圖資上都是
            motorway；紅牌可走的快速公路若也被標成 motorway，只放行
-           白名單編號（台76除外）與國3甲；沒有路名也沒有編號的匝道，
+           白名單編號與國3甲（台76西段可走、隧道段由座標框擋）；
+           沒有路名也沒有編號的匝道，
            前後相鄰路段有白名單快速公路、且相鄰路段都不是禁行路段才放行。
            無法判定一律擋下（寧可多擋，不可漏擋）。 */
         var MOTORWAY_OK_REFS = { "61": 1, "62": 1, "63": 1, "64": 1, "65": 1,
                                  "66": 1, "68": 1, "72": 1, "74": 1, "78": 1,
-                                 "82": 1, "84": 1, "86": 1, "88": 1,
+                                 "76": 1, "82": 1, "84": 1, "86": 1, "88": 1,
                                  "3甲": 1, "國3甲": 1, "國道3甲": 1 };
         function stepClasses(s) {
           var out = [];
@@ -4778,7 +4855,7 @@
         function motorwayBlock(steps, i) {
           var st = steps[i];
           if (!stepIsMotorway(st)) return null;
-          if (hasOkMotorwayRef(st)) return null;
+          if (hasOkMotorwayRef(st) && !stepNameForbidden(st).blocked) return null;
           if (stepNameForbidden(st).guo3jia) return null;
           if (allowedElevated(st.name, stepPos(st)) &&
               !stepNameForbidden(st).blocked) return null;
@@ -6197,7 +6274,8 @@
               if (s.distance > 0) {
                 var cls = classifyForbiddenRoad(
                   st.name, st.ref, st.destinations, st.exits, st.type,
-                  stepPos(st));
+                  stepGeometryPoints(latlngs, cum, st.cum,
+                                     st.cum + s.distance) || stepPos(st));
                 if (cls.blocked) {
                   var label = cls.blocked + "（" + fmtDist(s.distance) + "）";
                   if (bad.indexOf(label) === -1) bad.push(label);
@@ -7128,7 +7206,7 @@
               "正在沿環島走廊<strong>順時針與逆時針兩方向</strong>分別規劃三種路線：" +
               "<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、" +
               "<strong>快速道路路線</strong>優先快速道路走廊。" +
-              "含國道本線／支線、雪山隧道、台76八卦山隧道或禁行機車高架的候選一律排除；" +
+              "含國道本線／支線、雪山隧道、台76八卦山隧道段、快速接國道末端段或禁行機車高架的候選一律排除；" +
               "南迴改與蘇花改紅牌可走，會標示在路線資訊。";
             return;
           }
@@ -7189,7 +7267,7 @@
             "<strong>快速道路路線</strong>" +
             (expressCorridorNote() ? "（" + escapeHtml(expressCorridorNote()) + "）" : "") +
             "優先快速道路走廊。三種都逐段通過禁行路段掃描" +
-            "（國道本線／支線、雪山隧道／蔣渭水、台76八卦山隧道、" +
+            "（國道本線／支線、雪山隧道／蔣渭水、台76八卦山隧道段、" +
             "其他縣市禁行高架、快速道路接國道末端段皆排除；" +
             "國道3甲可走會標示）。";
           if (c.fallback && c.fallback.best) {
@@ -7270,7 +7348,8 @@
             if (!(st.distance > 0)) return;
             var cls = classifyForbiddenRoad(
               st.name, st.ref, st.destinations, st.exits, st.type,
-              stepPos(st));
+              stepGeometryPoints(route.latlngs, route.cum, st.cum || 0,
+                                 (st.cum || 0) + st.distance) || stepPos(st));
             if (cls.blocked) {
               var label = cls.blocked + "（" + fmtDist(st.distance) + "）";
               if (bad.indexOf(label) === -1) bad.push(label);
@@ -8947,7 +9026,7 @@
         function safeConfirmHtml(route) {
           var html = "<strong>✅ 已確認全程無國道</strong>：逐段掃描 " +
             (route.scannedSteps || route.steps.length) +
-            " 個路段的路名與指示牌，未含國道本線／支線、雪山隧道、台76八卦山隧道" +
+            " 個路段的路名與指示牌，未含國道本線／支線、雪山隧道、台76八卦山隧道段、快速接國道末端段" +
             "或禁行機車高架。";
           if (route.note3jia > 0) {
             html += "含約 " + fmtDist(route.note3jia) +
@@ -11506,7 +11585,7 @@
             localList.innerHTML =
               "<h3>市區路線檢查方式</h3>" +
               '<span class="check-line"><span class="ck">規劃：</span>起訖直接規劃，最多比較 4 條候選。</span>' +
-              '<span class="check-line"><span class="avoid-label">排除：</span>國道1／2／3／4／5／6／8／10號、雪山隧道、台76八卦山隧道、市區禁行機車高架與快速道路。</span>' +
+              '<span class="check-line"><span class="avoid-label">排除：</span>國道1／2／3／4／5／6／8／10號、雪山隧道、台76八卦山隧道段、快速道路接國道末端段與市區禁行機車高架。</span>' +
               '<span class="check-line caution">市區快速道路的禁行標示不一定都在圖資裡，出發前仍請預覽整條路線，現場看到「禁行機車」或國道標誌就不要上去。</span>';
             roadListArea.appendChild(localList);
             modeArea.hidden = false;
@@ -11564,7 +11643,7 @@
             '<span class="road-chips">' + wholeChips + "</span>" +
             '<span class="check-line"><span class="ck">走廊道路：</span>以上走廊道路開放紅牌大型重機行駛；實際路線是否含國道，以下方程式內路線逐段掃描結果為準。</span>' +
             '<span class="check-line"><span class="avoid-label">已避開：</span>' + wholeCheck.avoided.join("、") + "。</span>" +
-            '<span class="check-line caution">程式內導航順／逆時針兩方向都規劃，三種模式分別用疏化走廊點、密集走廊點、省道錨點產生候選，並逐條掃描 OSRM 回傳路名與道路類別（motorway），含國道、雪隧、台76八卦山隧道或禁行高架就排除該候選。' +
+            '<span class="check-line caution">程式內導航順／逆時針兩方向都規劃，三種模式分別用疏化走廊點、密集走廊點、省道錨點產生候選，並逐條掃描 OSRM 回傳路名與道路類別（motorway），含國道、雪隧、台76八卦山隧道段、快速接國道末端段或禁行高架就排除該候選。' +
               wholeCheck.caution + "</span>";
           roadListArea.appendChild(roadList);
           modeArea.hidden = false;
@@ -12168,7 +12247,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.11";
+        var APP_VERSION = "2026-12-14.12";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
