@@ -7031,7 +7031,7 @@
               .catch(function () { return []; });
           })).then(function (pools) {
             nav.planStage = "道路等級複查";
-            return vhVerifyCandidates(pools);
+            return vhVerifyCandidates(pools, onlyMode);
           });
         }
         /* 道路等級複查：挑出三種模式的路線後，逐條送 Valhalla 複查；
@@ -7042,8 +7042,8 @@
         /* 背景複查：先回傳已通過路名掃描的候選（可立即開始），
            複查在背景跑；完成後更新 candidates 與徽章，抓到禁行就
            標記該路線、重挑模式；騎乘中抓到則由呼叫端全螢幕警告。 */
-        function vhVerifyCandidates(pools) {
-          var c = buildCandidatesFromPools(pools);
+        function vhVerifyCandidates(pools, onlyMode) {
+          var c = buildCandidatesFromPools(pools, onlyMode);
           c._pools = pools;
           var chosen = [c.best, c.express, c.shortest].filter(function (r, i, a) {
             return r && a.indexOf(r) === i;
@@ -7051,7 +7051,7 @@
           chosen.forEach(vhPrepare);
           var pending = chosen.filter(function (r) { return !r._vh; });
           function finalize(round) {
-            var cur = buildCandidatesFromPools(pools);
+            var cur = buildCandidatesFromPools(pools, onlyMode);
             ["best","express","shortest","excluded","poolCount","blockedNames",
              "fallback","blockedPreview","directionSummary","expressLabel",
              "bestNote","shortestNote","expressNote","bestLabel"].forEach(function (k) { c[k] = cur[k]; });
@@ -7174,7 +7174,7 @@
           }
           return total ? overlap / total : 1;
         }
-        function buildCandidatesFromPools(pools) {
+        function buildCandidatesFromPools(pools, onlyMode) {
           var modes = ["best", "express", "shortest"];
           {
             var candidates = {
@@ -7254,7 +7254,13 @@
                  （只給快速＋最短兩張不同路線的卡），加註
                  「無合理替代路線」，最短卡小字註明即最佳。 */
             candidates.bestLabel = "最佳路線";
-            if (candidates.best) {
+            candidates.bestNote = "";
+            candidates.shortestNote = "";
+            /* 騎乘中重新規劃（onlyMode）：只產生目前模式的候選，
+               最佳與最短從同一批挑、通常同一條；此時跳過
+               「替代路線／best 設成 null」邏輯，維持原本的最佳，
+               否則目前模式是 best 時會誤報新路線含禁行路段。 */
+            if (candidates.best && !onlyMode) {
               var b0 = candidates.best;
               var sane = safeAll.filter(function (r) {
                 return r.distance <= b0.distance * 1.3 + 3000 &&
@@ -7626,6 +7632,10 @@
             fallback: c.fallback || {},
             corridor: c.corridor || nav.corridor,
             expressLabel: c.expressLabel || nav.expressLabel,
+            bestLabel: c.bestLabel || "最佳路線",
+            bestNote: c.bestNote || "",
+            shortestNote: c.shortestNote || "",
+            expressNote: c.expressNote || "",
             directionSummary: c.directionSummary || []
           };
         }
@@ -7647,6 +7657,10 @@
             fallback: data.fallback || {},
             corridor: data.corridor || "ring",
             expressLabel: data.expressLabel || "",
+            bestLabel: data.bestLabel || "最佳路線",
+            bestNote: data.bestNote || "",
+            shortestNote: data.shortestNote || "",
+            expressNote: data.expressNote || "",
             directionSummary: data.directionSummary || [],
             blockedPreview: null
           };
@@ -11635,12 +11649,28 @@
           fetchAllCandidates([{ plan: replanPlan, points: points }], nav.routeMode).then(function (picked) {
             pickedRef = picked;
             if (!picked[nav.routeMode]) {
-              replanFailed("<strong>✕ 重新規劃的替代路線含禁行路段，不要跟隨：</strong>" +
-                picked.blockedNames.map(escapeHtml).join("、") +
-                "，已擋下，保留原路線。請回到原路線，或先靠邊停車確認自己不在國道或禁行高架上；若已誤入，靠右由最近交流道駛離。",
-                "新路線含禁行路段，請回到原路線",
-                picked.blockedNames);
-              return;
+              /* 保險：目前模式沒有路線、但其他模式有安全路線時，
+                 改用那條，不要誤報禁行；只有所有模式都沒有安全
+                 路線、且 blockedNames 非空，才顯示含禁行警告。 */
+              var altModes = ["best", "shortest", "express"];
+              var altMode = null;
+              for (var ami = 0; ami < altModes.length; ami++) {
+                if (picked[altModes[ami]]) { altMode = altModes[ami]; break; }
+              }
+              if (altMode) {
+                nav.routeMode = altMode;
+              } else if (picked.blockedNames && picked.blockedNames.length) {
+                replanFailed("<strong>✕ 重新規劃的替代路線含禁行路段，不要跟隨：</strong>" +
+                  picked.blockedNames.map(escapeHtml).join("、") +
+                  "，已擋下，保留原路線。請回到原路線，或先靠邊停車確認自己不在國道或禁行高架上；若已誤入，靠右由最近交流道駛離。",
+                  "新路線含禁行路段，請回到原路線",
+                  picked.blockedNames);
+                return;
+              } else {
+                replanFailed("<strong>自動重新規劃失敗</strong>（沒有可用的安全路線），保留原路線。請回到原路線，或停車確認網路後按「手動重新規劃路線」。",
+                  "重新規劃失敗，請回到原路線");
+                return;
+              }
             }
             nav.replanBusy = false;
             navReplanBtn.disabled = false;
@@ -12453,7 +12483,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.17";
+        var APP_VERSION = "2026-12-14.18";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
