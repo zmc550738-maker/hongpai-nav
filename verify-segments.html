@@ -28,10 +28,17 @@
   <div id="status">尚未開始</div>
   <div id="out"></div>
   <textarea id="txt" readonly></textarea>
+  <p class="note">結果請用「複製結果」原文貼上，不要手打或改寫。</p>
 </main>
 <script>
 (function () {
-  var OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+  var OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
+                  "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+  /* ?only=台78,台82 只查指定禁行框；?notest=1 不跑測試路線 */
+  var QS = new URLSearchParams(location.search);
+  var ONLY = (QS.get("only") || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+  var NOTEST = QS.get("notest") === "1";
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   var OSRM = "https://router.project-osrm.org/route/v1/driving/";
   /* 每個禁行框「合法那一側」的邊界交流道（出口匝道必須在框外） */
   var LEGAL_EDGE = {
@@ -47,7 +54,14 @@
     { kind: "legal", name: "竹田→鳳山（台88 鳳山以東，可走）", a: [22.5845, 120.5200], b: [22.6270, 120.3580] },
     { kind: "legal", name: "台西→古坑（台78 到古坑下，可走）", a: [23.7000, 120.2000], b: [23.6450, 120.5600] },
     { kind: "forbidden", name: "鹿港→草屯（會經八卦山隧道，應命中）", a: [24.0568, 120.4352], b: [23.9740, 120.6800] },
-    { kind: "forbidden", name: "大里→霧峰（台74 末端，可能命中）", a: [24.0999, 120.6779], b: [24.0610, 120.7000] }
+    { kind: "forbidden", name: "大里→霧峰（台74 末端，可能命中）", a: [24.0999, 120.6779], b: [24.0610, 120.7000] },
+    { kind: "legal", name: "大直→南港經貿（環東到經貿一路下，可走）", a: [25.0800, 121.5450], b: [25.0600, 121.6170] },
+    { kind: "legal", name: "信義路→民權東路（建國高架北上到民權下，可走）", a: [25.0330, 121.5370], b: [25.0625, 121.5400] },
+    { kind: "legal", name: "鼎山→高鐵左營站（大中高架到翠華/大中路下，可走）", a: [22.6650, 120.3400], b: [22.6870, 120.3070] },
+    { kind: "legal", name: "斗六→古坑（台78 古坑下，可走）", a: [23.7100, 120.5400], b: [23.6460, 120.5600] },
+    { kind: "forbidden", name: "南港經貿→汐止（環東接南港聯絡道，可能命中）", a: [25.0600, 121.6100], b: [25.0700, 121.6600] },
+    { kind: "forbidden", name: "民權東路→五股（建國高架接國1，可能命中）", a: [25.0620, 121.5370], b: [25.0700, 121.4500] },
+    { kind: "forbidden", name: "台74 草湖段起點→霧峰系統（起點在台74主線上，應命中）", a: [24.0800, 120.6845], b: [24.0250, 120.6700] }
   ];
   var out = document.getElementById("out"), statusEl = document.getElementById("status"), txt = document.getElementById("txt");
   var lines = [];
@@ -66,14 +80,20 @@
       return { v: v, segs: segs };
     });
   }
+  /* 每台伺服器輪流試，整輪失敗就等 10 秒、20 秒再來（Overpass 被限流時回 429/504） */
   function overpass(q) {
-    var i = 0;
+    var round = 0, i = 0, errs = [];
     function tryNext() {
-      if (i >= OVERPASS.length) return Promise.reject(new Error("Overpass 都連不上"));
+      if (i >= OVERPASS.length) {
+        round++; i = 0;
+        if (round >= 3) return Promise.reject(new Error("Overpass 都連不上（" + errs.slice(-4).join("、") + "）"));
+        statusEl.textContent += "（伺服器忙，等 " + (round * 10) + " 秒重試）";
+        return sleep(round * 10000).then(tryNext);
+      }
       var url = OVERPASS[i++];
       return fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q) })
         .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-        .catch(function () { return new Promise(function (res) { setTimeout(res, 1500); }).then(tryNext); });
+        .catch(function (e) { errs.push(url.split("/")[2] + ":" + (e.message || "失敗")); return sleep(1500).then(tryNext); });
     }
     return tryNext();
   }
@@ -103,7 +123,7 @@
         });
         if (near) res.linkHits.push({ id: w.id, name: (w.tags && (w.tags.name || w.tags.destination || w.tags.ref)) || "(無名匝道)", pts: hitPts.length });
       });
-      res.edgeJ = edgeJ;
+      res.edgeJ = edgeJ; res.edgeLinks = links.filter(function (w) { var g = w.geometry || []; return edgeJ.some(function (x) { return g.some(function (p) { return Math.abs(p.lat - x.lat) < 0.004 && Math.abs(p.lon - x.lng) < 0.004; }); }); });
       return res;
     });
   }
@@ -144,10 +164,11 @@
     out.innerHTML = ""; lines = [];
     statusEl.textContent = "讀取目前版本的禁行框…";
     loadSegments().then(function (d) {
-      log("禁行框檢查 網站版本 " + d.v + "，共 " + d.segs.length + " 個禁行框");
+      log("禁行框檢查 v5 網站版本 " + d.v + "，共 " + d.segs.length + " 個禁行框");
       var chain = Promise.resolve();
       d.segs.forEach(function (seg, i) {
-        chain = chain.then(function () {
+        if (ONLY.length && !ONLY.some(function (k) { return seg.label.indexOf(k) !== -1; })) return;
+        chain = chain.then(function () { return i ? sleep(6000) : null; }).then(function () {
           statusEl.textContent = "查 OSM：" + (i + 1) + "／" + d.segs.length;
           return checkSegment(seg).then(function (r) {
             var edgeTxt = r.edgeJ.length ? r.edgeJ.map(function (x) {
@@ -157,7 +178,7 @@
             var bad = r.edgeJ.some(function (x) { return x.inside; }) || r.linkHits.length;
             /* 建議新框：把離合法邊界交流道最近的那條邊，移到所有邊界節點外側再留 70 公尺緩衝 */
             var sug = null;
-            if (bad && r.edgeJ.length) {
+            if (bad && r.edgeJ.some(function (x) { return x.inside; })) {
               var B = { s: seg.s, n: seg.n, w: seg.w, e: seg.e };
               var dLat = 0.00065, dLng = 0.0007;
               var cx = r.edgeJ.reduce(function (a, x) { return a + x.lat; }, 0) / r.edgeJ.length;
@@ -171,21 +192,25 @@
               if (side === "w") B.w = Math.max.apply(null, r.edgeJ.map(function (x) { return x.lng; })) + dLng;
               var stillIn = r.juncs.filter(function (x) { return inBox({ lat: x.lat, lng: x.lng }, B); })
                 .map(function (x) { return x.name + "(" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) + ")"; });
+              var rampIn = (r.edgeLinks || []).filter(function (w) { return (w.geometry || []).some(function (p) { return inBox({ lat: p.lat, lng: p.lon }, B); }); })
+                .map(function (w) { return "way " + w.id; });
               sug = "建議新框（移動 " + side + " 邊）s,n,w,e = " + [B.s, B.n, B.w, B.e].map(function (v) { return v.toFixed(5); }).join(", ") +
                     (B.s < B.n && B.w < B.e ? "" : "【框已縮成無效，需人工處理】") +
-                    "；新框內仍有的交流道：" + (stillIn.join("、") || "無");
+                    "；新框內仍有的交流道：" + (stillIn.join("、") || "無") +
+                    "；邊界匝道仍在新框內：" + (rampIn.join("、") || "無✅");
             }
             card("<b>" + esc(r.label) + "</b><br>框：" + r.box.join(", ") +
                  "<br>合法邊界交流道：" + esc(edgeTxt) +
                  "<br><span class=\"" + (r.linkHits.length ? "bad" : "ok") + "\">邊界匝道落入框內：" + esc(linkTxt) + "</span>" +
                  (sug ? "<br><span class=\"warn\">" + esc(sug) + "</span>" : ""));
             log("\n■ " + r.label + "\n  框 s,n,w,e = " + r.box.join(", ") + "\n  合法邊界交流道：" + edgeTxt +
-                "\n  邊界匝道落入框內：" + linkTxt + (bad ? "\n  → 需要調整" + (sug ? "\n  " + sug : "") : "\n  → OK") +
+                "\n  邊界匝道落入框內：" + linkTxt + (bad ? (r.edgeJ.some(function (x) { return x.inside; }) ? "\n  → 需要調整" + (sug ? "\n  " + sug : "") :
+                       "\n  → ⚠️ 邊界節點都在框外，只有匝道在框內：需人工判斷是合法出口匝道，還是進入禁行段的匝道（看測試路線）") : "\n  → OK") +
                 "\n  附近交流道節點：" + r.juncs.map(function (x) { return x.name + "(" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) + ")" + (x.inside ? "[框內]" : ""); }).join("、"));
           }, function (e) { log("\n■ " + seg.label + "\n  OSM 查詢失敗：" + e.message); });
         });
       });
-      TESTS.forEach(function (t, i) {
+      (NOTEST ? [] : TESTS).forEach(function (t, i) {
         chain = chain.then(function () {
           statusEl.textContent = "跑測試路線：" + (i + 1) + "／" + TESTS.length;
           return runTest(t, d.segs).then(function (r) {
