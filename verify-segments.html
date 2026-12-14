@@ -155,12 +155,33 @@
             }).join("；") : "OSM 查不到名為「" + r.edge + "」的交流道節點⚠️";
             var linkTxt = r.linkHits.length ? r.linkHits.map(function (w) { return w.name + "（way " + w.id + "，" + w.pts + " 點在框內）"; }).join("；") : "無";
             var bad = r.edgeJ.some(function (x) { return x.inside; }) || r.linkHits.length;
+            /* 建議新框：把離合法邊界交流道最近的那條邊，移到所有邊界節點外側再留 70 公尺緩衝 */
+            var sug = null;
+            if (bad && r.edgeJ.length) {
+              var B = { s: seg.s, n: seg.n, w: seg.w, e: seg.e };
+              var dLat = 0.00065, dLng = 0.0007;
+              var cx = r.edgeJ.reduce(function (a, x) { return a + x.lat; }, 0) / r.edgeJ.length;
+              var cy = r.edgeJ.reduce(function (a, x) { return a + x.lng; }, 0) / r.edgeJ.length;
+              var dist = { n: Math.abs(B.n - cx) / (B.n - B.s), s: Math.abs(cx - B.s) / (B.n - B.s),
+                           e: Math.abs(B.e - cy) / (B.e - B.w), w: Math.abs(cy - B.w) / (B.e - B.w) };
+              var side = Object.keys(dist).sort(function (p, q) { return dist[p] - dist[q]; })[0];
+              if (side === "n") B.n = Math.min.apply(null, r.edgeJ.map(function (x) { return x.lat; })) - dLat;
+              if (side === "s") B.s = Math.max.apply(null, r.edgeJ.map(function (x) { return x.lat; })) + dLat;
+              if (side === "e") B.e = Math.min.apply(null, r.edgeJ.map(function (x) { return x.lng; })) - dLng;
+              if (side === "w") B.w = Math.max.apply(null, r.edgeJ.map(function (x) { return x.lng; })) + dLng;
+              var stillIn = r.juncs.filter(function (x) { return inBox({ lat: x.lat, lng: x.lng }, B); })
+                .map(function (x) { return x.name + "(" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) + ")"; });
+              sug = "建議新框（移動 " + side + " 邊）s,n,w,e = " + [B.s, B.n, B.w, B.e].map(function (v) { return v.toFixed(5); }).join(", ") +
+                    (B.s < B.n && B.w < B.e ? "" : "【框已縮成無效，需人工處理】") +
+                    "；新框內仍有的交流道：" + (stillIn.join("、") || "無");
+            }
             card("<b>" + esc(r.label) + "</b><br>框：" + r.box.join(", ") +
                  "<br>合法邊界交流道：" + esc(edgeTxt) +
-                 "<br><span class=\"" + (r.linkHits.length ? "bad" : "ok") + "\">邊界匝道落入框內：" + esc(linkTxt) + "</span>");
+                 "<br><span class=\"" + (r.linkHits.length ? "bad" : "ok") + "\">邊界匝道落入框內：" + esc(linkTxt) + "</span>" +
+                 (sug ? "<br><span class=\"warn\">" + esc(sug) + "</span>" : ""));
             log("\n■ " + r.label + "\n  框 s,n,w,e = " + r.box.join(", ") + "\n  合法邊界交流道：" + edgeTxt +
-                "\n  邊界匝道落入框內：" + linkTxt + (bad ? "\n  → 需要調整" : "\n  → OK") +
-                "\n  附近交流道節點：" + r.juncs.map(function (x) { return x.name + (x.inside ? "[框內]" : ""); }).join("、"));
+                "\n  邊界匝道落入框內：" + linkTxt + (bad ? "\n  → 需要調整" + (sug ? "\n  " + sug : "") : "\n  → OK") +
+                "\n  附近交流道節點：" + r.juncs.map(function (x) { return x.name + "(" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) + ")" + (x.inside ? "[框內]" : ""); }).join("、"));
           }, function (e) { log("\n■ " + seg.label + "\n  OSM 查詢失敗：" + e.message); });
         });
       });
