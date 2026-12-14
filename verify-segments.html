@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>禁行框檢查</title>
+<style>
+  body { margin: 0; font: 16px/1.55 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; background: #0e1319; color: #eef4f9; }
+  header { background: #b30d28; padding: 18px 16px; }
+  h1 { margin: 0 0 6px; font-size: 24px; }
+  header p { margin: 0; font-size: 15px; }
+  main { padding: 14px 14px 60px; max-width: 760px; margin: auto; }
+  button { font: inherit; min-height: 48px; padding: 0 18px; border-radius: 12px; border: 0; background: #eef4f9; color: #0e1319; font-weight: 700; margin: 6px 6px 6px 0; }
+  #status { margin: 10px 0; color: #a9bfd1; }
+  .seg { background: #18212b; border: 1px solid #546d84; border-radius: 12px; padding: 10px 12px; margin-top: 10px; font-size: 14px; }
+  .seg b { font-size: 16px; }
+  .ok { color: #7fe0a8; } .bad { color: #ff7085; } .warn { color: #ffc861; }
+  textarea { width: 100%; min-height: 220px; font-size: 13px; background: #18212b; color: #eef4f9; border: 1px solid #546d84; border-radius: 10px; padding: 8px; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<header>
+  <h1>禁行框檢查（排查用）</h1>
+  <p>讀取網站目前版本的禁行框，向 OpenStreetMap 查交流道與匝道實際座標，再用路線服務跑測試路線。約 1～2 分鐘，跑完按「複製結果」貼給 Claude。</p>
+</header>
+<main>
+  <button id="run">開始檢查</button><button id="copy">複製結果</button>
+  <div id="status">尚未開始</div>
+  <div id="out"></div>
+  <textarea id="txt" readonly></textarea>
+</main>
+<script>
+(function () {
+  var OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+  var OSRM = "https://router.project-osrm.org/route/v1/driving/";
+  /* 每個禁行框「合法那一側」的邊界交流道（出口匝道必須在框外） */
+  var LEGAL_EDGE = {
+    "台65": "土城一", "台74": "大里二", "台76": "林厝", "台78": "古坑",
+    "台82": "嘉義", "台88": "鳳山", "環東": "經貿", "建國": "民權", "大中": "翠華"
+  };
+  /* 測試路線：legal 必須不碰框；forbidden 預期會碰框 */
+  var TESTS = [
+    { kind: "legal", name: "鹿港→員林（台76 西段，可走）", a: [24.0568, 120.4352], b: [23.9586, 120.5741] },
+    { kind: "legal", name: "五股→土城市區（台65 到土城一下，可走）", a: [25.0829, 121.4376], b: [24.9727, 121.4440] },
+    { kind: "legal", name: "彰化→大里（台74 到大里二下，可走）", a: [24.0810, 120.5385], b: [24.0999, 120.6779] },
+    { kind: "legal", name: "朴子→嘉義市（台82 西段，可走）", a: [23.4650, 120.2470], b: [23.4800, 120.4490] },
+    { kind: "legal", name: "竹田→鳳山（台88 鳳山以東，可走）", a: [22.5845, 120.5200], b: [22.6270, 120.3580] },
+    { kind: "legal", name: "台西→古坑（台78 到古坑下，可走）", a: [23.7000, 120.2000], b: [23.6450, 120.5600] },
+    { kind: "forbidden", name: "鹿港→草屯（會經八卦山隧道，應命中）", a: [24.0568, 120.4352], b: [23.9740, 120.6800] },
+    { kind: "forbidden", name: "大里→霧峰（台74 末端，可能命中）", a: [24.0999, 120.6779], b: [24.0610, 120.7000] }
+  ];
+  var out = document.getElementById("out"), statusEl = document.getElementById("status"), txt = document.getElementById("txt");
+  var lines = [];
+  function log(s) { lines.push(s); txt.value = lines.join("\n"); }
+  function card(html) { var d = document.createElement("div"); d.className = "seg"; d.innerHTML = html; out.appendChild(d); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function inBox(p, b) { return p.lat >= b.s && p.lat <= b.n && p.lng >= b.w && p.lng <= b.e; }
+  function keyOf(label) { for (var k in LEGAL_EDGE) if (label.indexOf(k) !== -1) return k; return null; }
+
+  function loadSegments() {
+    return fetch("index.html?x=" + Date.now()).then(function (r) { return r.text(); }).then(function (h) {
+      var v = (h.match(/var APP_VERSION = "([^"]+)"/) || [])[1];
+      var m = h.match(/var FORBIDDEN_SEGMENTS = (\[[\s\S]*?\]);/);
+      if (!m) throw new Error("找不到 FORBIDDEN_SEGMENTS");
+      var segs = (new Function("return " + m[1]))();
+      return { v: v, segs: segs };
+    });
+  }
+  function overpass(q) {
+    var i = 0;
+    function tryNext() {
+      if (i >= OVERPASS.length) return Promise.reject(new Error("Overpass 都連不上"));
+      var url = OVERPASS[i++];
+      return fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q) })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .catch(function () { return new Promise(function (res) { setTimeout(res, 1500); }).then(tryNext); });
+    }
+    return tryNext();
+  }
+  function checkSegment(seg) {
+    var pad = 0.03;
+    var bb = (seg.s - pad) + "," + (seg.w - pad) + "," + (seg.n + pad) + "," + (seg.e + pad);
+    var q = "[out:json][timeout:60];(node[\"highway\"=\"motorway_junction\"](" + bb + ");" +
+            "way[\"highway\"~\"^(motorway|trunk)_link$\"](" + bb + "););out geom;";
+    return overpass(q).then(function (j) {
+      var key = keyOf(seg.label) || "";
+      var edgeName = LEGAL_EDGE[key] || "";
+      var juncs = j.elements.filter(function (e) { return e.type === "node"; });
+      var links = j.elements.filter(function (e) { return e.type === "way"; });
+      var res = { label: seg.label, box: [seg.s, seg.n, seg.w, seg.e], edge: edgeName, juncs: [], linkHits: [] };
+      juncs.forEach(function (n) {
+        var nm = (n.tags && (n.tags.name || n.tags.ref)) || "(無名)";
+        res.juncs.push({ id: n.id, name: nm, lat: n.lat, lng: n.lon, inside: inBox({ lat: n.lat, lng: n.lon }, seg) });
+      });
+      /* 合法邊界交流道附近的匝道：任何一點落在框內就標出 */
+      var edgeJ = res.juncs.filter(function (x) { return edgeName && x.name.indexOf(edgeName) !== -1; });
+      links.forEach(function (w) {
+        var g = w.geometry || [];
+        var hitPts = g.filter(function (p) { return inBox({ lat: p.lat, lng: p.lon }, seg); });
+        if (!hitPts.length) return;
+        var near = edgeJ.some(function (x) {
+          return g.some(function (p) { return Math.abs(p.lat - x.lat) < 0.004 && Math.abs(p.lon - x.lng) < 0.004; });
+        });
+        if (near) res.linkHits.push({ id: w.id, name: (w.tags && (w.tags.name || w.tags.destination || w.tags.ref)) || "(無名匝道)", pts: hitPts.length });
+      });
+      res.edgeJ = edgeJ;
+      return res;
+    });
+  }
+  function decode6(str) {
+    var out = [], idx = 0, lat = 0, lng = 0;
+    while (idx < str.length) {
+      var b, sh = 0, r = 0;
+      do { b = str.charCodeAt(idx++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32);
+      lat += (r & 1) ? ~(r >> 1) : (r >> 1); sh = 0; r = 0;
+      do { b = str.charCodeAt(idx++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32);
+      lng += (r & 1) ? ~(r >> 1) : (r >> 1);
+      out.push({ lat: lat / 1e6, lng: lng / 1e6 });
+    }
+    return out;
+  }
+  function runTest(t, segs) {
+    var url = OSRM + t.a[1] + "," + t.a[0] + ";" + t.b[1] + "," + t.b[0] + "?overview=false&steps=true&geometries=polyline6";
+    return fetch(url).then(function (r) { return r.json(); }).then(function (j) {
+      var hits = [], refs = {};
+      j.routes[0].legs.forEach(function (leg) {
+        leg.steps.forEach(function (s) {
+          var rp = String(s.ref || "").split(";").map(function (x) { return x.trim(); });
+          rp.forEach(function (x) { if (x) refs[x] = 1; });
+          var pts = decode6(s.geometry);
+          segs.forEach(function (seg) {
+            var m = seg.refs.some(function (r) { return rp.indexOf(r) !== -1; }) ||
+                    seg.names.some(function (n) { return String(s.name || "").indexOf(n) !== -1; });
+            if (m && pts.some(function (p) { return inBox(p, seg); })) {
+              hits.push(seg.label.split("（")[0] + "（step：" + (s.name || s.ref || "") + "）");
+            }
+          });
+        });
+      });
+      return { t: t, km: (j.routes[0].distance / 1000).toFixed(1), hits: hits, refs: Object.keys(refs).join(",") };
+    });
+  }
+  document.getElementById("run").addEventListener("click", function () {
+    out.innerHTML = ""; lines = [];
+    statusEl.textContent = "讀取目前版本的禁行框…";
+    loadSegments().then(function (d) {
+      log("禁行框檢查 網站版本 " + d.v + "，共 " + d.segs.length + " 個禁行框");
+      var chain = Promise.resolve();
+      d.segs.forEach(function (seg, i) {
+        chain = chain.then(function () {
+          statusEl.textContent = "查 OSM：" + (i + 1) + "／" + d.segs.length;
+          return checkSegment(seg).then(function (r) {
+            var edgeTxt = r.edgeJ.length ? r.edgeJ.map(function (x) {
+              return x.name + "（node " + x.id + "，" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) + "）" + (x.inside ? "【在框內❌】" : "【框外✅】");
+            }).join("；") : "OSM 查不到名為「" + r.edge + "」的交流道節點⚠️";
+            var linkTxt = r.linkHits.length ? r.linkHits.map(function (w) { return w.name + "（way " + w.id + "，" + w.pts + " 點在框內）"; }).join("；") : "無";
+            var bad = r.edgeJ.some(function (x) { return x.inside; }) || r.linkHits.length;
+            card("<b>" + esc(r.label) + "</b><br>框：" + r.box.join(", ") +
+                 "<br>合法邊界交流道：" + esc(edgeTxt) +
+                 "<br><span class=\"" + (r.linkHits.length ? "bad" : "ok") + "\">邊界匝道落入框內：" + esc(linkTxt) + "</span>");
+            log("\n■ " + r.label + "\n  框 s,n,w,e = " + r.box.join(", ") + "\n  合法邊界交流道：" + edgeTxt +
+                "\n  邊界匝道落入框內：" + linkTxt + (bad ? "\n  → 需要調整" : "\n  → OK") +
+                "\n  附近交流道節點：" + r.juncs.map(function (x) { return x.name + (x.inside ? "[框內]" : ""); }).join("、"));
+          }, function (e) { log("\n■ " + seg.label + "\n  OSM 查詢失敗：" + e.message); });
+        });
+      });
+      TESTS.forEach(function (t, i) {
+        chain = chain.then(function () {
+          statusEl.textContent = "跑測試路線：" + (i + 1) + "／" + TESTS.length;
+          return runTest(t, d.segs).then(function (r) {
+            var pass = t.kind === "legal" ? !r.hits.length : null;
+            var cls = t.kind === "legal" ? (pass ? "ok" : "bad") : (r.hits.length ? "ok" : "warn");
+            card("<b>" + esc(t.name) + "</b><br>" + r.km + " 公里，經過編號：" + esc(r.refs || "無") +
+                 "<br><span class=\"" + cls + "\">命中禁行框：" + esc(r.hits.join("；") || "無") + "</span>");
+            log("\n▲ " + t.name + "（" + r.km + " 公里，編號 " + (r.refs || "無") + "）\n  命中禁行框：" + (r.hits.join("；") || "無") +
+                (t.kind === "legal" ? (pass ? "\n  → OK（合法路線沒被擋）" : "\n  → ❌ 合法路線被擋") :
+                 (r.hits.length ? "\n  → OK（禁行段有擋）" : "\n  → ⚠️ 沒命中（路線服務可能沒走該段，需人工看）")));
+          }, function (e) { log("\n▲ " + t.name + "：路線服務失敗 " + e.message); });
+        });
+      });
+      return chain.then(function () { statusEl.textContent = "完成，請按「複製結果」貼給 Claude"; });
+    }).catch(function (e) { statusEl.textContent = "失敗：" + e.message; log("失敗：" + e.message); });
+  });
+  document.getElementById("copy").addEventListener("click", function () {
+    var b = this;
+    if (navigator.clipboard) navigator.clipboard.writeText(txt.value).then(function () { b.textContent = "已複製"; }, function () { txt.select(); });
+    else txt.select();
+  });
+})();
+</script>
+</body>
+</html>
