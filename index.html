@@ -5320,20 +5320,31 @@
           if (/高架(道)?下|陸橋下|橋下|陸橋前|高架橋前|陸橋南路/.test(addr)) return false;
           return /高架|陸橋|橋上|匝道/.test(addr);
         }
-        /* 路線 step 是否立體（高架／陸橋／快速道路／匝道／快速
-           編號／白名單高架範圍內且路名相符） */
-        function routeStepElevated(st, pos) {
-          if (!st) return false;
+        /* 路線 step 層級三態（2026-12-14.6）：
+           "elevated" 確定立體：路名含高架／陸橋、上下匝道、
+           或白名單高架範圍內且路名相符（大中高架等）。
+           "unknown" 層級不明：只有快速編號 ref（61／68…）或
+           路名含快速公路／快速道路——台61 等快速公路有大量
+           平面段（新竹西濱路有紅綠燈路口），不能當成立體，
+           否則平面測速會被立體配對誤殺漏報；層級不明時
+           平面與立體測速都照常列入，保守提醒。
+           "ground" 確定平面：其餘一般道路。 */
+        function routeStepLevel(st, pos) {
+          if (!st) return "unknown";
           var name = st.name || "";
-          if (/高架|陸橋|快速公路|快速道路/.test(name)) return true;
-          if (st.type === "on ramp" || st.type === "off ramp") return true;
+          if (/高架|陸橋/.test(name)) return "elevated";
+          if (st.type === "on ramp" || st.type === "off ramp") return "elevated";
+          if (typeof allowedElevated === "function" &&
+              allowedElevated(name, pos)) return "elevated";
+          if (/快速公路|快速道路/.test(name)) return "unknown";
           var refs = (st.ref || "").split(";");
           for (var i = 0; i < refs.length; i++) {
-            if (CAM_EXPRESS_REFS[refs[i].trim()]) return true;
+            if (CAM_EXPRESS_REFS[refs[i].trim()]) return "unknown";
           }
-          if (typeof allowedElevated === "function" &&
-              allowedElevated(name, pos)) return true;
-          return false;
+          return "ground";
+        }
+        function routeStepElevated(st, pos) {
+          return routeStepLevel(st, pos) === "elevated";
         }
         /* 測速地址是否指同一條編號道路（台XX線）或同路名：
            快速道路上的測速地址常只寫「台61線…」不含高架字樣，
@@ -5351,11 +5362,19 @@
           if (/^(台|臺)[0-9]/.test(name) && addr.indexOf(name) !== -1) return true;
           return false;
         }
+        /* 路名比對正規化：去掉「一段／二段／…段」與「路口」，
+           step「西濱路四段」才對得上地址「西濱路、海埔路口」；
+           地址寫「中山路五段」也對得上 step「中山路」。 */
+        function normalizeCamRoadText(t) {
+          return (t || "").replace(/[一二三四五六七八九十0-9]+段/g, "")
+                          .replace(/路口/g, "");
+        }
         function cameraAddrMatchesStep(addr, st) {
           if (!addr || !st) return false;
           if (cameraAddrRefMatchesStep(addr, st)) return true;
-          var name = (st.name || "").trim();
-          if (name.length >= 3 && addr.indexOf(name) !== -1) return true;
+          var name = normalizeCamRoadText((st.name || "").trim());
+          if (name.length >= 3 &&
+              normalizeCamRoadText(addr).indexOf(name) !== -1) return true;
           return false;
         }
         /* 立體配對：立體測速只在路線走立體時列入；路線走立體時，
@@ -5365,8 +5384,11 @@
         function cameraLevelOk(addr, st, pos) {
           if (!st) return true; /* 無 step 資訊保守列入 */
           var camElev = cameraElevatedAddr(addr);
-          var routeElev = routeStepElevated(st, pos);
-          if (camElev && !routeElev) {
+          var level = routeStepLevel(st, pos);
+          /* 層級不明（只有快速編號／快速公路名稱）：平面與
+             立體測速都照常列入，保守提醒，避免平面段漏報 */
+          if (level === "unknown") return true;
+          if (camElev && level !== "elevated") {
             /* 同編號道路連續段（台1丁線新光陸橋）或同路名
                只有「橋上」字樣（雅潭路橋上）才例外；地址含
                地面路名當地標的匝道口／高架測速不例外 */
@@ -5375,7 +5397,7 @@
                 cameraAddrMatchesStep(addr, st)) return true;
             return false;
           }
-          if (routeElev && !camElev) {
+          if (level === "elevated" && !camElev) {
             if (cameraAddrMatchesStep(addr, st)) return true;
             if (/橋/.test(addr || "") && !/橋下|橋前/.test(addr)) return true;
             return false;
@@ -11946,7 +11968,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.5";
+        var APP_VERSION = "2026-12-14.6";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
