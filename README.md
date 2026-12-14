@@ -6,7 +6,7 @@ GitHub Pages 分支：`claude/project-thread-2nsyip`（不是 main）。
 
 ## 測速資料更新步驟
 
-目前資料：警政署固定式測速（2026-12-13取得，1,908支），來源檔 `NPA_TD1.csv`（無資料日期欄位，以取得日標示）。
+目前資料：警政署固定式測速，下載日期2026-12-13，1,908支，來源檔 `NPA_TD1.csv`（無資料日期欄位，以實際下載日標示）。
 
 1. 取得新版警政署固定式測速照相開放資料 CSV，欄位需含：`CityName, RegionName, Address, DeptNm, BranchNm, Longitude, Latitude, direct, limit`（第二列為中文欄名，略過）。
 2. 逐筆轉成 `index.html` 內 `CAMERAS` 陣列格式：
@@ -15,5 +15,5 @@ GitHub Pages 分支：`claude/project-thread-2nsyip`（不是 main）。
    - 區間旗標：地址或方向含「區間測速」為 `1`，其餘 `0`。
    - 地址字串需保留「國道X號」開頭寫法，程式以此排除國道測速（國3甲保留）；「高架／陸橋／橋上／匝道」字樣用於橋上／橋下分辨，不要改寫掉。
 3. 檢查：筆數、經緯度在台灣範圍、速限合理（25–110）、座標小數位數（≤3 位誤差可達約 100 公尺，盡量以地址重新定位）。
-4. 換入 `index.html` 的 `CAMERAS`，並更新兩處資料日期標示（說明頁「測速照相提醒」段落、規劃結果 `renderCamSummary`）：「測速資料：警政署固定式測速（YYYY-MM-DD取得，N支）」。
+4. 換入 `index.html` 的 `CAMERAS`，並更新兩處資料日期標示（說明頁「測速照相提醒」段落、規劃結果 `renderCamSummary`）：「測速資料：警政署固定式測速，下載日期YYYY-MM-DD，N支」（每次更新改成實際下載日期）。
 5. 驗證：`node --check` 主腳本；模擬測速提醒（沿線列入、方向、橋上／橋下、國道排除、車速分級）；版本號 +1、`version.json` 同步、`beta.html` 複製相同後推送。
