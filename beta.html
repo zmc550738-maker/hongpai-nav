@@ -5517,7 +5517,7 @@
 
 
         /* ===== 個人資料包（單一匯入，只存手機 IndexedDB）=====
-           外層 hongpai-personal-bundle v1/v2，內含 cameras（測速）／
+           外層 hongpai-personal-bundle v1/v2/v3，內含 cameras（測速）／
            roads（導航王重機道路檔 v3/v4）／aux（導航王輔助資料）
            三子項，各自驗 type 與版本；缺或錯只略過該項並在
            狀態列註明未載入，其餘照常載入。整包存 IndexedDB，
@@ -5534,9 +5534,9 @@
         }
         function validatePersonalBundle(data) {
           if (!data || data.type !== "hongpai-personal-bundle" ||
-              (data.version !== 1 && data.version !== 2)) {
+              (data.version !== 1 && data.version !== 2 && data.version !== 3)) {
             return { ok: false,
-              error: "檔案格式不對（需要 hongpai-personal-bundle v1/v2）" };
+              error: "檔案格式不對（需要 hongpai-personal-bundle v1/v2/v3）" };
           }
           var out = { ok: true, date: bundleDateStr(data),
                       cameras: null, roads: null, aux: null,
@@ -5560,7 +5560,8 @@
               ? "禁行" + m.roads.banned + "+" + m.roads.stacked + "段"
               : "禁行未載入") +
             "｜" + (m.aux ? "出入口" + m.aux.entries : "出入口未載入") +
-            "｜" + (m.aux ? "窄巷" + m.aux.narrow : "窄巷未載入");
+            "｜" + (m.aux ? "窄巷" + m.aux.narrow : "窄巷未載入") +
+            (m.sections ? "｜區間" + m.sections + "段" : "");
           if (m.missing && m.missing.length) {
             text += "（未載入：" + m.missing.join("、") + "）";
           }
@@ -5574,7 +5575,8 @@
         function applyPersonalBundle(v) {
           if (v.cameras) {
             applyCameraData(v.cameras.cameras,
-              { date: v.date, count: v.cameras.cameras.length });
+              { date: v.date, count: v.cameras.cameras.length },
+              v.cameras.sections);
           } else {
             applyCameraData(BUILTIN_CAMERAS, null);
           }
@@ -5583,6 +5585,8 @@
           personalBundleMeta = {
             date: v.date,
             cameras: v.cameras ? v.cameras.cameras.length : null,
+            sections: v.cameras && v.cameras.sections
+              ? v.cameras.sections.length : 0,
             roads: v.roads ? { banned: v.roads.banned.length,
                                stacked: v.roads.bannedStacked.length }
                            : null,
@@ -6898,7 +6902,26 @@
               return { ok: false, error: "第 " + (i + 1) + " 筆格式不對" };
             }
           }
-          return { ok: true, cameras: list };
+          var sections = [];
+          if (data.sections != null) {
+            if (!Array.isArray(data.sections) || data.sections.length > 5000) {
+              return { ok: false, error: "sections 格式不對" };
+            }
+            for (var j = 0; j < data.sections.length; j++) {
+              var e = data.sections[j];
+              if (!Array.isArray(e) || e.length !== 6 ||
+                  typeof e[0] !== "number" || !(e[0] >= -90 && e[0] <= 90) ||
+                  typeof e[1] !== "number" || !(e[1] >= -180 && e[1] <= 180) ||
+                  typeof e[2] !== "number" || !(e[2] >= -90 && e[2] <= 90) ||
+                  typeof e[3] !== "number" || !(e[3] >= -180 && e[3] <= 180) ||
+                  typeof e[4] !== "number" || !(e[4] > 0 && e[4] <= 200) ||
+                  typeof e[5] !== "number" || !(e[5] >= 0 && e[5] < 360)) {
+                return { ok: false, error: "sections 第 " + (j + 1) + " 筆格式不對" };
+              }
+            }
+            sections = data.sections;
+          }
+          return { ok: true, cameras: list, sections: sections };
         }
         function camDataSourceText() {
           if (personalCamMeta) {
@@ -6907,8 +6930,10 @@
           }
           return "警政署固定式測速，下載日期2026-12-13，1,908支";
         }
-        function applyCameraData(cameras, meta) {
+        var PERSONAL_SECTIONS = [];
+        function applyCameraData(cameras, meta, sections) {
           CAMERAS = cameras;
+          PERSONAL_SECTIONS = Array.isArray(sections) ? sections : [];
           personalCamMeta = meta;
           camDataVersion++;
           camGrid = null;
@@ -6937,6 +6962,7 @@
             var v = validatePersonalCameras(saved);
             if (v.ok) {
               CAMERAS = v.cameras;
+              PERSONAL_SECTIONS = v.sections || [];
               personalCamMeta = { date: saved.importedDate || "",
                 count: v.cameras.length };
               camDataVersion++;
@@ -6951,7 +6977,7 @@
           if (!btn || !file || btn._wired) return;
           btn._wired = true;
           /* 還原已匯入狀態的說明文字 */
-          if (personalCamMeta) applyCameraData(CAMERAS, personalCamMeta);
+          if (personalCamMeta) applyCameraData(CAMERAS, personalCamMeta, PERSONAL_SECTIONS);
           btn.addEventListener("click", function () { file.click(); });
           file.addEventListener("change", function () {
             var f = file.files && file.files[0];
@@ -6970,13 +6996,14 @@
               try {
                 localStorage.setItem(PERSONAL_CAM_KEY, JSON.stringify({
                   type: "hongpai-personal-cameras", version: 1,
-                  importedDate: dateStr, cameras: v.cameras }));
+                  importedDate: dateStr, cameras: v.cameras,
+                  sections: v.sections || [] }));
               } catch (e) {
                 if (st) st.textContent = "匯入失敗：手機儲存空間不足，無法保存。";
                 return;
               }
               applyCameraData(v.cameras,
-                { date: dateStr, count: v.cameras.length });
+                { date: dateStr, count: v.cameras.length }, v.sections);
             }).catch(function () {
               if (st) st.textContent = "匯入失敗：讀不到檔案。";
             });
@@ -7366,9 +7393,11 @@
 
         /* ================= 區間測速：起點＋終點 =================
            INTERVAL_ZONES：有可靠起訖座標的區間（[起點緯度, 起點經度,
-           終點緯度, 終點經度, 速限, 名稱]）。目前沒有可靠的官方起訖
-           座標，所以先留空，不編造座標；之後拿到各警察局公告的起訖
-           位置再填進來，就會用「到起點進入、到終點結束」的精確模式。
+           終點緯度, 終點經度, 速限, 名稱]），內建留空不編造座標；
+           個人資料包 v3 的 cameras.sections（[起lat,起lng,終lat,終lng,
+           速限,行進方向]，只存手機）併入同一精確模式：離起點 50 公尺
+           內且方向夾角 45 度內進入，離終點 50 公尺內或偏離起終點
+           連線超過 500 公尺結束。重機／汽車兩模式都用。
            沒有起訖座標的 51 筆區間，改用「通過資料座標點時進入，
            長度從地址里程推估（例如 68k+600m至56k+600m＝12 公里）」
            的估計模式，畫面與語音都標「估計」；地址判不出長度的，
@@ -7389,11 +7418,14 @@
           nav.zone = {
             key: z.key, limit: z.limit, name: z.name || "",
             lenM: z.lenM || null, endPt: z.endPt || null,
+            startPt: z.startPt || null,
             estimated: !z.endPt, startT: Date.now(), traveled: 0,
             lastPos: nav.currentPos, lastWarnAt: 0
           };
           nav.zoneDone[z.key] = true;
-          speak("進入區間測速，速限" + z.limit,
+          speak("進入區間測速，速限" + z.limit +
+                (z.endPt && z.lenM
+                  ? "，全長" + (Math.round(z.lenM / 100) / 10) + "公里" : ""),
                 false, VP.CAM, "zone");
         }
         function endIntervalZone(silent) {
@@ -7402,6 +7434,32 @@
           if (!z || silent) return;
           speak(z.estimated ? "區間測速應已結束" : "區間測速結束", false, VP.CAM, "zone");
         }
+        function pointSegDistM(pos, a, b) {
+          var kx = 111320 * Math.cos(pos.lat * Math.PI / 180), ky = 110540;
+          var ax = (a.lng - pos.lng) * kx, ay = (a.lat - pos.lat) * ky;
+          var bx = (b.lng - pos.lng) * kx, by = (b.lat - pos.lat) * ky;
+          var dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+          var t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+          var px = ax + dx * t, py = ay + dy * t;
+          return Math.sqrt(px * px + py * py);
+        }
+        function preciseIntervalZones() {
+          var out = INTERVAL_ZONES.map(function (e, i) {
+            return { key: "Z" + i, e: e, dir: null };
+          });
+          (PERSONAL_SECTIONS || []).forEach(function (e, i) {
+            out.push({ key: "S" + i, e: e, dir: e[5] });
+          });
+          return out;
+        }
+        /* 同一段已有 sections 精確資料時，不再用單點估計模式 */
+        function camCoveredBySection(cam) {
+          var pt = { lat: cam.lat, lng: cam.lng };
+          return (PERSONAL_SECTIONS || []).some(function (e) {
+            return haversineKm(pt, { lat: e[0], lng: e[1] }) * 1000 <= 300 ||
+                   haversineKm(pt, { lat: e[2], lng: e[3] }) * 1000 <= 300;
+          });
+        }
         /* 每次定位更新：累計區間內行駛距離與平均速度 */
         function updateIntervalZone(pos, fixDistM) {
           if (!nav.camAlert || !nav.navigating || nav.arrived) {
@@ -7409,15 +7467,19 @@
             return;
           }
           /* 有精確起訖座標的區間：接近起點且朝終點方向就進入 */
-          if (!nav.zone && INTERVAL_ZONES.length && nav.heading != null) {
-            for (var i = 0; i < INTERVAL_ZONES.length; i++) {
-              var e = INTERVAL_ZONES[i];
-              var key = "Z" + i;
+          if (!nav.zone && nav.heading != null) {
+            var zones = preciseIntervalZones();
+            for (var i = 0; i < zones.length; i++) {
+              var e = zones[i].e, key = zones[i].key;
               var start = { lat: e[0], lng: e[1] }, end = { lat: e[2], lng: e[3] };
-              if (haversineKm(pos, start) * 1000 > 60) { delete nav.zoneDone[key]; continue; }
+              if (haversineKm(pos, start) * 1000 > 50) { delete nav.zoneDone[key]; continue; }
               if (nav.zoneDone[key]) continue;
-              if (angleDiffDeg(bearingDeg(start, end), nav.heading) > 60) continue;
-              startIntervalZone({ key: key, limit: e[4], name: e[5], endPt: end,
+              var wantDir = zones[i].dir != null ? zones[i].dir
+                          : bearingDeg(start, end);
+              if (angleDiffDeg(wantDir, nav.heading) > 45) continue;
+              startIntervalZone({ key: key, limit: e[4],
+                name: typeof e[5] === "string" ? e[5] : "",
+                startPt: start, endPt: end,
                 lenM: haversineKm(start, end) * 1000 });
               break;
             }
@@ -7437,7 +7499,8 @@
             var leftSec = allowSec - elapsed;
             z.suggest = leftSec > 0 ? z.remaining / leftSec * 3.6 : 0;
           }
-          var ended = z.endPt ? (z.remaining < 50 || z.traveled > z.lenM * 1.6 + 500)
+          var ended = z.endPt ? (z.remaining <= 50 ||
+                        (z.startPt && pointSegDistM(pos, z.startPt, z.endPt) > 500))
                     : z.lenM ? z.traveled >= z.lenM
                     : z.traveled >= 3000;
           if (ended) { endIntervalZone(false); return; }
@@ -7470,7 +7533,8 @@
             camLimitBadgeEl.textContent = z.limit;
             camBannerTitleEl.textContent = title;
             camBannerSubEl.textContent = sub;
-            camBannerEl.className = "interval" + (over ? " overspeed" : "");
+            camBannerEl.className = "interval" + (over ? " overspeed"
+              : z.avg != null && z.avg > z.limit - 10 ? " level-mid" : "");
             document.body.classList.toggle("cam-overspeed", !!over);
           }
           nav.camActiveId = null;
@@ -7559,7 +7623,7 @@
           /* 區間測速（估計模式）：通過資料座標點時進入區間 */
           var passD = Math.max(20, rideSpeedMs(speedKmh) * 1.5);
           if (cam.interval && dist <= passD && !nav.zone &&
-              !nav.zoneDone["C" + cam.id]) {
+              !nav.zoneDone["C" + cam.id] && !camCoveredBySection(cam)) {
             startIntervalZone({ key: "C" + cam.id, limit: cam.limit,
               name: cam.addr, lenM: parseIntervalLengthM(cam.addr) });
           }
@@ -16331,7 +16395,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.39";
+        var APP_VERSION = "2026-12-14.40";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now(), manual: false };
         function goLatestVersion(v) {
