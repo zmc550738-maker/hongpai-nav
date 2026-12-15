@@ -7748,7 +7748,7 @@
             var cur = buildCandidatesFromPools(pools, onlyMode);
             ["best","express","shortest","mountain","excluded","poolCount","blockedNames",
              "fallback","blockedPreview","directionSummary","expressLabel",
-             "bestNote","shortestNote","expressNote","bestLabel",
+             "bestNote","shortestNote","expressNote","bestLabel","shortestLabel",
              "expressCardLabel",
              "mountainLabel","mountainNote","mountainApplicable"].forEach(function (k) { c[k] = cur[k]; });
             var now = [c.best, c.express, c.shortest, c.mountain].filter(function (r, i, a) {
@@ -7813,16 +7813,20 @@
           c._vhPromise = runRound(pending, 1);
           return c;
         }
-        /* 替代路線卡小字：標出跟最短路線的時間差，
-           讓使用者一眼知道慢多少（如「比最短多 1 時 38 分」） */
-        function altTimeDiffNote(alt, shortest) {
-          if (!alt || !shortest) return "";
-          var diffMin = Math.round(
-            (alt.duration - shortest.duration) / 60);
-          if (diffMin <= 0) return "與最短時間相同";
-          if (diffMin < 60) return "比最短多 " + diffMin + " 分";
-          var h = Math.floor(diffMin / 60), m = diffMin % 60;
-          return "比最短多 " + h + " 時" + (m ? " " + m + " 分" : "");
+        /* 替代路線卡小字：標出跟參照路線（最佳或最短）的
+           時間差，讓使用者一眼知道慢多少（如「比最佳多
+           1 時 38 分」）；替代比參照快時寫「比最佳快 X 分」，
+           只有完全相同才寫「與最佳時間相同」。 */
+        function altTimeDiffNote(alt, ref, refName) {
+          if (!alt || !ref) return "";
+          refName = refName || "最短";
+          var diffMin = Math.round((alt.duration - ref.duration) / 60);
+          if (diffMin === 0) return "與" + refName + "時間相同";
+          var absMin = Math.abs(diffMin);
+          var span = absMin < 60 ? absMin + " 分"
+            : Math.floor(absMin / 60) + " 時" +
+              (absMin % 60 ? " " + (absMin % 60) + " 分" : "");
+          return "比" + refName + (diffMin > 0 ? "多 " : "快 ") + span;
         }
         /* 兩條路線的路段重疊比例：把 b 的幾何每約 50 公尺取一點
            放入約 100 公尺格網，a 每約 100 公尺取樣、加權該取樣段
@@ -7954,6 +7958,9 @@
               expressLabel: nav.expressLabel, blockedPreview: null,
               expressCardLabel: isCarMode() ? "國道優先"
                                             : "快速道路路線",
+              bestLabel: "最佳路線", bestNote: "",
+              shortestLabel: "最短路線", shortestNote: "",
+              expressNote: "",
               directionSummary: []
             };
             var safeAll = [];
@@ -8061,37 +8068,35 @@
               candidates.shortest = avail[0];
               candidates.fallback.shortest = true;
             }
-            /* 三張卡給三條不同的路（使用者明確要求）：
-               - 快速道路跟最佳／最短同一條時，改給另一條替代；
-               - 最佳跟最短同一條時，最短卡保留真正最短，最佳卡改給
-                 「替代路線」（主標改名，小字「最短路線即最佳」）：
-                 從 sane 候選用 best 評分挑跟最短、快速道路都不同
-                 的那條，條件收緊為距離 ≤ 原最佳 1.15 倍、時間
-                 ≤ 1.2 倍、與最短路線路段重疊 < 70%
-                 （routeOverlapRatio 幾何取樣），避免市區繞一圈的
-                 假替代（如台北→宜蘭繞忠孝橋多 19 公里即被淘汰）；
-                 找不到符合條件的替代時不硬湊：最佳卡不給路線
-                 （只給快速＋最短兩張不同路線的卡），加註
-                 「無合理替代路線」，最短卡小字註明即最佳。
-                 例外（.22 重機走廊替代）：西部南北向有兩條
-                 真正不同的走廊（台61快速 vs 台1全程平面），
-                 台1距離只多約一成、重疊約四成，但平面道路
-                 時間天生慢 1.4～1.65 倍，1.2 倍時間門檻會把
-                 台1全程淘汰，三卡只剩台61一條路（實測嘉義→
-                 台北台1全程 310.6 公里／6:06 vs 台61
-                 279 公里／4:28，距離 1.11 倍、時間 1.37 倍、
-                 重疊 40%）。緊替代找不到時，再找走廊替代：
-                 距離 ≤1.30 倍、時間 ≤1.70 倍、重疊 <70%，
-                 且主編號與最短／快速都不同、主編號里程
-                 ≥40 公里（真走廊而非市區繞路）；假替代仍被
-                 重疊與主編號擋下（台北→宜蘭繞忠孝橋重疊
-                 71.7% 且主編號同為台9，不會入選）。 */
+            /* 卡位規則（.23）：第一格「最佳路線」永遠放
+               真正的最佳（best 評分最好），永遠預設選中，
+               不再把最佳格換成替代路線。
+               - 最佳即最短時：替代路線放第三格（原最短位置，
+                 主標「替代路線」），最佳卡小字「最佳即最短」；
+                 替代從候選用 best 評分挑跟最佳、快速都不同
+                 的那條，緊條件距離 ≤1.15 倍、時間 ≤1.2 倍、
+                 重疊 <70%（routeOverlapRatio），避免假替代
+                 （台北→宜蘭繞忠孝橋多 19 公里被淘汰）；找不到
+                 不硬湊，第三格註「無合理替代路線」。
+               - 最佳即快速道路時：快速卡換其他快速走廊替代，
+                 換不到照舊顯示並註明「與最佳相同」。
+               - 走廊替代（.22 重機）：台1全程平面時間天生慢
+                 1.4～1.65 倍（嘉義→台北 310.6 公里／6:06 vs
+                 台61 279 公里／4:28，距離 1.11 倍、時間
+                 1.37 倍、重疊 40%），緊替代找不到時再找
+                 距離 ≤1.30、時間 ≤1.70、重疊 <70%、主編號
+                 與最佳／快速都不同且里程 ≥40 公里的真走廊。 */
             candidates.bestLabel = "最佳路線";
             candidates.bestNote = "";
+            candidates.shortestLabel = "最短路線";
             candidates.shortestNote = "";
+            candidates.expressNote = "";
+            /* 真正最短（替代換進第三格前）：山路顯示門檻用 */
+            var trueShortest = candidates.shortest;
+            var expressSameNote = "";
             /* 騎乘中重新規劃（onlyMode）：只產生目前模式的候選，
                最佳與最短從同一批挑、通常同一條；此時跳過
-               「替代路線／best 設成 null」邏輯，維持原本的最佳，
+               替代邏輯，維持使用者選的那一格與原本的最佳，
                否則目前模式是 best 時會誤報新路線含禁行路段。 */
             if (candidates.best && !onlyMode) {
               var b0 = candidates.best;
@@ -8111,23 +8116,53 @@
                    (candidates.shortest &&
                     sameRoute(candidates.express, candidates.shortest) &&
                     !sameRoute(candidates.shortest, b0)));
-              function swapExpressAlt() {
+              function swapExpressAlt(exclude) {
                 var altE = pickModeCandidate("express",
-                  sane.filter(distinctFrom([b0, candidates.shortest])));
+                  sane.filter(distinctFrom(exclude ||
+                    [b0, candidates.shortest])));
                 if (altE) candidates.express = altE;
+                return !!altE;
+              }
+              function noteExpressSame() {
+                if (!candidates.express) return;
+                if (sameRoute(candidates.express, b0)) {
+                  expressSameNote = "與最佳相同";
+                } else if (Math.abs(candidates.express.distance -
+                             b0.distance) <= 500 &&
+                           Math.abs(candidates.express.duration -
+                                    b0.duration) <= 60 &&
+                           routeOverlapRatio(candidates.express,
+                                             b0) >= 0.9) {
+                  /* 顯示上幾乎相同（嘉義→台北快速 279.3／
+                     最佳 279.0 公里同為 4:28）也註明 */
+                  expressSameNote = "與最佳幾乎相同";
+                } else if (trueShortest &&
+                           !sameRoute(trueShortest, b0) &&
+                           sameRoute(candidates.express,
+                                     trueShortest)) {
+                  expressSameNote = "與最短相同";
+                }
               }
               if (candidates.shortest &&
                   sameRoute(candidates.shortest, b0)) {
+                /* 第一格永遠真正的最佳、永遠預設選中；
+                   最佳即最短時，替代路線放第三格（原最短
+                   位置），最佳卡小字註明「最佳即最短」。 */
+                candidates.bestNote = "最佳即最短";
                 var altPool = safeAll.filter(function (r) {
                   return r.distance <= b0.distance * 1.15 &&
                          r.duration <= b0.duration * 1.2 &&
-                         routeOverlapRatio(r, candidates.shortest) < 0.7;
+                         routeOverlapRatio(r, trueShortest) < 0.7;
                 }).filter(distinctFrom(
-                    [candidates.shortest, candidates.express]));
+                    [trueShortest, candidates.express]));
                 var altB = pickModeCandidate("best", altPool);
                 var corridorAlt = false;
                 if (!altB && !isCarMode()) {
-                  var shortMain = mainRefOf(candidates.shortest);
+                  /* 走廊替代（.22）：台1全程平面時間天生慢
+                     1.4～1.65 倍，緊門檻會淘汰真走廊選擇；
+                     距離 ≤1.30、時間 ≤1.70、重疊 <70%，且
+                     主編號與最佳／快速都不同、里程 ≥40 公里 */
+                  var shortMain = mainRefOf(trueShortest);
                   var expressMain = candidates.express
                     ? mainRefOf(candidates.express) : { ref: "" };
                   var corridorPool = safeAll.filter(function (r) {
@@ -8137,73 +8172,38 @@
                            m.km >= 40 &&
                            m.ref !== shortMain.ref &&
                            m.ref !== expressMain.ref &&
-                           routeOverlapRatio(r,
-                             candidates.shortest) < 0.7;
+                           routeOverlapRatio(r, trueShortest) < 0.7;
                   }).filter(distinctFrom(
-                      [candidates.shortest, candidates.express]));
+                      [trueShortest, candidates.express]));
                   altB = pickModeCandidate("best", corridorPool);
                   corridorAlt = !!altB;
                 }
-                /* 有替代路線（台1走廊等）時快速卡保留原本
-                   那條台61，最短卡註明與快速道路相同，不換成
-                   近乎同一條的變體製造假的不同；沒有替代時
-                   才把快速卡換成另一條候選，維持兩張不同卡
-                   （如台北→宜蘭快速 84.7 vs 最短 84.2）。 */
-                if (!altB && expressNeedsAlt) swapExpressAlt();
-                candidates.bestLabel = "替代路線";
-                /* 汽車模式國道優先與最短相同時該卡會被移除
-                   （下方），最短卡不標與國道優先相同 */
-                var expressSameShortest = !isCarMode() &&
-                  candidates.express &&
-                  sameRoute(candidates.express, candidates.shortest);
-                /* 顯示上幾乎相同（距離差 ≤500 公尺、時間差
-                   ≤60 秒、重疊 ≥90%，如嘉義→台北市中心
-                   快速 279.3／最短 279.0 公里同為 4:28）
-                   也註明，避免看起來三卡只有一條路卻沒說明 */
-                var expressAlmostSame = !expressSameShortest &&
-                  !isCarMode() && candidates.express &&
-                  Math.abs(candidates.express.distance -
-                           candidates.shortest.distance) <= 500 &&
-                  Math.abs(candidates.express.duration -
-                           candidates.shortest.duration) <= 60 &&
-                  routeOverlapRatio(candidates.express,
-                                    candidates.shortest) >= 0.9;
+                /* 有替代時快速卡保留原本那條（如台61）並註明
+                   與最佳相同／幾乎相同；沒有替代時才把快速卡
+                   換成另一條候選，維持不同路線可選（如
+                   台北→宜蘭快速 84.7 vs 最佳 84.2）；換不到
+                   就照舊顯示並註明與最佳相同，不假裝不同。 */
+                if (!altB && expressNeedsAlt) {
+                  swapExpressAlt([b0, trueShortest]);
+                }
+                noteExpressSame();
+                candidates.shortestLabel = "替代路線";
                 if (altB) {
-                  candidates.best = altB;
-                  candidates.bestNote = (corridorAlt
-                    ? "台" + mainRefOf(altB).ref +
-                      "走廊・最短路線即最佳"
-                    : "最短路線即最佳") +
-                    "・" + altTimeDiffNote(altB, candidates.shortest);
-                  candidates.shortestNote = expressSameShortest
-                    ? "與快速道路相同"
-                    : expressAlmostSame ? "與快速道路幾乎相同" : "";
+                  candidates.shortest = altB;
+                  candidates.shortestNote = (corridorAlt
+                    ? "台" + mainRefOf(altB).ref + "走廊・" : "") +
+                    altTimeDiffNote(altB, b0, "最佳");
                 } else {
-                  candidates.best = null;
-                  candidates.bestNote = "無合理替代路線";
-                  candidates.shortestNote = expressSameShortest
-                    ? "與快速道路相同・最短路線即最佳"
-                    : expressAlmostSame
-                      ? "與快速道路幾乎相同・最短路線即最佳"
-                      : "最短路線即最佳";
+                  candidates.shortest = null;
+                  candidates.shortestNote = "無合理替代路線";
                 }
               } else {
                 if (expressNeedsAlt) swapExpressAlt();
+                noteExpressSame();
                 if (candidates.shortest && candidates.express &&
-                    !isCarMode() &&
                     sameRoute(candidates.shortest, candidates.express)) {
                   candidates.shortestNote = "與快速道路相同";
                 }
-              }
-              if (isCarMode() && candidates.express &&
-                  ((candidates.best &&
-                    sameRoute(candidates.express, candidates.best)) ||
-                   (candidates.shortest &&
-                    sameRoute(candidates.express, candidates.shortest)))) {
-                /* 國道優先與其他卡同一條又找不到不同替代：
-                   不重複給同一條路，卡片註明無其他不同路線 */
-                candidates.express = null;
-                candidates.expressNote = "無其他不同路線";
               }
             }
             if (candidates.express && isCarMode()) {
@@ -8219,13 +8219,16 @@
                 })) : fwKm;
               if (fwKm >= maxFwKm - 1) {
                 candidates.expressCardLabel = "國道優先";
-                candidates.expressNote = fwKm >= 0.5
-                  ? "國道約 " + fwKm.toFixed(1) + " 公里"
-                  : "此路線未走國道";
+                candidates.expressNote = (expressSameNote
+                    ? expressSameNote + "・" : "") +
+                  (fwKm >= 0.5
+                    ? "國道約 " + fwKm.toFixed(1) + " 公里"
+                    : "此路線未走國道");
               } else {
                 candidates.expressCardLabel =
                   carRouteFeatureLabel(candidates.express);
-                candidates.expressNote = "非國道最多路線";
+                candidates.expressNote = (expressSameNote
+                    ? expressSameNote + "・" : "") + "非國道最多路線";
               }
               candidates.expressLabel = candidates.expressNote;
             } else if (candidates.express) {
@@ -8233,11 +8236,13 @@
                  EXPRESS_REFS 編號）合計不到 5 公里時，副標明說
                  此路段無可行駛快速道路，不讓人以為有走快速道路。 */
               if (expressKm(candidates.express) < 5) {
-                candidates.expressNote = "此路段無可行駛快速道路";
+                candidates.expressNote = (expressSameNote
+                    ? expressSameNote + "・" : "") +
+                  "此路段無可行駛快速道路";
                 candidates.expressLabel = candidates.expressNote;
               } else {
-                candidates.expressNote = "";
-                candidates.expressLabel =
+                candidates.expressNote = expressSameNote;
+                candidates.expressLabel = expressSameNote ||
                   expressLabelForRoute(candidates.express);
               }
             }
@@ -8282,18 +8287,23 @@
               if (candidates.mountainOnly) {
                 /* 主卡被迫用山路：三張主卡都加註僅此山路可達 */
                 candidates.bestNote = candidates.best
-                  ? "僅此山路可達" : candidates.bestNote;
+                  ? (candidates.bestNote
+                      ? candidates.bestNote + "・僅此山路可達"
+                      : "僅此山路可達")
+                  : candidates.bestNote;
                 candidates.shortestNote = candidates.shortestNote
                   ? candidates.shortestNote + "・僅此山路可達"
                   : "僅此山路可達";
                 if (candidates.express) {
-                  candidates.expressNote = "僅此山路可達";
+                  candidates.expressNote = candidates.expressNote
+                    ? candidates.expressNote + "・僅此山路可達"
+                    : "僅此山路可達";
                 }
               }
             } else if (mountainPool.length &&
                        (onlyMode === "mountain" ||
                         mountainCardApplicable(mountainPool[0]) ||
-                        mountainCardApplicable(candidates.shortest) ||
+                        mountainCardApplicable(trueShortest) ||
                         mountainCardApplicable(candidates.best))) {
               candidates.mountainApplicable = true;
               var mSafe = mountainPool.filter(function (r) {
@@ -8303,8 +8313,8 @@
               var mPick = mSafe.length
                 ? pickModeCandidate("shortest", mSafe) : null;
               if (mPick && onlyMode !== "mountain") {
-                var shorter = candidates.shortest &&
-                  mPick.distance <= candidates.shortest.distance * 0.95;
+                var shorter = trueShortest &&
+                  mPick.distance <= trueShortest.distance * 0.95;
                 var faster = candidates.best &&
                   mPick.duration <= candidates.best.duration * 0.95;
                 var noOriginal = !candidates.best &&
@@ -8398,7 +8408,10 @@
                     nav.candidates.expressCardLabel) ||
                    nav.expressCardLabel || "國道優先";
           }
-          if (mode === "shortest") return "最短路線";
+          if (mode === "shortest") {
+            return (nav.candidates &&
+                    nav.candidates.shortestLabel) || "最短路線";
+          }
           if (mode === "mountain") {
             return (nav.candidates && nav.candidates.mountainLabel) ||
                    (isCarMode() ? "⛰ 山路路線" : "⛰ 山路（中橫）");
@@ -8437,7 +8450,8 @@
           var cl = nav.candidates || {};
           if (routeModeBestLabelEl) routeModeBestLabelEl.textContent =
               cl.bestLabel || "最佳路線";
-          if (routeModeShortestLabelEl) routeModeShortestLabelEl.textContent = "最短路線";
+          if (routeModeShortestLabelEl) routeModeShortestLabelEl.textContent =
+              cl.shortestLabel || "最短路線";
           var btns = { best: routeModeBestBtn, express: routeModeExpressBtn,
                        shortest: routeModeShortestBtn,
                        mountain: routeModeMountainBtn };
@@ -8513,7 +8527,7 @@
                 /* 替代路線卡標時間差；舊快照還原的 bestNote
                    可能沒有，顯示時補上（不重複） */
                 if (cl.bestLabel === "替代路線" && c.shortest &&
-                    subNote.indexOf("比最短多") === -1 &&
+                    subNote.indexOf("比最短") === -1 &&
                     subNote.indexOf("與最短時間相同") === -1) {
                   subNote = (subNote ? subNote + "・" : "") +
                     altTimeDiffNote(c.best, c.shortest);
@@ -8522,6 +8536,14 @@
                 subNote = cl.expressNote || expressCorridorNote();
               } else if (mode === "shortest") {
                 subNote = cl.shortestNote || "";
+                /* 替代路線卡（第三格）小字標與最佳的時間差；
+                   舊快照還原可能沒有，顯示時補上（不重複） */
+                if (cl.shortestLabel === "替代路線" && c.best &&
+                    subNote.indexOf("比最佳") === -1 &&
+                    subNote.indexOf("與最佳時間相同") === -1) {
+                  subNote = (subNote ? subNote + "・" : "") +
+                    altTimeDiffNote(c.shortest, c.best, "最佳");
+                }
               } else if (mode === "mountain") {
                 subNote = isCarMode()
                   ? (routeMountainControl(c[mode]).join("、") ||
@@ -8551,6 +8573,8 @@
             } else {
               infos[mode].textContent = (mode === "best" && cl.bestNote)
                 ? cl.bestNote
+                : (mode === "shortest" && cl.shortestNote)
+                  ? cl.shortestNote
                 : (mode === "express" && cl.expressNote)
                   ? cl.expressNote
                   : (mode === "mountain" && cl.mountainNote)
@@ -8822,6 +8846,7 @@
             expressCardLabel: c.expressCardLabel ||
               (c.vehicleMode === "car" ? "國道優先" : "快速道路路線"),
             bestLabel: c.bestLabel || "最佳路線",
+            shortestLabel: c.shortestLabel || "最短路線",
             bestNote: c.bestNote || "",
             shortestNote: c.shortestNote || "",
             expressNote: c.expressNote || "",
@@ -8859,6 +8884,7 @@
             expressCardLabel: data.expressCardLabel ||
               (data.vehicleMode === "car" ? "國道優先" : "快速道路路線"),
             bestLabel: data.bestLabel || "最佳路線",
+            shortestLabel: data.shortestLabel || "最短路線",
             bestNote: data.bestNote || "",
             shortestNote: data.shortestNote || "",
             expressNote: data.expressNote || "",
@@ -10749,12 +10775,13 @@
               nav.expressLabel = candidates.expressLabel;
             }
             nav.expressCardLabel = candidates.expressCardLabel || "";
-            /* 目前選的模式被擋下時，自動切到第一個有安全路線的模式 */
-            if (!candidates[nav.routeMode]) {
-              /* 山路卡不自動變預設：原三卡有路線時只在
-                 best／shortest／express 間切；原三卡全無
-                 （如台中→合歡山）才改選山路卡 */
-              var order = ["best", "shortest", "express", "mountain"];
+            /* 第一格最佳路線永遠是真正最佳、永遠預設選中；
+               最佳無路線時才退到其他有安全路線的卡（山路卡
+               不自動變預設，原三卡全無如台中→合歡山才選山路） */
+            if (candidates.best) {
+              nav.routeMode = "best";
+            } else {
+              var order = ["shortest", "express", "mountain"];
               for (var i = 0; i < order.length; i++) {
                 if (candidates[order[i]]) {
                   nav.routeMode = order[i];
@@ -12960,8 +12987,24 @@
               speak(voiceText, true);
             }
           }
+          var prevRouteMode = nav.routeMode;
+          var prevShortestLabel = nav.candidates &&
+            nav.candidates.shortestLabel;
+          var prevShortestNote = nav.candidates &&
+            nav.candidates.shortestNote;
           fetchAllCandidates([{ plan: replanPlan, points: points }], nav.routeMode).then(function (picked) {
             pickedRef = picked;
+            /* 重新規劃維持使用者選的那一格：第三格是替代
+               路線時，標題不因重規劃變回「最短路線」 */
+            if (prevRouteMode === "shortest" &&
+                prevShortestLabel === "替代路線" &&
+                picked.shortest) {
+              picked.shortestLabel = "替代路線";
+              if (!picked.shortestNote && prevShortestNote &&
+                  prevShortestNote.indexOf("無合理") === -1) {
+                picked.shortestNote = prevShortestNote;
+              }
+            }
             if (!picked[nav.routeMode]) {
               /* 保險：目前模式沒有路線、但其他模式有安全路線時，
                  改用那條，不要誤報禁行；只有所有模式都沒有安全
@@ -13881,7 +13924,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.22";
+        var APP_VERSION = "2026-12-14.23";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
