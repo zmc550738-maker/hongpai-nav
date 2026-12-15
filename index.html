@@ -1862,6 +1862,7 @@
           <button type="button" id="vehicleMotorcycle" aria-pressed="true">🏍 重機（紅牌）</button>
           <button type="button" id="vehicleCar" aria-pressed="false">🚗 汽車</button>
         </div>
+        <p class="car-interval-note" id="googleRouteCount" hidden>今日 Google 路線查詢 0 次</p>
         <div class="field">
           <label for="origin"><span class="pin from">起</span>起點 <span class="hint">打地名點選候選即可</span></label>
           <div class="input-wrap">
@@ -7819,6 +7820,681 @@
           return sets;
         }
 
+        /* ===== 汽車模式 Google 路況路線（.25） =====
+           只在汽車模式使用，使用者手機已存金鑰（gmaps.key，
+           localStorage hongpai-gmaps-key），金鑰不寫進程式碼；
+           REST 呼叫只放 X-Goog-Api-Key 標頭、不放網址。
+           優先用已載入的 Maps JavaScript API routes 程式庫
+           （google.maps.importLibrary("routes") 的
+           Route.computeRoutes，travelMode DRIVING）；程式庫
+           未載入或呼叫失敗時改 Routes API REST computeRoutes
+           （travelMode DRIVE）。兩者都用 TRAFFIC_AWARE、
+           computeAlternativeRoutes（直達組）、zh-TW／TW，
+           欄位只取距離、含路況時間、幾何與步驟指示／
+           路名／距離。重機模式完全不進這裡、不呼叫 Google，
+           一律原本 OSRM＋禁行檢查。
+           失敗／逾時 10 秒／無金鑰／額度用完（429 等）自動
+           退回 OSRM，卡片小字註明路況資料無法取得。
+           解析後保險檢查（googleRouteSane）：無步驟、幾何點
+           少於 10 個、或總距離／起訖直線距離比例小於 1 或
+           大於 3，一律當失敗退回 OSRM，不用壞路線導航。
+           費用控制：同起訖同組卡片快取 5 分鐘；騎乘中重新
+           規劃兩次 Google 至少間隔 60 秒，否則用 OSRM；
+           每日查詢次數存 localStorage、每日歸零並顯示。 */
+        var GOOGLE_ROUTE_COUNT_KEY = "hongpai-google-route-count-v1";
+        var GOOGLE_ROUTE_CACHE_MS = 5 * 60 * 1000;
+        var GOOGLE_REPLAN_MIN_MS = 60 * 1000;
+        var GOOGLE_ROUTE_TIMEOUT_MS = 10000;
+        var googleRouteCache = {};
+        var googleLastReplanAt = 0;
+        function googleRouteToday() {
+          var d = new Date();
+          return d.getFullYear() + "-" +
+            String(d.getMonth() + 1).padStart(2, "0") + "-" +
+            String(d.getDate()).padStart(2, "0");
+        }
+        function googleRouteCountToday() {
+          try {
+            var raw = window.localStorage.getItem(
+              GOOGLE_ROUTE_COUNT_KEY);
+            var data = raw ? JSON.parse(raw) : null;
+            if (data && data.date === googleRouteToday() &&
+                isFinite(data.count)) return data.count;
+          } catch (e) { /* 儲存不可用就從 0 算 */ }
+          return 0;
+        }
+        function bumpGoogleRouteCount() {
+          var n = googleRouteCountToday() + 1;
+          try {
+            window.localStorage.setItem(GOOGLE_ROUTE_COUNT_KEY,
+              JSON.stringify({ date: googleRouteToday(), count: n }));
+          } catch (e) { /* 忽略 */ }
+          renderGoogleRouteCount();
+          return n;
+        }
+        function renderGoogleRouteCount() {
+          var el = document.getElementById("googleRouteCount");
+          if (!el) return;
+          el.hidden = !isCarMode();
+          el.textContent = "今日 Google 路線查詢 " +
+            googleRouteCountToday() + " 次";
+        }
+        function googleWithTimeout(promise, ms) {
+          return Promise.race([promise, new Promise(function (_, rej) {
+            setTimeout(function () {
+              rej(new Error("Google 路線查詢逾時"));
+            }, ms);
+          })]);
+        }
+        /* Google encoded polyline（precision 5）解碼 */
+        function decodeGooglePolyline(str) {
+          var out = [], idx = 0, lat = 0, lng = 0;
+          str = String(str || "");
+          while (idx < str.length) {
+            var b, shift = 0, res = 0;
+            do { b = str.charCodeAt(idx++) - 63;
+                 res |= (b & 31) << shift; shift += 5; } while (b >= 32);
+            lat += (res & 1) ? ~(res >> 1) : (res >> 1);
+            shift = 0; res = 0;
+            do { b = str.charCodeAt(idx++) - 63;
+                 res |= (b & 31) << shift; shift += 5; } while (b >= 32);
+            lng += (res & 1) ? ~(res >> 1) : (res >> 1);
+            out.push({ lat: lat / 1e5, lng: lng / 1e5 });
+          }
+          return out;
+        }
+        function googleDurationSec(v) {
+          if (v == null) return 0;
+          if (typeof v === "number") return v;
+          var m = String(v).match(/^([\d.]+)s$/);
+          return m ? parseFloat(m[1]) : 0;
+        }
+        function googleLatLng(v) {
+          if (!v) return null;
+          var lat = typeof v.lat === "function" ? v.lat()
+            : (v.lat != null ? v.lat : v.latitude);
+          var lng = typeof v.lng === "function" ? v.lng()
+            : (v.lng != null ? v.lng : v.longitude);
+          if (!isFinite(lat) || !isFinite(lng)) return null;
+          return { lat: Number(lat), lng: Number(lng) };
+        }
+        function googlePathPoints(path) {
+          return (path || []).map(googleLatLng).filter(function (p) {
+            return !!p;
+          });
+        }
+        /* 從 Google 指示文字擷取路名／編號：國道里程、山區
+           管制、谷關～德基與測速高架判斷都靠 step.name/ref，
+           不能只存指示原文。先認已知國道／橫貫公路名，再認
+           國道X號／台X線，最後取「進入／走／沿」後面的路名。 */
+        var GOOGLE_KNOWN_ROADS = [
+          "福爾摩沙高速公路", "中山高速公路", "蔣渭水高速公路",
+          "水沙連高速公路", "台北聯絡線", "中橫公路霧社支線",
+          "中部橫貫公路", "南部橫貫公路", "南橫公路",
+          "蘇花改", "蘇花公路", "北宜公路", "雪山隧道",
+          "五股楊梅高架", "機場支線", "桃園環線", "台中環線",
+          "高雄支線", "台南支線", "水湳支線"
+        ];
+        function extractGoogleRoad(instructions) {
+          var text = String(instructions || "");
+          var name = "", ref = "";
+          for (var i = 0; i < GOOGLE_KNOWN_ROADS.length; i++) {
+            if (text.indexOf(GOOGLE_KNOWN_ROADS[i]) !== -1) {
+              name = GOOGLE_KNOWN_ROADS[i]; break;
+            }
+          }
+          var gm = text.match(/國道\s*(\d{1,2}甲?)\s*號/);
+          if (gm) {
+            ref = gm[1];
+            if (!name) name = "國道" + gm[1] + "號";
+          }
+          var tm = text.match(/台\s*(\d{1,3}(?:甲|乙|丙|丁)?)\s*線/);
+          if (tm && !ref) {
+            ref = tm[1];
+            if (!name) name = "台" + tm[1] + "線";
+          }
+          if (!name) {
+            var m = text.match(
+              /(?:進入|匯入|繼續走|繼續沿|走|沿)([^，。；、]{2,28})/);
+            if (m) {
+              var cand = m[1]
+                .replace(/朝[^，。]*方向.*$/, "")
+                .replace(/往[^，。]*方向.*$/, "")
+                .replace(/(出口|匝道).*$/, "")
+                .replace(/^(左側|右側|中間)?(車道)?/, "")
+                .trim();
+              if (cand && /(路|街|大道|公路|高架|橋|隧道|線|快速)/.test(cand) &&
+                  !/車道|方向|出口/.test(cand)) {
+                name = cand;
+                var rm = cand.match(/台\s*(\d{1,3}(?:甲|乙|丙|丁)?)/);
+                if (rm && !ref) ref = rm[1];
+              }
+            }
+          }
+          return { name: name, ref: ref };
+        }
+        /* Google maneuver → app 既有轉向類型（語音片段與箭頭
+           都依 type/modifier 對應，同 OSRM 步驟格式） */
+        function googleManeuverToStep(maneuver, instructions) {
+          var mv = String(maneuver || "").toUpperCase();
+          var text = String(instructions || "");
+          var exitM = text.match(/第\s*(\d+)\s*個出口/);
+          var exit = exitM ? Number(exitM[1]) : null;
+          switch (mv) {
+            case "DEPART": return { type: "depart", modifier: "" };
+            case "TURN_LEFT": return { type: "turn", modifier: "left" };
+            case "TURN_RIGHT": return { type: "turn", modifier: "right" };
+            case "TURN_SLIGHT_LEFT":
+              return { type: "turn", modifier: "slight left" };
+            case "TURN_SLIGHT_RIGHT":
+              return { type: "turn", modifier: "slight right" };
+            case "TURN_SHARP_LEFT":
+              return { type: "turn", modifier: "sharp left" };
+            case "TURN_SHARP_RIGHT":
+              return { type: "turn", modifier: "sharp right" };
+            case "UTURN_LEFT": case "UTURN_RIGHT":
+              return { type: "turn", modifier: "uturn" };
+            case "STRAIGHT": return { type: "continue", modifier: "straight" };
+            case "NAME_CHANGE": return { type: "new name", modifier: "" };
+            case "MERGE": return { type: "merge", modifier: "" };
+            case "FORK_LEFT": return { type: "fork", modifier: "slight left" };
+            case "FORK_RIGHT":
+              return { type: "fork", modifier: "slight right" };
+            case "RAMP_LEFT": case "RAMP_RIGHT": {
+              var side = mv === "RAMP_LEFT" ? "slight left" : "slight right";
+              if (/下交流道|出口|駛出/.test(text)) {
+                return { type: "off ramp", modifier: side };
+              }
+              if (/上匝道|匯入|進入.*高速公路|進入國道/.test(text)) {
+                return { type: "on ramp", modifier: side };
+              }
+              return { type: "fork", modifier: side };
+            }
+            case "ROUNDABOUT_LEFT":
+              return { type: "roundabout", modifier: "left", exit: exit };
+            case "ROUNDABOUT_RIGHT":
+              return { type: "roundabout", modifier: "right", exit: exit };
+            default: return { type: "continue", modifier: "straight" };
+          }
+        }
+        /* Google 原始路線（JS／REST 統一形狀）→ app 內部格式：
+           latlngs／cum／steps 同 parseOsrmRoute，語音、測速、
+           偏離偵測、騎乘紀錄照常運作。duration 為含路況
+           時間（到達時間用它），staticDuration 存 rawDuration；
+           步驟只有靜態時間，依比例縮放到含路況總時間。
+           山區管制與谷關～德基判斷照舊套用（汽車只擋後者）。 */
+        /* Google 路線保險檢查：解析後無步驟（只有補的抵達步
+           不算）、幾何點少於 10 個、或總距離與起訖直線距離
+           比例不合理（小於 1 倍或大於 3 倍），都當作失敗，
+           由呼叫端退回 OSRM，不用一條壞掉的路線導航。 */
+        function googleRouteSane(route, origin, dest) {
+          if (!route || !route.steps || route.steps.length < 2) {
+            return false;
+          }
+          if (!route.latlngs || route.latlngs.length < 10) {
+            return false;
+          }
+          if (!origin || !dest || !(route.distance > 0)) return false;
+          var straight = haversineKm(origin, dest) * 1000;
+          if (!(straight > 0)) return false;
+          var ratio = route.distance / straight;
+          /* 1e-9 只是浮點邊界容差，比例恰好 1／3 倍算合格 */
+          return ratio >= 1 - 1e-9 && ratio <= 3 + 1e-9;
+        }
+        function parseGoogleRoute(raw, origin, dest) {
+          if (!raw) return null;
+          var latlngs = googlePathPoints(raw.path);
+          var rawSteps = [];
+          (raw.legs || []).forEach(function (leg) {
+            (leg.steps || []).forEach(function (st) { rawSteps.push(st); });
+          });
+          if (latlngs.length < 2) {
+            latlngs = [];
+            rawSteps.forEach(function (st) {
+              googlePathPoints(st.path).forEach(function (p) {
+                var last = latlngs[latlngs.length - 1];
+                if (!last || haversineKm(last, p) > 0.001) {
+                  latlngs.push(p);
+                }
+              });
+            });
+          }
+          if (latlngs.length < 2 || !rawSteps.length) return null;
+          var cum = [0];
+          for (var i = 1; i < latlngs.length; i++) {
+            cum.push(cum[i - 1] +
+              haversineKm(latlngs[i - 1], latlngs[i]) * 1000);
+          }
+          var distance = raw.distanceMeters ||
+            rawSteps.reduce(function (a, st) {
+              return a + (st.distanceMeters || 0);
+            }, 0);
+          var duration = raw.durationSec || raw.staticDurationSec || 0;
+          var staticTotal = rawSteps.reduce(function (a, st) {
+            return a + (st.staticDurationSec || 0);
+          }, 0);
+          var durScale = staticTotal > 0 && duration > 0
+            ? duration / staticTotal : 1;
+          var steps = [], acc = 0, bad = [], refKm = {};
+          var freewayKm = 0, alleyKm = 0, uturns = 0;
+          var rampCount = 0, noRefKm = 0;
+          rawSteps.forEach(function (gs) {
+            var dist = gs.distanceMeters || 0;
+            var road = extractGoogleRoad(gs.instructions);
+            var mv = googleManeuverToStep(gs.maneuver, gs.instructions);
+            var start = googleLatLng(gs.startLocation) ||
+              googlePathPoints(gs.path)[0] || null;
+            var st = {
+              type: mv.type, modifier: mv.modifier,
+              name: road.name, ref: road.ref,
+              destinations: "", exits: "",
+              distance: dist,
+              duration: (gs.staticDurationSec || 0) * durScale,
+              cum: acc,
+              maneuver: { type: mv.type, modifier: mv.modifier,
+                          exit: mv.exit || undefined,
+                          location: start ? [start.lng, start.lat] : null },
+              classes: [],
+              lat: start ? start.lat : null,
+              lng: start ? start.lng : null,
+              googleInstruction: gs.instructions || "",
+              googleManeuver: gs.maneuver || ""
+            };
+            st.instruction = instructionFor(st);
+            st.arrow = arrowFor(st);
+            steps.push(st);
+            acc += dist;
+            if (road.ref) {
+              refKm[road.ref] = (refKm[road.ref] || 0) + dist / 1000;
+            } else {
+              noRefKm += dist / 1000;
+            }
+            if (/巷|弄/.test(st.name)) alleyKm += dist / 1000;
+            if (st.modifier === "uturn") uturns++;
+            if (st.type === "off ramp" || st.type === "on ramp") rampCount++;
+            if (dist > 0 && isFreewayStepName(st.name, st.ref)) {
+              freewayKm += dist / 1000;
+            }
+            if (dist > 0) {
+              var gg = guguanDejiHit(st.name, st.ref,
+                stepGeometryPoints(latlngs, cum, st.cum,
+                                   st.cum + dist) || stepPos(st));
+              if (gg) {
+                var ggLabel = gg + "（" + fmtDist(dist) + "）";
+                if (bad.indexOf(ggLabel) === -1) bad.push(ggLabel);
+              }
+            }
+          });
+          /* 最後一步補抵達（Google 最後一步常是轉入目的地
+             道路，沒有 arrive 步驟；導航抵達判定靠距離，
+             補一步讓步驟清單與語音收尾完整） */
+          var lastPt = latlngs[latlngs.length - 1];
+          var arrive = {
+            type: "arrive", modifier: "", name: "", ref: "",
+            destinations: "", exits: "", distance: 0, duration: 0,
+            cum: acc,
+            maneuver: { type: "arrive", modifier: "",
+                        location: [lastPt.lng, lastPt.lat] },
+            classes: [], lat: lastPt.lat, lng: lastPt.lng
+          };
+          arrive.instruction = instructionFor(arrive);
+          arrive.arrow = arrowFor(arrive);
+          steps.push(arrive);
+          var route = {
+            distance: distance, duration: duration,
+            rawDuration: raw.staticDurationSec || duration,
+            latlngs: latlngs, cum: cum, steps: steps,
+            blocked: bad, warn9ding: 0, note3jia: 0,
+            mountainControl: mountainControlSegments(
+              { steps: steps, latlngs: latlngs, cum: cum }),
+            freewayKm: freewayKm, vehicleMode: "car",
+            scannedSteps: steps.length, refKm: refKm,
+            alleyKm: alleyKm, uturns: uturns, rampCount: rampCount,
+            noRefKm: noRefKm,
+            qualitySec: alleyKm * 300 + uturns * 240 +
+                        rampCount * 40 + noRefKm * 6,
+            source: "google", traffic: true
+          };
+          /* 有給起訖才做保險檢查（JS／REST 呼叫端都給）；
+             不合格回 null，呼叫端濾掉後無路線就拋錯退 OSRM */
+          if ((origin || dest) &&
+              !googleRouteSane(route, origin, dest)) return null;
+          return route;
+        }
+        function googleJsRouteToRaw(route) {
+          return {
+            distanceMeters: route.distanceMeters,
+            durationSec: route.durationMillis != null
+              ? route.durationMillis / 1000 : 0,
+            staticDurationSec: route.staticDurationMillis != null
+              ? route.staticDurationMillis / 1000 : 0,
+            path: route.path || [],
+            legs: (route.legs || []).map(function (leg) {
+              return { steps: (leg.steps || []).map(function (st) {
+                return {
+                  distanceMeters: st.distanceMeters,
+                  staticDurationSec: st.staticDurationMillis != null
+                    ? st.staticDurationMillis / 1000 : 0,
+                  instructions: st.instructions || "",
+                  maneuver: st.maneuver || "",
+                  path: st.path || [],
+                  startLocation: st.startLocation,
+                  endLocation: st.endLocation
+                };
+              }) };
+            })
+          };
+        }
+        function googleRestRouteToRaw(route) {
+          return {
+            distanceMeters: route.distanceMeters,
+            durationSec: googleDurationSec(route.duration),
+            staticDurationSec: googleDurationSec(route.staticDuration),
+            path: decodeGooglePolyline(
+              route.polyline && route.polyline.encodedPolyline),
+            legs: (route.legs || []).map(function (leg) {
+              return { steps: (leg.steps || []).map(function (st) {
+                var ni = st.navigationInstruction || {};
+                return {
+                  distanceMeters: st.distanceMeters,
+                  staticDurationSec:
+                    googleDurationSec(st.staticDuration),
+                  instructions: ni.instructions || "",
+                  maneuver: ni.maneuver || "",
+                  path: decodeGooglePolyline(
+                    st.polyline && st.polyline.encodedPolyline),
+                  startLocation: st.startLocation &&
+                    st.startLocation.latLng,
+                  endLocation: st.endLocation && st.endLocation.latLng
+                };
+              }) };
+            })
+          };
+        }
+        var GOOGLE_JS_FIELDS = ["distanceMeters", "durationMillis",
+          "staticDurationMillis", "path", "legs"];
+        var GOOGLE_REST_FIELD_MASK = [
+          "routes.distanceMeters", "routes.duration",
+          "routes.staticDuration", "routes.polyline.encodedPolyline",
+          "routes.legs.distanceMeters", "routes.legs.duration",
+          "routes.legs.staticDuration",
+          "routes.legs.steps.distanceMeters",
+          "routes.legs.steps.staticDuration",
+          "routes.legs.steps.polyline.encodedPolyline",
+          "routes.legs.steps.startLocation",
+          "routes.legs.steps.endLocation",
+          "routes.legs.steps.navigationInstruction"
+        ].join(",");
+        function googleComputeViaJs(origin, dest, intermediates,
+                                    alternatives) {
+          if (!(window.google && google.maps &&
+                google.maps.importLibrary)) {
+            return Promise.reject(new Error("Google routes 程式庫未載入"));
+          }
+          bumpGoogleRouteCount();
+          return googleWithTimeout(
+            google.maps.importLibrary("routes").then(function (lib) {
+              return lib.Route.computeRoutes({
+                origin: { lat: origin.lat, lng: origin.lng },
+                destination: { lat: dest.lat, lng: dest.lng },
+                intermediates: intermediates.map(function (p) {
+                  return { location: { lat: p.lat, lng: p.lng },
+                           via: true };
+                }),
+                travelMode: "DRIVING",
+                routingPreference: "TRAFFIC_AWARE",
+                computeAlternativeRoutes: !!alternatives,
+                language: "zh-TW", region: "TW",
+                polylineQuality: "HIGH_QUALITY",
+                fields: GOOGLE_JS_FIELDS
+              });
+            }), GOOGLE_ROUTE_TIMEOUT_MS).then(function (res) {
+            var routes = (res && res.routes || []).map(function (r) {
+              return parseGoogleRoute(googleJsRouteToRaw(r), origin, dest);
+            }).filter(function (r) { return !!r; });
+            if (!routes.length) throw new Error("Google 無路線");
+            return routes;
+          });
+        }
+        function googleComputeViaRest(origin, dest, intermediates,
+                                      alternatives) {
+          bumpGoogleRouteCount();
+          var ctrl = ("AbortController" in window)
+            ? new AbortController() : null;
+          var timer = ctrl ? setTimeout(function () {
+            ctrl.abort();
+          }, GOOGLE_ROUTE_TIMEOUT_MS) : null;
+          function wp(p) {
+            return { location: { latLng: {
+              latitude: p.lat, longitude: p.lng } } };
+          }
+          var body = {
+            origin: wp(origin), destination: wp(dest),
+            intermediates: intermediates.map(function (p) {
+              var w = wp(p); w.via = true; return w;
+            }),
+            travelMode: "DRIVE",
+            routingPreference: "TRAFFIC_AWARE",
+            computeAlternativeRoutes: !!alternatives,
+            languageCode: "zh-TW", regionCode: "TW",
+            polylineQuality: "HIGH_QUALITY",
+            polylineEncoding: "ENCODED_POLYLINE"
+          };
+          return fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": gmaps.key,
+              "X-Goog-FieldMask": GOOGLE_REST_FIELD_MASK
+            },
+            body: JSON.stringify(body),
+            signal: ctrl ? ctrl.signal : undefined
+          }).then(function (r) {
+            if (timer) clearTimeout(timer);
+            if (!r.ok) {
+              throw new Error("Google Routes HTTP " + r.status);
+            }
+            return r.json();
+          }, function (e) {
+            if (timer) clearTimeout(timer);
+            throw e;
+          }).then(function (data) {
+            var routes = (data.routes || []).map(function (r) {
+              return parseGoogleRoute(googleRestRouteToRaw(r), origin, dest);
+            }).filter(function (r) { return !!r; });
+            if (!routes.length) throw new Error("Google 無路線");
+            return routes;
+          });
+        }
+        /* 一組起訖＋經由點的 Google 查詢（5 分鐘快取）：
+           先 JS 程式庫、失敗改 REST；兩者都失敗才拋錯，
+           由呼叫端退回 OSRM。 */
+        function fetchGoogleRoutes(kind, origin, dest, intermediates,
+                                   alternatives) {
+          intermediates = (intermediates || []).slice(0, 10);
+          var key = kind + "|" +
+            origin.lat.toFixed(5) + "," + origin.lng.toFixed(5) + "|" +
+            dest.lat.toFixed(5) + "," + dest.lng.toFixed(5) + "|" +
+            intermediates.map(function (p) {
+              return p.lat.toFixed(5) + "," + p.lng.toFixed(5);
+            }).join(";") + "|" + (alternatives ? "alt" : "one");
+          var hit = googleRouteCache[key];
+          if (hit && Date.now() - hit.at < GOOGLE_ROUTE_CACHE_MS) {
+            return hit.promise.then(function (routes) {
+              return routes.map(function (r) {
+                return Object.assign({}, r);
+              });
+            });
+          }
+          var promise = googleComputeViaJs(
+            origin, dest, intermediates, alternatives)
+            .catch(function () {
+              return googleComputeViaRest(
+                origin, dest, intermediates, alternatives);
+            });
+          googleRouteCache[key] = { at: Date.now(), promise: promise };
+          promise.catch(function () {
+            delete googleRouteCache[key];
+          });
+          return promise.then(function (routes) {
+            return routes.map(function (r) {
+              return Object.assign({}, r);
+            });
+          });
+        }
+        /* 汽車 Google 候選組：直達（含替代）＋跨山脈北線／
+           南線走廊＋北宜／基隆＋國3優先（.24 經由點，
+           intermediates 不超過 10 個，取最疏的一組鎖國3）。
+           騎乘中重新規劃只算需要的組，省查詢次數。 */
+        function carGoogleSets(origin, dest, onlyMode, forceGuo3) {
+          var all = carPointSets(origin, dest, forceGuo3);
+          var guo3Sets = all.filter(function (set) {
+            return set.plan.direction === "car-g3pref";
+          }).sort(function (a, b) {
+            /* Google via 經由點取最疏的一組（約每 39 公里
+               一點）：點太密容易被吸附到交流道繞路，疏組
+               已能鎖住國3走廊（.24 勝出組同為疏組） */
+            return a.points.length - b.points.length;
+          });
+          var picked = [];
+          all.forEach(function (set) {
+            var id = set.plan.direction;
+            if (id === "car-g1" || id === "car-g3" ||
+                id === "car-g3pref") return;
+            picked.push(set);
+          });
+          if (guo3Sets.length) picked.push(guo3Sets[0]);
+          if (!onlyMode) return picked;
+          if (onlyMode === "shortest" && forceGuo3 && guo3Sets.length) {
+            return [guo3Sets[0]];
+          }
+          if (onlyMode === "mountain") {
+            return picked.filter(function (set) {
+              return set.plan.direction === "car-direct";
+            });
+          }
+          /* best／express／shortest 重新規劃：直達＋跨山脈
+             走廊（主卡不能只剩中橫山路） */
+          return picked.filter(function (set) {
+            var id = set.plan.direction;
+            return id === "car-direct" || id === "car-north" ||
+                   id.indexOf("car-south") === 0;
+          });
+        }
+        function tagCarRoutes(routes, set) {
+          routes.forEach(function (r) {
+            r.viaPoints = set.points.slice(1, -1).map(function (p) {
+              return { label: p.label || "", lat: p.lat, lng: p.lng,
+                       kind: p.kind || "" };
+            });
+            r.direction = set.plan.direction;
+            r.directionLabel = set.plan.directionLabel;
+            r.viaLabel = set.viaLabel || set.plan.viaLabel;
+            r.planZones = set.plan.zones;
+            r.planNodes = set.plan.nodes;
+          });
+          return routes;
+        }
+        function carOsrmCandidates(origin, dest, forceGuo3, onlyMode) {
+          return fetchSetsPool(carPointSets(origin, dest, forceGuo3))
+            .then(function (routes) {
+              routes.forEach(function (r) { r.source = "osrm"; });
+              var c = buildCandidatesFromPools(
+                [routes, [], [], []], onlyMode);
+              c.vhState = "car";
+              c._vhDone = true;
+              c.googleFallback = true;
+              c.googleTraffic = false;
+              return c;
+            });
+        }
+        function fetchCarCandidates(origin, dest, onlyMode, forceGuo3) {
+          /* 無金鑰：直接 OSRM，卡片註明路況無法取得 */
+          if (!gmaps.key) {
+            return carOsrmCandidates(origin, dest, forceGuo3, onlyMode);
+          }
+          /* 騎乘中重新規劃：兩次 Google 至少間隔 60 秒，
+             否則改用 OSRM（快取命中不算新查詢，但間隔內
+             一律 OSRM，避免頻繁重規劃燒額度） */
+          if (onlyMode &&
+              Date.now() - googleLastReplanAt < GOOGLE_REPLAN_MIN_MS) {
+            return carOsrmCandidates(origin, dest, forceGuo3, onlyMode);
+          }
+          var sets = carGoogleSets(origin, dest, onlyMode, forceGuo3);
+          var countBefore = googleRouteCountToday();
+          return Promise.all(sets.map(function (set) {
+            var intermediates = set.points.slice(1, -1).slice(0, 10);
+            var alternatives =
+              set.plan.direction === "car-direct" &&
+              !intermediates.length;
+            return fetchGoogleRoutes(
+              set.plan.direction, origin, dest,
+              intermediates, alternatives)
+              .then(function (routes) {
+                return { set: set, routes: tagCarRoutes(routes, set) };
+              })
+              .catch(function () {
+                return { set: set, routes: null };
+              });
+          })).then(function (results) {
+            if (onlyMode &&
+                googleRouteCountToday() > countBefore) {
+              googleLastReplanAt = Date.now();
+            }
+            var direct = results.filter(function (x) {
+              return x.set.plan.direction === "car-direct";
+            })[0];
+            var anyGoogle = results.some(function (x) {
+              return x.routes && x.routes.length;
+            });
+            /* 直達組失敗或全失敗（額度／逾時／金鑰錯誤）：
+               整批退回 OSRM，不給半套 Google 結果 */
+            if (!anyGoogle || (direct && !direct.routes)) {
+              return carOsrmCandidates(
+                origin, dest, forceGuo3, onlyMode);
+            }
+            /* 個別走廊／國3組失敗：該組補 OSRM，卡片依來源
+               分別標「含即時路況」或路況無法取得 */
+            var failed = results.filter(function (x) {
+              return !x.routes;
+            });
+            var supplement = failed.length
+              ? fetchSetsPool(failed.map(function (x) {
+                  return x.set;
+                })).catch(function () { return []; })
+              : Promise.resolve([]);
+            return supplement.then(function (osrmRoutes) {
+              var pool = [], seen = {};
+              results.forEach(function (x) {
+                (x.routes || []).forEach(function (r) {
+                  var k = Math.round(r.distance / 10) + "/" +
+                          Math.round(r.duration / 10) + "/" +
+                          (r.direction || "");
+                  if (!seen[k]) { seen[k] = true; pool.push(r); }
+                });
+              });
+              osrmRoutes.forEach(function (r) {
+                r.source = "osrm";
+                var k = Math.round(r.distance / 10) + "/" +
+                        Math.round(r.duration / 10) + "/" +
+                        (r.direction || "");
+                if (!seen[k]) { seen[k] = true; pool.push(r); }
+              });
+              if (!pool.length) {
+                return carOsrmCandidates(
+                  origin, dest, forceGuo3, onlyMode);
+              }
+              var c = buildCandidatesFromPools(
+                [pool, [], [], []], onlyMode);
+              c.vhState = "car";
+              c._vhDone = true;
+              c.googleTraffic = true;
+              c.googleFallback = failed.length > 0;
+              return c;
+            });
+          });
+        }
+
         /* 三種模式分別產生、分別挑選（每種都比較順／逆時針兩方向）。
            某模式自己的候選全含禁行路段時：best／shortest 退回其他模式
            的安全路線（fallback 標記，說明文字會註明）；express 不退回。
@@ -7839,15 +8515,11 @@
             var forceGuo3 = onlyMode === "shortest" &&
               nav.candidates &&
               nav.candidates.shortestLabel === "國3優先";
-            return fetchSetsPool(
-              carPointSets(carOrigin, carDest, forceGuo3))
-              .then(function (routes) {
-                var c = buildCandidatesFromPools(
-                  [routes, [], [], []], onlyMode);
-                c.vhState = "car";
-                c._vhDone = true;
-                return c;
-              });
+            /* .25：汽車改用 Google 路況路線（無金鑰／失敗／
+               重新規劃間隔未滿 60 秒時自動退回 OSRM，
+               見 fetchCarCandidates）；重機不進此分支 */
+            return fetchCarCandidates(
+              carOrigin, carDest, onlyMode, forceGuo3);
           }
           vhWarmup();
           var modes = ["best", "express", "shortest"];
@@ -8690,6 +9362,9 @@
           if (vmr) vmr.textContent = vehicleModeLabel();
           var carNoteEl = document.getElementById("carIntervalNote");
           if (carNoteEl) carNoteEl.hidden = !isCarMode();
+          if (typeof renderGoogleRouteCount === "function") {
+            renderGoogleRouteCount();
+          }
           var mountainEl = document.getElementById("mountainControlNote");
           if (mountainEl) mountainEl.hidden = true;
           var cl = nav.candidates || {};
@@ -8803,6 +9478,12 @@
                 (subNote && !(isCarMode() && mode === "express" &&
                               /^(國道約|此路線未走國道)/.test(subNote))
                   ? "\n" + subNote : "") +
+                (isCarMode()
+                  ? (c[mode].source === "google"
+                      ? "\n含即時路況"
+                      : cl.googleFallback
+                        ? "\n路況資料無法取得，改用一般路線" : "")
+                  : "") +
                 (mode === "mountain"
                   ? "\n⚠ 山區管制路段" +
                     (!isCarMode() ||
@@ -8872,6 +9553,12 @@
                 : "") +
               (mountainAny
                 ? "<br><strong>⚠ " + MOUNTAIN_CONTROL_TEXT + "</strong>"
+                : "") +
+              (c.googleTraffic
+                ? "<br>Google 路線時間<strong>含即時路況</strong>，到達時間依含路況時間估算。"
+                : "") +
+              (c.googleFallback
+                ? "<br>路況資料無法取得，改用一般路線（OSRM）。"
                 : "") +
               "<br><small>國道區間測速資料暫缺，不會提醒</small>";
             return;
@@ -8951,6 +9638,8 @@
             warn9ding: route.warn9ding || 0, note3jia: route.note3jia || 0,
             mountainControl: routeMountainControl(route),
             freewayKm: freewayKmOf(route),
+            source: route.source || null,
+            traffic: !!route.traffic,
             vehicleMode: route.vehicleMode || nav.vehicleMode,
             scannedSteps: route.scannedSteps || route.steps.length,
             blocked: route.blocked || [],
@@ -9043,6 +9732,8 @@
             warn9ding: data.warn9ding || 0, note3jia: data.note3jia || 0,
             mountainControl: data.mountainControl || [],
             freewayKm: data.freewayKm != null ? data.freewayKm : null,
+            source: data.source || null,
+            traffic: !!data.traffic,
             vehicleMode: data.vehicleMode || nav.vehicleMode,
             blocked: data.blocked || [],
             refKm: data.refKm || {}, viaPoints: data.viaPoints || null,
@@ -9098,6 +9789,8 @@
             bestNote: c.bestNote || "",
             shortestNote: c.shortestNote || "",
             expressNote: c.expressNote || "",
+            googleTraffic: !!c.googleTraffic,
+            googleFallback: !!c.googleFallback,
             directionSummary: c.directionSummary || []
           };
         }
@@ -9136,6 +9829,8 @@
             bestNote: data.bestNote || "",
             shortestNote: data.shortestNote || "",
             expressNote: data.expressNote || "",
+            googleTraffic: !!data.googleTraffic,
+            googleFallback: !!data.googleFallback,
             directionSummary: data.directionSummary || [],
             blockedPreview: null
           };
@@ -10860,6 +11555,9 @@
           document.body.classList.toggle("car-mode", isCarMode());
           var vmr = document.getElementById("vehicleModeResult");
           if (vmr) vmr.textContent = vehicleModeLabel();
+          if (typeof renderGoogleRouteCount === "function") {
+            renderGoogleRouteCount();
+          }
         }
         function setVehicleMode(next) {
           if (next === nav.vehicleMode) return;
@@ -10946,7 +11644,7 @@
             : '<div class="verdict-title">路線掃描確認中…</div>';
           renderRouteModeInfo();
           navStatusEl.textContent = isCarMode()
-            ? "🚗 汽車模式：規劃最佳／國道優先／最短（西部南北向改國3優先）三種路線中（會走國道）…"
+            ? "🚗 汽車模式：以 Google 路況規劃最佳／國道優先／最短（西部南北向改國3優先）三種路線中（會走國道；路況無法取得時改用一般路線）…"
             : (plans[0] && plans[0].direction === "local"
               ? "市區路線規劃中，逐條掃描候選…" : "規劃最佳／快速道路／最短三種路線中…") +
               "（路名掃描通過即可開始，道路等級複查在背景進行）";
@@ -14172,7 +14870,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.24";
+        var APP_VERSION = "2026-12-14.25";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
