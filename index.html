@@ -2103,6 +2103,14 @@
             <button type="button" class="view-btn" data-view="3d" aria-pressed="true">3D</button>
           </div>
         </div>
+        <div class="orient-row" id="appVersionRow">
+          <span class="orient-label">版本</span>
+          <div class="gm-key-box">
+            <button type="button" id="checkUpdateBtn">檢查更新</button>
+          </div>
+          <span class="locate-status" id="appVersionText" role="status"></span>
+          <span class="locate-status" id="updateCheckStatus" role="status"></span>
+        </div>
 
         <h3>測速照相提醒</h3>
         <p class="detail-text"><span id="camDataSource">測速資料：警政署固定式測速，下載日期2026-12-13，1,908支。</span>內建資料共 1,908 筆（座標、速限、拍攝方向、地址），其中地址或方向標示「區間測速」者 51 筆。規劃路線後，地圖會標示沿線（路線 130 公尺內）且拍攝方向與行進方向相符的測速點並顯示全程支數：雙向都提醒，單向只提醒同向，方向不明保守提醒。騎乘中依車速約 15 秒前（市區約 300 公尺）語音播報「前方XXX公尺測速照相，速限XX」並顯示橫幅，橫幅依車速分級（遠且慢黃色、接近速限橘色、超速紅色閃爍）；車速在速限減 10 以下只播一次，接近速限時約 8 秒前再提醒一次，超速立即語音警告並每 3 秒響警示音直到降回速限內；偏離路線時改用目前位置與行進方向比對前方測速點，照常提醒。區間測速以紫色標示，通過時進入區間模式，顯示平均速度與剩餘距離，平均超速會警告。提醒可在路線畫面或騎乘選單開關，預設開啟。資料以固定式為主、區間測速資料有限（區間只有一個座標點，起訖位置是從地址里程推估，畫面標「估計」；判不出長度的追蹤 3 公里後請依現場標誌），也可能有新增、移設或座標誤差，仍建議搭配神盾測速照相，並以現場標誌與速限為準。</p>
@@ -16380,13 +16388,21 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.35";
+        var APP_VERSION = "2026-12-14.36";
         var updateBarEl = document.getElementById("updateBar");
-        var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
+        var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now(), manual: false };
         function goLatestVersion(v) {
           try { sessionStorage.setItem("hongpai-update-tried", v); } catch (e) { /* 忽略 */ }
           var base = location.pathname.replace(/[^\/]*$/, "");
           location.replace(base + "?v=" + encodeURIComponent(v));
+        }
+        var appVersionTextEl = document.getElementById("appVersionText");
+        if (appVersionTextEl) appVersionTextEl.textContent = "版本 " + APP_VERSION;
+        var updateCheckStatusEl = document.getElementById("updateCheckStatus");
+        function reportManualUpdate(msg) {
+          if (!updateState.manual) return;
+          updateState.manual = false;
+          if (updateCheckStatusEl) updateCheckStatusEl.textContent = msg;
         }
         function checkForUpdate(force) {
           var nowMs = Date.now();
@@ -16400,7 +16416,8 @@
           }).then(function (data) {
             updateState.checking = false;
             var v = data && data.v ? String(data.v) : "";
-            if (!v || v === APP_VERSION) return;
+            if (!v) { reportManualUpdate("檢查更新失敗，請稍後再試"); return; }
+            if (v === APP_VERSION) { reportManualUpdate("已是最新版"); return; }
             updateState.latest = v;
             var tried = "";
             try { tried = sessionStorage.getItem("hongpai-update-tried") || ""; } catch (e) { /* 忽略 */ }
@@ -16408,16 +16425,20 @@
             var idle = !nav.navigating && !nav.route &&
               !originEl.value.trim() && !destEl.value.trim();
             if (fresh && !nav.navigating && tried !== v) {
+              reportManualUpdate("有新版 " + v + "，正在更新…");
               goLatestVersion(v);
               return;
             }
             if (idle && tried !== v) {
+              reportManualUpdate("有新版 " + v + "，正在更新…");
               goLatestVersion(v);
               return;
             }
+            reportManualUpdate("有新版 " + v + "，請點上方更新提示");
             if (updateBarEl) updateBarEl.hidden = false;
           }).catch(function () {
             updateState.checking = false;
+            reportManualUpdate("檢查更新失敗，請稍後再試");
           });
         }
         if (updateBarEl) {
@@ -16426,6 +16447,14 @@
                 !window.confirm("正在導航中。要結束導航並更新到新版嗎？")) return;
             if (nav.navigating) stopNavigation(false);
             goLatestVersion(updateState.latest || String(Date.now()));
+          });
+        }
+        var checkUpdateBtnEl = document.getElementById("checkUpdateBtn");
+        if (checkUpdateBtnEl) {
+          checkUpdateBtnEl.addEventListener("click", function () {
+            updateState.manual = true;
+            if (updateCheckStatusEl) updateCheckStatusEl.textContent = "檢查更新中…";
+            checkForUpdate(true);
           });
         }
         document.addEventListener("visibilitychange", function () {
