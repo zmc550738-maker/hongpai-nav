@@ -5483,15 +5483,8 @@
           route.lkAuxEntryHit = null;
           route.narrowWarn = null;
           if (!lkAux || isCarMode()) return route;
-          route.blocked = route.blocked || [];
-          var hit = lkAuxRouteEntryHit(route);
-          if (hit) {
-            route.lkAuxEntryHit = hit.name;
-            var label = "導航王輔助資料：禁行入口（" + hit.name + "）";
-            if (route.blocked.indexOf(label) === -1) {
-              route.blocked.push(label);
-            }
-          }
+          /* 規劃不以入口座標排除候選：入口常落在平面路上，
+             會誤擋合法道路；匝道本身由 banned 比對處理。 */
           route.narrowWarn = lkAuxRouteNarrowWarn(route);
           return route;
         }
@@ -5512,10 +5505,24 @@
             return;
           }
           nav.auxWarned = nav.auxWarned || {};
-          var near = lkAuxBannedEntriesNear(pos, 300);
+          /* 只在容易走錯時播：已偏離路線，或下一個轉彎點在
+             入口 150 公尺內；沿路線直行經過入口不播。 */
+          var nextTurn = null;
+          if (nav.route && s != null) {
+            for (var k = 0; k < nav.route.steps.length; k++) {
+              if (nav.route.steps[k].cum > s + 15) {
+                nextTurn = nav.route.steps[k]; break;
+              }
+            }
+          }
+          var near = lkAuxBannedEntriesNear(pos, 200);
           for (var i = 0; i < near.length; i++) {
             var e = near[i];
             if (lkAngleDiff(bearingDeg(pos, e), heading) > 45) continue;
+            var turnNearEntry = nextTurn && nextTurn.lat != null &&
+              nextTurn.type !== "arrive" &&
+              haversineKm(nextTurn, e) * 1000 <= 150;
+            if (!nav.offRoute && !turnNearEntry) continue;
             var text = "前方" + e.name + "，重機禁行，請勿進入";
             lkAuxShowWarn("⚠ " + text);
             if (!nav.auxWarned[e.id]) {
@@ -16219,7 +16226,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.30";
+        var APP_VERSION = "2026-12-14.31";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
