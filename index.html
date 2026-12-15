@@ -5514,9 +5514,14 @@
           var nextTurn = null;
           if (nav.route && s != null) {
             for (var k = 0; k < nav.route.steps.length; k++) {
-              if (nav.route.steps[k].cum > s + 15) {
-                nextTurn = nav.route.steps[k]; break;
-              }
+              var cand = nav.route.steps[k];
+              if (cand.cum <= s + 15) continue;
+              /* 跳過不播報步驟（new name／depart／continue 直行），
+                 只拿真正轉彎、上下匝道、匯入、岔路、圓環、迴轉
+                 的步驟比對入口 150 公尺，避免直行換路名就誤播。 */
+              if (turnStepSilent(cand)) continue;
+              if (!isEntryWarnTurnStep(cand)) continue;
+              nextTurn = cand; break;
             }
           }
           var near = lkAuxBannedEntriesNear(pos, 200);
@@ -6778,6 +6783,25 @@
         /* 簡潔模式不播的步驟：只是換路名／出發／直行延續，
            只更新轉彎卡。continue 加 slight left／right（岔路）、
            靠左靠右、上下匝道、匯入、圓環、迴轉都照播。 */
+        /* 入口警告比對用的「真正轉彎」步驟：轉彎／上下匝道／
+           匯入／岔路／圓環／迴轉（含 continue 靠左靠右與迴轉）；
+           new name、depart、continue 直行、arrive 都不算。 */
+        function isEntryWarnTurnStep(step) {
+          if (!step) return false;
+          var t = step.type || "";
+          if (t === "turn" || t === "on ramp" || t === "off ramp" ||
+              t === "merge" || t === "fork" || t === "end of road" ||
+              t === "roundabout" || t === "rotary" ||
+              t === "exit roundabout" || t === "exit rotary") return true;
+          if (t === "continue") {
+            var mod = step.modifier || "";
+            return mod === "left" || mod === "right" ||
+                   mod === "slight left" || mod === "slight right" ||
+                   mod === "sharp left" || mod === "sharp right" ||
+                   mod === "uturn";
+          }
+          return false;
+        }
         function turnStepSilent(step) {
           if (nav.turnDetail || !step) return false;
           if (step.type === "new name" || step.type === "depart") return true;
@@ -7730,10 +7754,23 @@
           var m = (step && step.maneuver) || {};
           var type = m.type || (step && step.type) || "";
           if (type === "arrive") return "arrive";
-          if (type === "roundabout" || type === "rotary" ||
-              type === "exit roundabout" || type === "exit rotary")
-            return "roundabout";
           var mod = m.modifier || (step && step.modifier) || "";
+          if (type === "roundabout" || type === "rotary" ||
+              type === "exit roundabout" || type === "exit rotary") {
+            /* 出口方向編進種類：台灣靠右、圓環逆時針，入口在
+               下方時第 1 出口往右（東）、第 2 出口往上（北）、
+               第 3 出口往左（西）、第 4 出口往下（南，迴轉）；
+               沒有出口序號就看 modifier，都沒有預設往上。 */
+            var exitN = Number(m.exit || (step && step.exit) || 0);
+            if (exitN >= 1) {
+              return "roundabout-" +
+                ["e", "n", "w", "s"][(exitN - 1) % 4];
+            }
+            if (mod.indexOf("right") !== -1) return "roundabout-e";
+            if (mod.indexOf("left") !== -1) return "roundabout-w";
+            if (mod === "uturn") return "roundabout-s";
+            return "roundabout-n";
+          }
           if (type === "on ramp" || type === "off ramp" ||
               type === "merge" || type === "fork") {
             var side = sideOfModifier(mod);
@@ -7766,18 +7803,30 @@
             "right": "M20 56 V38 Q20 24 34 24 H46 M34 12 L48 24 L34 36",
             "slight-left": "M42 56 C42 40 34 30 22 18 M36 16 L20 15 L23 31",
             "slight-right": "M22 56 C22 40 30 30 42 18 M28 16 L44 15 L41 31",
-            "sharp-left": "M44 58 V32 Q44 16 30 16 Q16 16 16 30 V44 M6 36 L16 50 L26 36",
-            "sharp-right": "M20 58 V32 Q20 16 34 16 Q48 16 48 30 V44 M38 36 L48 50 L58 36",
-            "uturn": "M44 58 V30 Q44 12 32 12 Q20 12 20 30 V46 M10 38 L20 52 L30 38",
-            "roundabout": "M32 60 V52 M43 27 L53 15 M41 16 L54 13 L52 27"
+            /* 大角度：直線往上再往後下方斜折約 135 度，
+               不要畫成 U 形（跟迴轉區分） */
+            "sharp-left": "M42 58 V18 L17 43 M17 31 V43 H29",
+            "sharp-right": "M22 58 V18 L47 43 M47 31 V43 H35",
+            "uturn": "M44 58 V30 Q44 12 32 12 Q20 12 20 30 V46 M10 38 L20 52 L30 38"
           };
           var inner;
           if (kind === "arrive") {
             inner = '<path d="M22 58 V8" fill="none"/>' +
               '<path d="M22 11 H47 L39 20 L47 29 H22 Z" fill="currentColor" stroke="none"/>';
-          } else if (kind === "roundabout") {
-            inner = '<circle cx="32" cy="37" r="15" fill="none"/>' +
-              '<path d="' + p.roundabout + '" fill="none"/>';
+          } else if (kind.indexOf("roundabout") === 0) {
+            /* 下方進入線接逆時針環（台灣靠右行駛）：淡色整環
+               ＋實線走法（進入→逆時針繞到出口→離開箭頭），
+               出口方向由種類後綴 e／n／w／s 決定，預設往上。 */
+            var dir = kind.slice(-1);
+            var route = {
+              "e": "M32 62 V48 A15 15 0 0 0 47 33 H54 M47 26 L56 33 L47 40",
+              "n": "M32 62 V48 A15 15 0 0 0 32 18 V11 M25 18 L32 9 L39 18",
+              "w": "M32 62 V48 A15 15 0 1 0 17 33 H10 M17 26 L8 33 L17 40",
+              "s": "M40 62 V44 A15 15 0 1 0 24 46 V54 M17 47 L24 57 L31 47"
+            }[dir] || "M32 62 V48 A15 15 0 0 0 32 18 V11 M25 18 L32 9 L39 18";
+            inner = '<circle cx="32" cy="33" r="15" fill="none" ' +
+              'stroke-opacity="0.35"/>' +
+              '<path d="' + route + '" fill="none"/>';
           } else {
             inner = '<path d="' + (p[kind] || p.straight) + '" fill="none"/>';
           }
@@ -16293,7 +16342,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.32";
+        var APP_VERSION = "2026-12-14.33";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
