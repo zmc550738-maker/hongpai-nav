@@ -787,7 +787,10 @@
         border-radius: 18px; padding: 16px 18px; margin-top: 12px;
         box-shadow: 0 10px 28px rgba(4, 32, 28, 0.35);
       }
-      .nav-arrow { font-size: 58px; font-weight: 900; line-height: 1; flex: none; min-width: 64px; text-align: center; }
+      .nav-arrow { flex: none; width: 64px; height: 64px; color: #fff; }
+      .nav-arrow svg, .turn-arrow-svg { display: block; width: 100%; height: 100%; }
+      .nav-lane .turn-arrow-svg { width: 26px; height: 26px; margin: 0 auto; }
+      li .turn-arrow-svg { display: inline-block; width: 20px; height: 20px; vertical-align: -4px; margin-right: 6px; }
       .nav-banner-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
       .nav-distance {
         order: -1;
@@ -1959,7 +1962,7 @@
             <p class="cam-summary" id="camSummary" role="status" hidden></p>
             <div id="navAlertArea"></div>
             <div class="nav-banner" id="navBanner" hidden>
-              <div class="nav-arrow" id="navArrow" aria-hidden="true">↑</div>
+              <div class="nav-arrow" id="navArrow" aria-hidden="true"></div>
               <div class="nav-banner-main">
                 <div class="nav-instruction" id="navInstruction">—</div>
                 <div class="nav-lanes" id="navLanes" hidden aria-hidden="true"></div>
@@ -4150,6 +4153,7 @@
         var navAlertArea = document.getElementById("navAlertArea");
         var navBanner = document.getElementById("navBanner");
         var navArrowEl = document.getElementById("navArrow");
+        setNavArrow("straight");
         var navInstructionEl = document.getElementById("navInstruction");
         var navLanesEl = document.getElementById("navLanes");
         var navDistanceEl = document.getElementById("navDistance");
@@ -7719,27 +7723,73 @@
           }
         }
 
+        /* 轉彎箭頭一律 SVG（Unicode 在 iPhone 會變表情符號）：
+           arrowFor 回傳種類，arrowSvgHtml 畫白色粗線圓頭箭頭，
+           轉彎卡／預告／步驟清單／車道示意共用同一套。 */
         function arrowFor(step) {
-          var m = step.maneuver || {};
-          var type = m.type || step.type || "";
-          if (type === "arrive") return "⚑";
-          if (type === "roundabout" || type === "rotary") return "⟳";
-          /* 匝道／匯入／分岔：箭頭跟靠左靠右一致，不用水平箭頭 */
+          var m = (step && step.maneuver) || {};
+          var type = m.type || (step && step.type) || "";
+          if (type === "arrive") return "arrive";
+          if (type === "roundabout" || type === "rotary" ||
+              type === "exit roundabout" || type === "exit rotary")
+            return "roundabout";
+          var mod = m.modifier || (step && step.modifier) || "";
           if (type === "on ramp" || type === "off ramp" ||
               type === "merge" || type === "fork") {
-            var side = sideOfModifier(m.modifier || step.modifier);
-            if (side === "right") return "↗";
-            if (side === "left") return "↖";
+            var side = sideOfModifier(mod);
+            if (side === "right") return "slight-right";
+            if (side === "left") return "slight-left";
+            return "straight";
           }
-          switch (m.modifier) {
-            case "left": return "←";
-            case "right": return "→";
-            case "slight left": return "↖";
-            case "slight right": return "↗";
-            case "sharp left": return "↩";
-            case "sharp right": return "↪";
-            case "uturn": return "⤴";
-            default: return "↑";
+          switch (mod) {
+            case "left": return "left";
+            case "right": return "right";
+            case "slight left": return "slight-left";
+            case "slight right": return "slight-right";
+            case "sharp left": return "sharp-left";
+            case "sharp right": return "sharp-right";
+            case "uturn": return "uturn";
+            default: return "straight";
+          }
+        }
+        function arrowSvgHtml(kind) {
+          /* 相容舊快照存的 Unicode 箭頭 */
+          var legacy = { "\u2191": "straight", "\u2190": "left",
+            "\u2192": "right", "\u2196": "slight-left",
+            "\u2197": "slight-right", "\u21a9": "sharp-left",
+            "\u21aa": "sharp-right", "\u2934": "uturn",
+            "\u27f3": "roundabout", "\u2691": "arrive" };
+          if (legacy[kind]) kind = legacy[kind];
+          var p = {
+            "straight": "M32 56 V16 M18 30 L32 14 L46 30",
+            "left": "M44 56 V38 Q44 24 30 24 H18 M30 12 L16 24 L30 36",
+            "right": "M20 56 V38 Q20 24 34 24 H46 M34 12 L48 24 L34 36",
+            "slight-left": "M42 56 C42 40 34 30 22 18 M36 16 L20 15 L23 31",
+            "slight-right": "M22 56 C22 40 30 30 42 18 M28 16 L44 15 L41 31",
+            "sharp-left": "M44 58 V32 Q44 16 30 16 Q16 16 16 30 V44 M6 36 L16 50 L26 36",
+            "sharp-right": "M20 58 V32 Q20 16 34 16 Q48 16 48 30 V44 M38 36 L48 50 L58 36",
+            "uturn": "M44 58 V30 Q44 12 32 12 Q20 12 20 30 V46 M10 38 L20 52 L30 38",
+            "roundabout": "M32 60 V52 M43 27 L53 15 M41 16 L54 13 L52 27"
+          };
+          var inner;
+          if (kind === "arrive") {
+            inner = '<path d="M22 58 V8" fill="none"/>' +
+              '<path d="M22 11 H47 L39 20 L47 29 H22 Z" fill="currentColor" stroke="none"/>';
+          } else if (kind === "roundabout") {
+            inner = '<circle cx="32" cy="37" r="15" fill="none"/>' +
+              '<path d="' + p.roundabout + '" fill="none"/>';
+          } else {
+            inner = '<path d="' + (p[kind] || p.straight) + '" fill="none"/>';
+          }
+          return '<svg class="turn-arrow-svg" viewBox="0 0 64 64" ' +
+            'aria-hidden="true" stroke="currentColor" stroke-width="7" ' +
+            'stroke-linecap="round" stroke-linejoin="round">' + inner + "</svg>";
+        }
+        function setNavArrow(kind) {
+          var html = arrowSvgHtml(kind || "straight");
+          if (navArrowEl._arrowHtml !== html) {
+            navArrowEl.innerHTML = html;
+            navArrowEl._arrowHtml = html;
           }
         }
 
@@ -12583,7 +12633,7 @@
             if (st.type === "depart" && idx > 0) return; /* 經由點的 depart 不列 */
             var li = document.createElement("li");
             li.setAttribute("data-step", idx);
-            li.textContent = st.arrow + " " + st.instruction;
+            li.innerHTML = arrowSvgHtml(st.arrow) + escapeHtml(st.instruction);
             if (st.distance > 0 && st.type !== "arrive") {
               var sp = document.createElement("span");
               sp.className = "step-dist";
@@ -12718,7 +12768,7 @@
             navStartBtn.textContent = "開始全螢幕導航";
             var first = route.steps[0];
             navBanner.hidden = false;
-            navArrowEl.textContent = first ? first.arrow : "↑";
+            setNavArrow(first ? first.arrow : "straight");
             navInstructionEl.textContent = first ? first.instruction : "—";
             renderNavLanes(first);
             navDistanceEl.textContent = "準備出發";
@@ -13976,7 +14026,6 @@
           if (step.type === "merge" && side) branchSide = -branchSide;
           var bx = cx + branchSide * (lanes * laneW / 2 + 52);
           var blue = "#38bdf8", gray = "rgba(255,255,255,0.45)";
-          var takenBranch = step.type !== "fork" || !!side;
           var svg = '<svg viewBox="0 0 ' + W + " " + H +
             '" role="img" aria-label="匝道示意圖">';
           for (var i = 0; i < lanes; i++) {
@@ -13985,34 +14034,51 @@
               '" y2="4" stroke="' + gray + '" stroke-width="7" ' +
               'stroke-linecap="round"/>';
           }
-          var branchPath, mainBlue = !takenBranch;
-          if (step.type === "on ramp" || step.type === "merge") {
-            branchPath = "M" + bx + " " + H + " C" + bx + " 58," +
-              (cx + branchSide * 18) + " 52," + cx + " 26";
+          function path(d, color, w) {
+            return '<path d="' + d + '" fill="none" stroke="' + color +
+              '" stroke-width="' + (w || 9) + '" stroke-linecap="round"/>';
+          }
+          function head(x, y) {
+            return '<path d="M' + (x - 8) + " " + (y + 10) + " L" + x +
+              " " + y + " L" + (x + 8) + " " + (y + 10) +
+              '" fill="none" stroke="' + blue + '" stroke-width="5" ' +
+              'stroke-linecap="round" stroke-linejoin="round"/>';
+          }
+          /* 最外側車道：靠右取最右、靠左取最左 */
+          var outerX = branchSide > 0 ? x0 + (lanes - 1) * laneW : x0;
+          if (step.type === "merge") {
+            /* 匝道從側邊併入主線（原畫法正確） */
+            svg += path("M" + bx + " " + H + " C" + bx + " 58," +
+              (cx + branchSide * 18) + " 52," + cx + " 26", blue);
+            svg += path("M" + cx + " 30 L" + cx + " 6", blue);
+            svg += head(cx, 8);
+          } else if (step.type === "fork") {
+            /* 岔路兩條都畫：要走的藍色加箭頭，另一條灰色 */
+            var bxL = cx - (lanes * laneW / 2 + 52);
+            var bxR = cx + (lanes * laneW / 2 + 52);
+            var leftD = "M" + cx + " " + H + " C" + cx + " 58," +
+              bxL + " 48," + bxL + " 10";
+            var rightD = "M" + cx + " " + H + " C" + cx + " 58," +
+              bxR + " 48," + bxR + " 10";
+            svg += path(leftD, side === "left" ? blue : gray);
+            svg += path(rightD, side === "right" ? blue : gray);
+            if (!side) {
+              svg += path("M" + cx + " " + H + " L" + cx + " 8", blue);
+              svg += head(cx, 8);
+            } else {
+              svg += head(side === "left" ? bxL : bxR, 8);
+            }
           } else {
-            branchPath = "M" + cx + " 66 C" + (cx + branchSide * 18) +
-              " 40," + bx + " 34," + bx + " 4";
+            /* on ramp／off ramp：從最外側車道往 modifier 那側岔出 */
+            if (!side) {
+              svg += path("M" + cx + " " + H + " L" + cx + " 8", blue);
+              svg += head(cx, 8);
+            } else {
+              svg += path("M" + outerX + " " + H + " C" + outerX +
+                " 56," + bx + " 48," + bx + " 10", blue);
+              svg += head(bx, 8);
+            }
           }
-          svg += '<path d="' + branchPath + '" fill="none" stroke="' +
-            (takenBranch ? blue : gray) + '" stroke-width="9" ' +
-            'stroke-linecap="round"/>';
-          if (mainBlue) {
-            svg += '<line x1="' + cx + '" y1="' + H + '" x2="' + cx +
-              '" y2="4" stroke="' + blue + '" stroke-width="9" ' +
-              'stroke-linecap="round"/>';
-          } else if (step.type === "on ramp" || step.type === "merge") {
-            svg += '<line x1="' + cx + '" y1="30" x2="' + cx +
-              '" y2="4" stroke="' + blue + '" stroke-width="9" ' +
-              'stroke-linecap="round"/>';
-          }
-          var arrowX = takenBranch ? bx : cx;
-          var arrowY = (step.type === "on ramp" || step.type === "merge")
-            ? 22 : 12;
-          if (step.type === "on ramp" || step.type === "merge") arrowX = cx;
-          svg += '<path d="M' + (arrowX - 8) + " " + (arrowY + 10) +
-            " L" + arrowX + " " + arrowY + " L" + (arrowX + 8) + " " +
-            (arrowY + 10) + '" fill="none" stroke="' + blue +
-            '" stroke-width="5" stroke-linecap="round"/>';
           svg += "</svg>";
           var names = signDestinations(step);
           var sign = names.length ? "往" + names.join("、")
@@ -14044,13 +14110,14 @@
             navLanesEl.innerHTML = "";
             return;
           }
-          var arrows = { "straight": "↑", "left": "←", "right": "→",
-            "slight left": "↖", "slight right": "↗", "uturn": "⤴",
-            "sharp left": "↩", "sharp right": "↪" };
+          var kinds = { "straight": "straight", "left": "left",
+            "right": "right", "slight left": "slight-left",
+            "slight right": "slight-right", "uturn": "uturn",
+            "sharp left": "sharp-left", "sharp right": "sharp-right" };
           navLanesEl.innerHTML = lanes.map(function (l) {
             var ind = (l.indications || [])[0] || "straight";
             return '<span class="nav-lane' + (l.valid ? " valid" : "") +
-                   '">' + (arrows[ind] || "↑") + "</span>";
+                   '">' + arrowSvgHtml(kinds[ind] || "straight") + "</span>";
           }).join("");
           navLanesEl.hidden = false;
         }
@@ -14060,7 +14127,7 @@
           nav.pendingRender = null;
           if (nav.arrived) return;
           if (navBanner.hidden) navBanner.hidden = false;
-          setText(navArrowEl, r.next.arrow);
+          setNavArrow(r.next.arrow);
           setText(navInstructionEl, r.next.instruction);
           renderNavLanes(r.next);
           renderRampDiagram(r.next, r.distToNext,
@@ -14513,7 +14580,7 @@
           if (!nav.arrived && remaining < 70 && destDist < 120) {
             nav.arrived = true;
             navInstructionEl.textContent = "抵達目的地・停好車再操作手機";
-            navArrowEl.textContent = "⚑";
+            setNavArrow("arrive");
             navDistanceEl.textContent = "完成";
             stopNavigation(true);
             if (nav.voice) voiceSay("已抵達目的地，導航結束", VP.TURN, { urgent: true, tag: "turn" });
@@ -14904,7 +14971,7 @@
           enterRideMode();
           var next0 = nextStepAt(nav.lastS);
           if (next0) {
-            navArrowEl.textContent = next0.step.arrow;
+            setNavArrow(next0.step.arrow);
             navInstructionEl.textContent = next0.step.instruction;
             renderNavLanes(next0.step);
             if (resuming && next0.step.type !== "arrive") {
@@ -16226,7 +16293,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.31";
+        var APP_VERSION = "2026-12-14.32";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
