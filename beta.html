@@ -762,7 +762,7 @@
       body.ride-mode.car-mode #vehicleModeBadge {
         display: flex; align-items: center; justify-content: center;
         position: fixed; z-index: 1210; margin: 0;
-        top: max(var(--sa-top), 8px);
+        top: calc(var(--sa-top) + 8px);
         left: 50%; transform: translateX(-50%);
         min-height: 36px; padding: 5px 18px; border-radius: 999px;
         background: #0a548f; color: #fff; border: 2px solid #fff;
@@ -770,13 +770,13 @@
         box-shadow: 0 6px 18px rgba(0,0,0,0.4);
       }
       body.ride-mode.car-mode .nav-banner {
-        top: calc(max(var(--sa-top), 10px) + 46px);
+        top: calc(var(--sa-top) + 54px);
       }
       body.ride-mode.car-mode #navAlertArea {
-        top: calc(max(var(--sa-top), 10px) + var(--nav-banner-h, 154px) + 56px);
+        top: calc(var(--sa-top) + var(--nav-banner-h, 154px) + 64px);
       }
       body.ride-mode.car-mode #camBanner {
-        top: calc(max(var(--sa-top), 10px) + var(--nav-banner-h, 154px) + 56px);
+        top: calc(var(--sa-top) + var(--nav-banner-h, 154px) + 64px);
       }
       .nav-status { font-size: 15px; line-height: 1.7; margin: 12px 0 0; }
       .nav-status strong { font-weight: 900; }
@@ -975,7 +975,7 @@
         position: fixed; z-index: 1160; margin: 0;
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
-        top: calc(max(var(--sa-top), 10px) + var(--nav-banner-h, 154px) + 10px);
+        top: calc(var(--sa-top) + var(--nav-banner-h, 154px) + 20px);
       }
       .suggest-approx { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: #a15c00; line-height: 1.4; }
       :root[data-theme="night"] .suggest-approx { color: #ffc861; }
@@ -1001,10 +1001,10 @@
       body.ride-mode #detectBadge {
         position: fixed; z-index: 1165; margin: 0;
         left: max(var(--sa-left), 10px);
-        top: calc(max(var(--sa-top), 10px) + 154px);
+        top: calc(var(--sa-top) + 164px);
       }
       body.ride-mode #camBanner:not([hidden]) ~ #detectBadge {
-        top: calc(max(var(--sa-top), 10px) + 268px);
+        top: calc(var(--sa-top) + 278px);
       }
       /* ---------- 全螢幕騎乘介面（開始導航後） ---------- */
       #rideMenuBtn {
@@ -1145,7 +1145,7 @@
       }
       body.ride-mode .nav-banner {
         position: fixed; z-index: 1100; margin: 0;
-        top: max(var(--sa-top), 10px);
+        top: calc(var(--sa-top) + 10px);
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
         padding: 14px 16px; gap: 14px;
@@ -1158,7 +1158,7 @@
         position: fixed; z-index: 1150;
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
-        top: calc(max(var(--sa-top), 10px) + var(--nav-banner-h, 154px) + 10px);
+        top: calc(var(--sa-top) + var(--nav-banner-h, 154px) + 20px);
       }
       body.ride-mode .nav-alert {
         margin: 0; font-size: 16px;
@@ -1323,7 +1323,7 @@
         body.ride-mode #rideZoom button { width: 48px; height: 48px; font-size: 26px; }
         body.ride-mode #rideZoom #rideZoomAuto { height: 34px; font-size: 13px; }
         body.ride-mode .nav-banner {
-          top: max(var(--sa-top), 8px);
+          top: calc(var(--sa-top) + 8px);
           left: max(var(--sa-left), 10px);
           right: max(var(--sa-right), 10px);
           padding: 8px 15px; gap: 12px; border-radius: 15px;
@@ -1335,11 +1335,11 @@
           -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis;
         }
         body.ride-mode #navAlertArea {
-          top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 8px);
+          top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 16px);
         }
         body.ride-mode .nav-alert { padding: 10px 13px; font-size: 14.5px; }
         body.ride-mode #camBanner {
-          top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 8px);
+          top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 16px);
           padding: 8px 13px; gap: 11px; border-radius: 15px;
         }
         .cam-limit-badge { width: 48px; height: 48px; border-width: 5px; font-size: 19px; }
@@ -1513,21 +1513,21 @@
         background: #e9e5dc;
       }
       body.force-landscape.ride-mode .nav-banner {
-        top: max(var(--sa-top), 8px);
+        top: calc(var(--sa-top) + 8px);
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
         padding: 8px 15px; gap: 12px; border-radius: 15px; margin: 0;
       }
       body.force-landscape.ride-mode.car-mode #vehicleModeBadge {
-        top: max(var(--sa-top), 6px); min-height: 32px;
+        top: calc(var(--sa-top) + 6px); min-height: 32px;
         padding: 3px 14px; font-size: 17px;
       }
       body.force-landscape.ride-mode.car-mode .nav-banner {
-        top: calc(max(var(--sa-top), 8px) + 42px);
+        top: calc(var(--sa-top) + 50px);
       }
       body.force-landscape.ride-mode.car-mode #navAlertArea,
       body.force-landscape.ride-mode.car-mode #camBanner {
-        top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 50px);
+        top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 58px);
       }
       body.force-landscape.ride-mode .nav-arrow { font-size: 52px; min-width: 58px; }
       body.force-landscape.ride-mode .nav-distance { font-size: 40px; }
@@ -1538,11 +1538,11 @@
       body.force-landscape.ride-mode #navAlertArea {
         left: max(var(--sa-left), 10px);
         right: max(var(--sa-right), 10px);
-        top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 8px);
+        top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 16px);
       }
       body.force-landscape.ride-mode .nav-alert { padding: 10px 13px; font-size: 14.5px; }
       body.force-landscape.ride-mode #camBanner {
-        top: calc(max(var(--sa-top), 8px) + var(--nav-banner-h, 84px) + 8px);
+        top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 16px);
         padding: 8px 13px; gap: 11px; border-radius: 15px;
       }
       body.force-landscape.ride-mode .nav-stats {
@@ -1609,9 +1609,27 @@
       }
 
       /* ---------- 簡潔版面：輸入 → 選路線 → 開始 ---------- */
-      main { padding: 16px 16px 36px; }
+      main {
+        padding: calc(env(safe-area-inset-top, 0px) + 16px) 16px 36px;
+      }
       .steps-bar {
+        position: sticky; z-index: 55;
+        top: calc(env(safe-area-inset-top, 0px) + 6px);
         display: flex; gap: 8px; list-style: none; margin: 2px 0 16px; padding: 0;
+        background: var(--bg);
+      }
+      /* 捲動固定時，步驟列上方到螢幕頂端（含動態島區）也要有不透明底色，
+         內容才不會透到狀態列底下；左右延伸蓋滿 main 的 padding */
+      .steps-bar::before {
+        content: ""; position: absolute; z-index: -1;
+        left: -16px; right: -16px; bottom: 100%;
+        height: calc(env(safe-area-inset-top, 0px) + 6px);
+        background: var(--bg);
+      }
+      /* 強制橫式時內容上方對應實體右邊，改用輪換後的安全區變數 */
+      body.force-landscape .steps-bar { top: calc(var(--sa-top) + 6px); }
+      body.force-landscape .steps-bar::before {
+        height: calc(var(--sa-top) + 6px);
       }
       .steps-bar li {
         flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px;
@@ -16388,7 +16406,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.36";
+        var APP_VERSION = "2026-12-14.37";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now(), manual: false };
         function goLatestVersion(v) {
