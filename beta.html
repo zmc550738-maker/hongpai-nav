@@ -4831,21 +4831,31 @@
            bannedStacked＝與平面道路上下重疊的禁行折線，只在
            快速／高架／匝道類步驟比對，平面步驟不比，避免
            平面省道被上方高架／國道誤判；allowedExpressway＝
-           大型重機可走快速/高架/匝道折線。檔案內容不進網站程式碼。
+           大型重機可走快速/高架/匝道折線。v4 另有 allowedNear＝
+           禁行路段 30 公尺內可走道路（含平面路），與
+           allowedExpressway 一起算「最近 allowed 距離」，避免
+           禁行匝道旁平面路無可比對對象而誤判；roads v3 以下
+           無 allowedNear，照舊只用 allowedExpressway。
+           檔案內容不進網站程式碼。
            沒匯入時 lkRoads 為 null，以下判斷全部略過、行為不變；
            汽車模式完全不用。 */
         var lkRoads = null; /* {bannedCount, allowedCount} */
-        var lkBannedGrid = null, lkStackedGrid = null, lkAllowedGrid = null;
+        var lkBannedGrid = null, lkStackedGrid = null, lkAllowedGrid = null,
+            lkAllowedAllGrid = null;
         var lkRideHitCount = 0;
         function lkValidateRoads(data) {
           if (!data || data.type !== "hongpai-lk-bigbike-roads" ||
-              data.version !== 3 || !Array.isArray(data.banned) ||
+              (data.version !== 3 && data.version !== 4) ||
+              !Array.isArray(data.banned) ||
               !Array.isArray(data.bannedStacked) ||
-              !Array.isArray(data.allowedExpressway)) {
-            return { ok: false, error: "檔案格式不對（需要 hongpai-lk-bigbike-roads v3）" };
+              !Array.isArray(data.allowedExpressway) ||
+              (data.allowedNear != null &&
+               !Array.isArray(data.allowedNear))) {
+            return { ok: false, error: "檔案格式不對（需要 hongpai-lk-bigbike-roads v3/v4）" };
           }
           var lists = [data.banned, data.bannedStacked,
-                       data.allowedExpressway];
+                       data.allowedExpressway,
+                       data.allowedNear || []];
           for (var li = 0; li < lists.length; li++) {
             var list = lists[li];
             if (list.length > 50000) return { ok: false, error: "路段筆數過多" };
@@ -4866,9 +4876,10 @@
             }
           }
           if (!data.banned.length) return { ok: false, error: "禁行路段為空" };
-          return { ok: true, banned: data.banned,
+          return { ok: true, version: data.version, banned: data.banned,
                    bannedStacked: data.bannedStacked,
-                   allowedExpressway: data.allowedExpressway };
+                   allowedExpressway: data.allowedExpressway,
+                   allowedNear: data.allowedNear || [] };
         }
         /* 0.01 度網格索引：每條線段依外框（外擴約 20 公尺）放入
            覆蓋的格子，查詢只看所在格與鄰格。 */
@@ -4901,16 +4912,19 @@
           lkBannedGrid = lkBuildGrid(data.banned);
           lkStackedGrid = lkBuildGrid(data.bannedStacked || []);
           lkAllowedGrid = lkBuildGrid(data.allowedExpressway);
+          lkAllowedAllGrid = lkBuildGrid(
+            data.allowedExpressway.concat(data.allowedNear || []));
           lkRoads = { bannedCount: data.banned.length,
                       stackedCount: (data.bannedStacked || []).length,
-                      allowedCount: data.allowedExpressway.length };
+                      allowedCount: data.allowedExpressway.length,
+                      allowedNearCount: (data.allowedNear || []).length };
           lkRideHitCount = 0;
           if (typeof osrmCache !== "undefined") osrmCache = {};
           lkRenderStatus();
         }
         function lkClearRoads() {
           lkRoads = null; lkBannedGrid = null; lkStackedGrid = null;
-          lkAllowedGrid = null;
+          lkAllowedGrid = null; lkAllowedAllGrid = null;
           lkRideHitCount = 0;
           if (typeof osrmCache !== "undefined") osrmCache = {};
           lkRenderStatus();
@@ -4969,7 +4983,7 @@
             if (!saved) return;
             var v = lkValidateRoads(saved);
             if (v.ok) lkApplyRoads(v);
-            else lkRenderStatus("導航王道路檔：舊版檔案不支援，請重新匯入 v3 道路檔。");
+            else lkRenderStatus("導航王道路檔：舊版檔案不支援，請重新匯入 v3/v4 道路檔。");
           }).catch(function () {});
           btn.addEventListener("click", function () { file.click(); });
           file.addEventListener("change", function () {
@@ -4982,10 +4996,12 @@
               catch (e) { lkRenderStatus("匯入失敗：不是有效的 JSON。"); return; }
               var v = lkValidateRoads(data);
               if (!v.ok) { lkRenderStatus("匯入失敗：" + v.error + "。"); return; }
-              var payload = { type: "hongpai-lk-bigbike-roads", version: 3,
+              var payload = { type: "hongpai-lk-bigbike-roads",
+                              version: v.version || 3,
                               banned: v.banned,
                               bannedStacked: v.bannedStacked,
-                              allowedExpressway: v.allowedExpressway };
+                              allowedExpressway: v.allowedExpressway,
+                              allowedNear: v.allowedNear || [] };
               lkIdbSet(payload).then(function () {
                 lkApplyRoads(payload);
               }).catch(function () {
@@ -5000,13 +5016,16 @@
             lkClearRoads();
           });
         }
-        /* 點是否落在折線 12 公尺內且行進方位與線段夾角 ≤35 度
-           （正反向都算，避免高架上下、路口交叉誤判） */
-        function lkGridHit(grid, pos, heading) {
-          if (!grid || !pos || heading == null || isNaN(heading)) return false;
+        /* 點到折線最近距離（公尺）：只算行進方位與線段夾角
+           ≤35 度（正反向都算）的線段；12 公尺內無此類線段
+           回傳 Infinity。 */
+        function lkGridNearest(grid, pos, heading) {
+          if (!grid || !pos || heading == null || isNaN(heading)) {
+            return Infinity;
+          }
           var gy = Math.floor(pos.lat * 100), gx = Math.floor(pos.lng * 100);
           var kx = 111320 * Math.cos(pos.lat * Math.PI / 180), ky = 110574;
-          var seen = {};
+          var seen = {}, best2 = Infinity;
           for (var dy = -1; dy <= 1; dy++) {
             for (var dx = -1; dx <= 1; dx++) {
               var items = grid[(gy + dy) + "," + (gx + dx)] || [];
@@ -5024,17 +5043,34 @@
                 var t = len2 ? Math.max(0, Math.min(1,
                   -(ax * vx + ay * vy) / len2)) : 0;
                 var px = ax + vx * t, py = ay + vy * t;
-                if (px * px + py * py <= 144) return true;
+                var d2 = px * px + py * py;
+                if (d2 <= 144 && d2 < best2) best2 = d2;
               }
             }
           }
-          return false;
+          return best2 === Infinity ? Infinity : Math.sqrt(best2);
+        }
+        function lkGridHit(grid, pos, heading) {
+          return lkGridNearest(grid, pos, heading) <= 12;
+        }
+        /* 禁行命中新規則（banned／bannedStacked 共用）：距禁行
+           折線 ≤12 公尺且夾角 ≤35 度，而且距禁行距離＋4 公尺
+           仍小於距最近 allowed（allowedExpressway＋allowedNear，
+           夾角 ≤35 度）的距離；12 公尺內無 allowed 視為無限遠。
+           禁行匝道緊貼合法快速道路主線或平面路並行（5～10
+           公尺）時，取樣點離 allowed 更近，不誤判。 */
+        function lkBannedGridHit(grid, pos, heading) {
+          if (!lkRoads) return false;
+          var dB = lkGridNearest(grid, pos, heading);
+          if (!(dB <= 12)) return false;
+          var dA = lkGridNearest(lkAllowedAllGrid || lkAllowedGrid, pos, heading);
+          return dB + 4 < dA;
         }
         function lkBannedPointHit(pos, heading) {
-          return !!lkRoads && lkGridHit(lkBannedGrid, pos, heading);
+          return lkBannedGridHit(lkBannedGrid, pos, heading);
         }
         function lkStackedPointHit(pos, heading) {
-          return !!lkRoads && lkGridHit(lkStackedGrid, pos, heading);
+          return lkBannedGridHit(lkStackedGrid, pos, heading);
         }
         /* bannedStacked 只比對快速／高架／匝道類步驟：
            on/off ramp、merge，或 ref 為快速道路編號（61–88），
@@ -5086,6 +5122,7 @@
                       stackedHitPoints: 0 };
           if (!lkRoads || !route) return res;
           var pts = lkSampleRange(route.latlngs, route.cum, 0, null);
+          /* run 跨路段連續計算，不因步驟切換重新起算 */
           var steps = route.steps || [], si = 0, run = 0;
           res.samples = pts.length;
           pts.forEach(function (pt) {
@@ -5513,8 +5550,8 @@
 
 
         /* ===== 個人資料包（單一匯入，只存手機 IndexedDB）=====
-           外層 hongpai-personal-bundle v1，內含 cameras（測速）／
-           roads（導航王重機道路檔 v3）／aux（導航王輔助資料）
+           外層 hongpai-personal-bundle v1/v2，內含 cameras（測速）／
+           roads（導航王重機道路檔 v3/v4）／aux（導航王輔助資料）
            三子項，各自驗 type 與版本；缺或錯只略過該項並在
            狀態列註明未載入，其餘照常載入。整包存 IndexedDB，
            不用 localStorage；移除全回內建。檔案不進網站程式碼。 */
@@ -5530,9 +5567,9 @@
         }
         function validatePersonalBundle(data) {
           if (!data || data.type !== "hongpai-personal-bundle" ||
-              data.version !== 1) {
+              (data.version !== 1 && data.version !== 2)) {
             return { ok: false,
-              error: "檔案格式不對（需要 hongpai-personal-bundle v1）" };
+              error: "檔案格式不對（需要 hongpai-personal-bundle v1/v2）" };
           }
           var out = { ok: true, date: bundleDateStr(data),
                       cameras: null, roads: null, aux: null,
@@ -16182,7 +16219,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.29";
+        var APP_VERSION = "2026-12-14.30";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
