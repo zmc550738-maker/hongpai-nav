@@ -4324,6 +4324,48 @@
           });
           return km;
         }
+        /* 單一國道編號的里程（公里）：國1／國3 分開算，
+           「國3優先」卡與最佳路線國3占比判定用。只看路名
+           本身（福爾摩沙＝國3、中山＝國1），不看指示牌；
+           省道 ref 與國道重號（台3 ref=3），不能單看 ref，
+           只有路名本身是國道寫法時才用 ref 補編號。
+           國3甲獨立編號，不算進國3。 */
+        function freewayNumberOfStep(name, ref) {
+          var nameN = normalizeRoadText(name);
+          if (!nameN) return null;
+          if (/國道3號?甲|國3甲|台北聯絡線|台北聯絡道/.test(nameN))
+            return "3甲";
+          if (/福爾摩沙高速公路/.test(nameN)) return "3";
+          if (/中山高速公路|五股楊梅高架/.test(nameN)) return "1";
+          if (/蔣渭水|雪山隧道|雪隧/.test(nameN)) return "5";
+          if (/水沙連/.test(nameN)) return "6";
+          if (/高雄支線/.test(nameN)) return "10";
+          if (/台南支線/.test(nameN)) return "8";
+          if (/機場支線|桃園環線/.test(nameN)) return "2";
+          if (/台中環線|水湳支線/.test(nameN)) return "4";
+          var m = nameN.match(/國道(10|1甲|2|3|4|5|6|8|1)號/) ||
+                  nameN.match(/國(10|1甲|2|3|4|5|6|8|1)(號|線)/);
+          if (m) return m[1];
+          if (isFreewayStepName(name, ref)) {
+            var refParts = String(ref || "").split(";").map(
+              function (r) { return normalizeRoadText(r); })
+              .filter(function (r) { return !!r; });
+            if (refParts.length === 1 && FREEWAY_REFS[refParts[0]])
+              return refParts[0];
+          }
+          return null;
+        }
+        function freewayKmByNumber(route, num) {
+          if (!route) return 0;
+          var want = String(num), km = 0;
+          (route.steps || []).forEach(function (st) {
+            if (st.distance > 0 &&
+                freewayNumberOfStep(st.name, st.ref) === want) {
+              km += st.distance / 1000;
+            }
+          });
+          return km;
+        }
         /* 山區管制路段提醒（重機／汽車兩種模式都要）：
            台14甲合歡山、台8中橫東段（關原～太魯閣）、台20南橫
            有夜間封閉、分時段放行或冬季降雪管制。
@@ -7581,7 +7623,82 @@
           { label: "關廟", lat: 22.96, lng: 120.33 },
           { label: "九如", lat: 22.72, lng: 120.48 }
         ];
-        function carPointSets(origin, dest) {
+        /* 國3優先（.24 汽車第三格）：起訖都在西部、南北
+           緯度差夠長（>0.30 度，約 33 公里以上）且會用到
+           國3時，第三格改放沿國3走廊的路線，不再是一般
+           替代／最短。經由點必須落在國3主線上：城鎮中心
+           點會讓 OSRM 下交流道繞市區（實測嘉義→實踐釘
+           城鎮點 294 公里、多次進出國3），故用從 OSRM
+           國3主線幾何取的座標（福爾摩沙高速公路路段上），
+           每約 30～50 公里一個點；三組不同間距／相位產生
+           候選，挑選時以國3里程與時間評分（見
+           buildCandidatesFromPools），避免單組經由點被
+           OSRM 在中段切去國1。國3候選獨立分流，不進
+           最佳／國道優先的主池挑選，免得國3路線同時
+           佔第二、第三格；經山區管制段者不放主卡。 */
+        var CAR_G3_MAINLINE_CHAIN = [
+          { label: "南港", lat: 25.04149, lng: 121.62436 },
+          { label: "新店", lat: 24.97643, lng: 121.57402 },
+          { label: "三鶯", lat: 24.93848, lng: 121.35971 },
+          { label: "關西", lat: 24.78521, lng: 121.12266 },
+          { label: "頭份", lat: 24.63028, lng: 120.81489 },
+          { label: "苑裡", lat: 24.49830, lng: 120.70556 },
+          { label: "清水", lat: 24.30767, lng: 120.61382 },
+          { label: "快官", lat: 24.09798, lng: 120.59424 },
+          { label: "草屯", lat: 23.95625, lng: 120.65930 },
+          { label: "竹山", lat: 23.77572, lng: 120.66732 },
+          { label: "斗六", lat: 23.76796, lng: 120.60721 },
+          { label: "水上", lat: 23.39298, lng: 120.42996 },
+          { label: "嘉南", lat: 23.26878, lng: 120.37735 },
+          { label: "田寮", lat: 22.93092, lng: 120.35154 },
+          { label: "燕巢", lat: 22.82197, lng: 120.41902 }
+        ];
+        function carGuo3ChainBetween(origin, dest) {
+          var lo = Math.min(origin.lat, dest.lat),
+              hi = Math.max(origin.lat, dest.lat);
+          var cand = CAR_G3_MAINLINE_CHAIN.filter(function (pt) {
+            return pt.lat > lo + 0.02 && pt.lat < hi - 0.02;
+          });
+          cand.sort(function (a, b) {
+            return origin.lat > dest.lat ? b.lat - a.lat
+                                         : a.lat - b.lat;
+          });
+          return cand;
+        }
+        function carGuo3Applicable(origin, dest) {
+          if (!origin || !dest) return false;
+          /* 南北距離夠長才有國3走廊意義；台北→宜蘭、
+             花東、跨中央山脈（任一端在宜花東）不適用，
+             第三格照 .23 規則 */
+          if (Math.abs(origin.lat - dest.lat) <= 0.30) return false;
+          if (eastSideOfRange(origin) || eastSideOfRange(dest))
+            return false;
+          if (origin.lng > 121.80 || dest.lng > 121.80) return false;
+          if (origin.lat < 22.40 || origin.lat > 25.20 ||
+              dest.lat < 22.40 || dest.lat > 25.20) return false;
+          return carGuo3ChainBetween(origin, dest).length >= 1;
+        }
+        function carGuo3PointSets(origin, dest) {
+          var cand = carGuo3ChainBetween(origin, dest);
+          if (!cand.length) return [];
+          function greedy(spacing, fromOrigin) {
+            var sel = [], last = fromOrigin ? origin.lat : null;
+            cand.forEach(function (pt) {
+              if (last === null ||
+                  Math.abs(pt.lat - last) >= spacing) {
+                sel.push(pt); last = pt.lat;
+              }
+            });
+            return sel;
+          }
+          /* 緯度間距 0.27／0.35 度約 30／39 公里一點；
+             0.16 度組較密，補第一組在北段被切去國1的情況 */
+          return [greedy(0.27, true), greedy(0.16, false),
+                  greedy(0.35, true)].filter(function (sel) {
+            return sel.length >= 1;
+          });
+        }
+        function carPointSets(origin, dest, forceGuo3) {
           var sets = [];
           function push(id, label, viaLabel, chain) {
             /* 經由點離起訖太近（<12 公里）就拿掉，避免在
@@ -7676,6 +7793,29 @@
               }
             });
           }
+          /* 國3優先候選（第三格專用，direction 標記供
+             buildCandidatesFromPools 分流）：主線經由點
+             不套 push 的 12 公里過濾——新店／三鶯等點
+             離台北終點不到 12 公里，拿掉就鎖不住國3北段。
+             forceGuo3 為騎乘中重新規劃且使用者選的正是
+             國3優先卡時，剩餘緯度差變小也照樣產生。 */
+          if (carGuo3Applicable(origin, dest) ||
+              (forceGuo3 && !eastSideOfRange(origin) &&
+               !eastSideOfRange(dest) &&
+               Math.abs(origin.lat - dest.lat) > 0.15)) {
+            carGuo3PointSets(origin, dest).forEach(function (sel) {
+              var points = dedupePoints([origin].concat(sel)
+                .concat([dest]));
+              if (points.length < 3) return;
+              sets.push({
+                plan: { direction: "car-g3pref",
+                        directionLabel: "國3優先",
+                        viaLabel: "國3走廊", zones: [],
+                        nodes: points },
+                points: points, viaLabel: "國3走廊"
+              });
+            });
+          }
           return sets;
         }
 
@@ -7696,7 +7836,11 @@
             var directPts = planPoints[0] ? planPoints[0].points : [];
             var carOrigin = directPts[0];
             var carDest = directPts[directPts.length - 1];
-            return fetchSetsPool(carPointSets(carOrigin, carDest))
+            var forceGuo3 = onlyMode === "shortest" &&
+              nav.candidates &&
+              nav.candidates.shortestLabel === "國3優先";
+            return fetchSetsPool(
+              carPointSets(carOrigin, carDest, forceGuo3))
               .then(function (routes) {
                 var c = buildCandidatesFromPools(
                   [routes, [], [], []], onlyMode);
@@ -7992,6 +8136,16 @@
                  先去重（直達與走廊組常產生同一條路），再套
                  合理性上限擋繞島荒謬候選（北線／南線彼此
                  在 1.6 倍內保留，繞島大圈排除）。 */
+              /* 國3優先候選先分流：不進最佳／國道優先／
+                 最短的主池挑選（否則國3路線國道里程最多，
+                 會同時佔第二與第三格），第三格再從此池挑 */
+              candidates._carGuo3Pool = safeAll.filter(
+                function (r) {
+                  return r.direction === "car-g3pref";
+                });
+              safeAll = safeAll.filter(function (r) {
+                return r.direction !== "car-g3pref";
+              });
               var deduped = [];
               safeAll.forEach(function (r) {
                 if (!deduped.some(function (u) {
@@ -8014,6 +8168,17 @@
                          r.duration <= minDur * 1.6 + 1800;
                 });
                 if (saneMain.length) carMain = saneMain;
+              } else if (candidates._carGuo3Pool.some(
+                           function (r) {
+                             return !routeMountainControl(r).length;
+                           })) {
+                /* 主池全是山路、但國3候選有非山路安全路線：
+                   用國3候選當主池，不誤報僅此山路可達 */
+                carMain = candidates._carGuo3Pool.filter(
+                  function (r) {
+                    return !routeMountainControl(r).length;
+                  });
+                candidates._carGuo3Pool = [];
               } else if (carMountain.length) {
                 candidates.mountainOnly = true;
                 carMain = carMountain;
@@ -8244,6 +8409,86 @@
                 candidates.expressNote = expressSameNote;
                 candidates.expressLabel = expressSameNote ||
                   expressLabelForRoute(candidates.express);
+              }
+            }
+            /* 國3優先第三格（.24 汽車）：國3候選池有路線
+               才適用（carPointSets 已判定起訖西部＋南北
+               緯度差 >0.30；台北→宜蘭、花東不產生此池，
+               第三格照 .23）。最佳路線國3已佔國道里程
+               70% 以上時不另外算：第三格有一般替代／最短
+               就照舊給並註明，沒有就顯示「最佳路線已走
+               國3」。國3候選經山區管制段者不放主卡。
+               預設選中仍是第一格最佳（planInAppRoute），
+               此處只換第三格內容。 */
+            if (isCarMode() && candidates.best &&
+                !candidates.mountainOnly &&
+                candidates._carGuo3Pool &&
+                candidates._carGuo3Pool.length) {
+              var guo3Pool = candidates._carGuo3Pool.filter(
+                function (r) {
+                  return !r.blocked.length &&
+                         !routeMountainControl(r).length;
+                });
+              var bestFwKm = freewayKmOf(candidates.best);
+              var bestGuo3Km = freewayKmByNumber(
+                candidates.best, 3);
+              if (guo3Pool.length && bestFwKm >= 20 &&
+                  bestGuo3Km / bestFwKm >= 0.70) {
+                if (candidates.shortest &&
+                    !sameRoute(candidates.shortest,
+                               candidates.best)) {
+                  candidates.shortestNote =
+                    (candidates.shortestNote
+                      ? candidates.shortestNote + "・" : "") +
+                    "最佳路線已走國3";
+                } else {
+                  candidates.shortest = null;
+                  candidates.shortestLabel = "國3優先";
+                  candidates.shortestNote =
+                    "最佳路線已走國3（國3約 " +
+                    bestGuo3Km.toFixed(1) + " 公里）";
+                }
+              } else if (guo3Pool.length) {
+                var bBest = candidates.best;
+                var guo3Qual = guo3Pool.filter(function (r) {
+                  var g3 = freewayKmByNumber(r, 3);
+                  var fw = freewayKmOf(r);
+                  return g3 >= 25 && fw > 0 &&
+                    r.distance <= bBest.distance * 1.35 + 10000 &&
+                    r.duration <= bBest.duration * 1.5 + 1800 &&
+                    g3 / fw >= 0.60;
+                });
+                var guo3Strong = guo3Qual.filter(function (r) {
+                  return freewayKmByNumber(r, 3) /
+                         freewayKmOf(r) >= 0.85;
+                });
+                if (guo3Strong.length) guo3Qual = guo3Strong;
+                /* 評分：時間＋品質罰分－國3里程獎勵
+                   （每公里 25 秒），在國3走得多與不要
+                   繞太遠之間取捨，避免為了多走幾公里國3
+                   選到明顯繞路的候選 */
+                guo3Qual.sort(function (a, b) {
+                  function gScore(r) {
+                    return r.duration + (r.qualitySec || 0) -
+                           freewayKmByNumber(r, 3) * 25;
+                  }
+                  return gScore(a) - gScore(b) ||
+                         a.duration - b.duration;
+                });
+                if (guo3Qual.length) {
+                  var guo3Pick = guo3Qual[0];
+                  candidates.shortest = guo3Pick;
+                  candidates.shortestLabel = "國3優先";
+                  candidates.shortestNote =
+                    "國3約 " +
+                    freewayKmByNumber(guo3Pick, 3).toFixed(1) +
+                    " 公里・" +
+                    altTimeDiffNote(guo3Pick, bBest, "最佳") +
+                    (sameRoute(guo3Pick, candidates.express)
+                      ? "・與國道優先相同" : "") +
+                    (sameRoute(guo3Pick, bBest)
+                      ? "・與最佳相同" : "");
+                }
               }
             }
             /* 山路第四卡：獨立池（pools[3]）挑安全且真正經
@@ -8613,7 +8858,10 @@
                   "</strong>為另一條不同路線（國道里程最多的" +
                   "路線已在最佳／最短卡，此卡不叫國道優先）、"
                 : "<strong>國道優先</strong>依國道里程最多、") +
-              "<strong>最短路線</strong>依距離挑選，卡片已標國道里程。" +
+              (c.shortestLabel === "國3優先"
+                ? "<strong>國3優先</strong>沿國3走廊挑選，"
+                : "<strong>最短路線</strong>依距離挑選，") +
+              "卡片已標國道里程。" +
               "汽車模式會規劃國道，騎重機請勿使用。" +
               (c.mountain
                 ? "<br>另有<strong>⛰ 山路路線</strong>卡（經山區管制路段），" +
@@ -10698,7 +10946,7 @@
             : '<div class="verdict-title">路線掃描確認中…</div>';
           renderRouteModeInfo();
           navStatusEl.textContent = isCarMode()
-            ? "🚗 汽車模式：規劃最佳／國道優先／最短三種路線中（會走國道）…"
+            ? "🚗 汽車模式：規劃最佳／國道優先／最短（西部南北向改國3優先）三種路線中（會走國道）…"
             : (plans[0] && plans[0].direction === "local"
               ? "市區路線規劃中，逐條掃描候選…" : "規劃最佳／快速道路／最短三種路線中…") +
               "（路名掃描通過即可開始，道路等級複查在背景進行）";
@@ -13159,14 +13407,14 @@
             segSummary.textContent = "🚗 汽車模式・" + originText +
               " → " + destText + "・走廊候選規劃（會走國道）";
             setVerdict("wait", "🚗 汽車模式規劃中…",
-              "汽車模式以直達＋北線／南線／國道走廊規劃最佳（時間）、國道優先（國道里程最多）、" +
+              "汽車模式以直達＋北線／南線／國道走廊規劃最佳（時間）、國道優先（國道里程最多）、西部南北向第三格改國3優先（沿國3走廊）、" +
               "最短（距離）三種路線，經山區管制路段的另放山路卡；會走國道，不做紅牌禁行掃描。" +
               "騎重機請勿使用汽車模式路線。");
             var carList = document.createElement("div");
             carList.className = "road-list";
             carList.innerHTML =
               "<h3>🚗 汽車模式</h3>" +
-              '<span class="check-line"><span class="ck">規劃：</span>直達＋北線（宜蘭／蘇澳）／南線（枋寮／台東）／國1／國3走廊候選比較；山路不當預設，另放山路卡。</span>' +
+              '<span class="check-line"><span class="ck">規劃：</span>直達＋北線（宜蘭／蘇澳）／南線（枋寮／台東）／國1／國3走廊候選比較；西部南北向第三格為國3優先；山路不當預設，另放山路卡。</span>' +
               '<span class="check-line caution">會規劃國道，騎重機請勿使用；測速提醒含國道照相；國道區間測速資料暫缺，不會提醒。</span>';
             roadListArea.appendChild(carList);
             modeArea.hidden = false;
@@ -13924,7 +14172,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.23";
+        var APP_VERSION = "2026-12-14.24";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
