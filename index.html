@@ -698,6 +698,13 @@
       .route-mode-mountain button[aria-pressed="true"] {
         background: #8a6400; border-color: #8a6400; color: #fff;
       }
+      .route-mode-mountain button.mountain-closed {
+        background: #fde8e8; color: #7a0c0c;
+        border-color: #c62828;
+      }
+      .route-mode-mountain button.mountain-closed[aria-pressed="true"] {
+        background: #b71c1c; border-color: #b71c1c; color: #fff;
+      }
       .route-mode-mountain button[disabled] {
         background: var(--surface-2); color: var(--muted);
         border-color: var(--line); cursor: not-allowed;
@@ -4480,6 +4487,87 @@
           if (route.mountainControl) return route.mountainControl;
           route.mountainControl = mountainControlSegments(route);
           return route.mountainControl;
+        }
+        /* 台8中橫東段（關原～太魯閣口）管制：夜間封閉、
+           白天分時段放行，管制每月可能調整，提示文字不寫
+           死時段、一律依公路局公告為準。抵達推算僅用約略
+           夜間封閉時段（約 16:30～隔天 06:00）判斷是否
+           醒目標示，實際封閉／放行依公路局公告為準。 */
+        var ZHONGHENG_EAST_CONTROL_TEXT =
+          "中橫東段（關原～太魯閣口）夜間封閉、白天分時段放行，" +
+          "出發前查公路局最新管制，依公路局公告為準";
+        var ZHONGHENG_GATES = [
+          { label: "關原", lat: 24.180, lng: 121.339 },
+          { label: "太魯閣口", lat: 24.154, lng: 121.622 }
+        ];
+        function routeHasZhonghengEast(route) {
+          return routeMountainControl(route).some(function (x) {
+            return x.indexOf("台8中橫東段") !== -1;
+          });
+        }
+        /* 依出發時間推算抵達中橫東段入口（東行關原／西行
+           太魯閣口，取路線先經過者）的時間：入口里程取路線
+           幾何最接近入口的累計距離，時間依各 step duration
+           比例內插（無 step 資料時用全程時間比例）。 */
+        function zhonghengEntryEstimate(route, depart) {
+          if (!route || !routeHasZhonghengEast(route) ||
+              !route.latlngs || !route.cum ||
+              route.latlngs.length !== route.cum.length) return null;
+          var best = null;
+          ZHONGHENG_GATES.forEach(function (gate) {
+            var nearD = Infinity, nearCum = null;
+            route.latlngs.forEach(function (q, i) {
+              var d = haversineKm(q, gate);
+              if (d < nearD) { nearD = d; nearCum = route.cum[i]; }
+            });
+            if (nearCum == null || nearD > 5) return;
+            if (!best || nearCum < best.cumM) {
+              best = { gate: gate.label, cumM: nearCum };
+            }
+          });
+          if (!best) return null;
+          var sec = null, acc = 0;
+          (route.steps || []).forEach(function (st) {
+            if (sec != null) return;
+            var stCum = st.cum || 0, stDist = st.distance || 0;
+            if (best.cumM <= stCum + stDist) {
+              var frac = stDist > 0
+                ? Math.max(0, Math.min(1,
+                    (best.cumM - stCum) / stDist)) : 0;
+              sec = acc + frac * (st.duration || 0);
+            } else {
+              acc += st.duration || 0;
+            }
+          });
+          if (sec == null) {
+            sec = route.distance > 0
+              ? route.duration * best.cumM / route.distance
+              : route.duration;
+          }
+          var arrival = new Date((depart || new Date()).getTime() +
+                                 sec * 1000);
+          var mins = arrival.getHours() * 60 + arrival.getMinutes();
+          /* 約略夜間封閉時段，僅供推算標示，依公告為準 */
+          var closed = mins >= 16 * 60 + 30 || mins < 6 * 60;
+          return { gate: best.gate, cumM: best.cumM,
+                   durationSec: sec, arrival: arrival,
+                   closed: closed };
+        }
+        function fmtClock(d) {
+          function pad(n) { return (n < 10 ? "0" : "") + n; }
+          return pad(d.getHours()) + ":" + pad(d.getMinutes());
+        }
+        function zhonghengControlNote(route, depart) {
+          if (!routeHasZhonghengEast(route)) return "";
+          var est = zhonghengEntryEstimate(route, depart);
+          if (est && est.closed) {
+            return "⛔ 預計 " + fmtClock(est.arrival) + " 抵達" +
+              est.gate + "，落在夜間封閉時段，無法通行。" +
+              ZHONGHENG_EAST_CONTROL_TEXT;
+          }
+          return ZHONGHENG_EAST_CONTROL_TEXT +
+            (est ? "（預計 " + fmtClock(est.arrival) + " 抵達" +
+                   est.gate + "）" : "");
         }
         function forbiddenKindForPattern(p) {
           if (BIKE_LANE_PATTERNS.indexOf(p) !== -1) return "bike";
@@ -8515,6 +8603,124 @@
           return sets;
         }
 
+        /* 導引點折返（spur）檢查：經由點沒貼在主路線上時，OSRM 會
+           「去了又折回」——例如嘉義彌陀路往南，首個台1錨點卻在
+           起點北方，路線先北上到錨點再南下，同一段路來回重疊。
+           用 OSRM 每個 leg 結尾的 arrive step 定位經由點在幾何上的
+           位置，比較進／出方向（各取 400 公尺窗）：方向差 >150°
+           且來回路段重疊（50 公尺取樣、離對向路段 ≤40 公尺）
+           ≥200 公尺，判定該導引點造成折返。fetchSetsPool 會移掉
+           該點重算；重算路線若全含禁行路段，保留原路線（安全優先）。 */
+        function routePointAtCum(route, target) {
+          var pts = route.latlngs, cum = route.cum;
+          if (!pts || !pts.length) return null;
+          if (target <= 0) return pts[0];
+          if (target >= cum[cum.length - 1]) return pts[pts.length - 1];
+          var lo = 0, hi = cum.length - 1;
+          while (lo < hi) {
+            var mid = (lo + hi) >> 1;
+            if (cum[mid] < target) lo = mid + 1; else hi = mid;
+          }
+          var i = Math.max(1, lo), seg = cum[i] - cum[i - 1] || 1;
+          var t = (target - cum[i - 1]) / seg;
+          return { lat: pts[i - 1].lat + (pts[i].lat - pts[i - 1].lat) * t,
+                   lng: pts[i - 1].lng + (pts[i].lng - pts[i - 1].lng) * t };
+        }
+        function segDistM(pt, a, b) {
+          var kx = 111320 * Math.cos(pt.lat * Math.PI / 180), ky = 110540;
+          var px = (pt.lng - a.lng) * kx, py = (pt.lat - a.lat) * ky;
+          var bx = (b.lng - a.lng) * kx, by = (b.lat - a.lat) * ky;
+          var len2 = bx * bx + by * by;
+          var t = len2 ? Math.max(0, Math.min(1, (px * bx + py * by) / len2)) : 0;
+          var dx = px - bx * t, dy = py - by * t;
+          return Math.sqrt(dx * dx + dy * dy);
+        }
+        function routeBacktrackInfo(route) {
+          var out = [];
+          if (!route || !route.steps || !route.latlngs ||
+              route.latlngs.length < 2 || !route.cum) return out;
+          var total = route.cum[route.cum.length - 1];
+          var viaOrdinal = 0;
+          route.steps.forEach(function (st, si) {
+            if (st.type !== "arrive" || si === route.steps.length - 1) return;
+            viaOrdinal++;
+            var c = st.cum;
+            var win = Math.min(400, c, total - c);
+            if (win < 150) return;
+            var before = routePointAtCum(route, c - win);
+            var at = routePointAtCum(route, c);
+            var after = routePointAtCum(route, c + win);
+            if (!before || !at || !after) return;
+            var diff = Math.abs(bearingDeg(before, at) -
+                                bearingDeg(at, after)) % 360;
+            if (diff > 180) diff = 360 - diff;
+            if (diff <= 150) return;
+            /* 來回重疊長度：進段最後 1000 公尺取樣，
+               看是否貼著出段前 1000 公尺 */
+            var inFrom = Math.max(0, c - 1000), outTo = Math.min(total, c + 1000);
+            var outPts = [];
+            for (var s2 = c; s2 <= outTo; s2 += 50)
+              outPts.push(routePointAtCum(route, s2));
+            outPts.push(routePointAtCum(route, outTo));
+            var overlap = 0;
+            for (var s3 = inFrom + 25; s3 < c; s3 += 50) {
+              var pt = routePointAtCum(route, s3), hit = false;
+              for (var q = 1; q < outPts.length && !hit; q++) {
+                if (segDistM(pt, outPts[q - 1], outPts[q]) <= 40) hit = true;
+              }
+              if (hit) overlap += 50;
+            }
+            if (overlap >= 200) {
+              out.push({ viaIndex: viaOrdinal, cum: Math.round(c),
+                         angle: Math.round(diff), overlapM: overlap,
+                         lat: at.lat, lng: at.lng });
+            }
+          });
+          return out;
+        }
+        function detectBacktrackSpur(route) {
+          var info = routeBacktrackInfo(route);
+          return info.length ? info : null;
+        }
+        /* 抓一組經由點；若任一候選有導引點折返，移掉該點重算
+           （最多 2 輪）。重算後有安全路線才採用，否則保留原路線。 */
+        function fetchSetClean(set, depth) {
+          return fetchOsrmRoutes(set.points).then(function (routes) {
+            var badIdx = {};
+            routes.forEach(function (r) {
+              routeBacktrackInfo(r).forEach(function (b) {
+                badIdx[b.viaIndex] = true;
+              });
+            });
+            var idxs = Object.keys(badIdx).map(Number);
+            if (!idxs.length || depth >= 2 ||
+                set.points.length - idxs.length < 2) {
+              return { routes: routes, points: set.points };
+            }
+            var cleaned = set.points.filter(function (p, i) {
+              return idxs.indexOf(i) === -1;
+            });
+            var removed = idxs.map(function (i) {
+              var p = set.points[i];
+              return { label: p.label || "", lat: p.lat, lng: p.lng };
+            });
+            return fetchSetClean(
+              { plan: set.plan, points: cleaned, viaLabel: set.viaLabel },
+              depth + 1).then(function (res) {
+              var safe = res.routes.some(function (r) {
+                return !r.blocked.length;
+              });
+              if (!safe) return { routes: routes, points: set.points };
+              res.routes.forEach(function (r) {
+                r.spurRemoved = (r.spurRemoved || []).concat(removed);
+              });
+              return res;
+            }).catch(function () {
+              return { routes: routes, points: set.points };
+            });
+          });
+        }
+
         /* 向 OSRM 請求一組經由點集合的全部候選：每組都請求 alternatives，
            路線標記產生它的方案（方向／經由走廊／經由點），
            去重後回傳。單組失敗不影響其他組，全部失敗才拋錯。 */
@@ -8527,9 +8733,10 @@
             if (!seenSet[k]) { seenSet[k] = true; uniqSets.push(set); }
           });
           return Promise.all(uniqSets.map(function (set) {
-            return fetchOsrmRoutes(set.points).then(function (routes) {
+            return fetchSetClean(set, 0).then(function (res) {
+              var routes = res.routes;
               routes.forEach(function (r) {
-                r.viaPoints = set.points.slice(1, -1).map(function (p) {
+                r.viaPoints = res.points.slice(1, -1).map(function (p) {
                   return { label: p.label || "", lat: p.lat, lng: p.lng,
                            kind: p.kind || "" };
                 });
@@ -10498,6 +10705,8 @@
                   var carSegs = routeMountainControl(carMPick);
                   candidates.mountainNote =
                     "⚠ 山區管制路段（" + carSegs.join("、") + "）" +
+                    (routeHasZhonghengEast(carMPick)
+                      ? "・" + zhonghengControlNote(carMPick) : "") +
                     (candidates.mountainOnly
                       ? "・僅此山路可達" : "") +
                     (carSegs.some(function (x) {
@@ -10546,7 +10755,10 @@
               if (mPick) {
                 candidates.mountain = mPick;
                 candidates.mountainNote =
-                  "⚠ 山區管制路段・" + MOUNTAIN_SNOW_TEXT;
+                  "⚠ 山區管制路段" +
+                  (routeHasZhonghengEast(mPick)
+                    ? "・" + zhonghengControlNote(mPick) : "") +
+                  "・" + MOUNTAIN_SNOW_TEXT;
               } else if (mSafe.length) {
                 candidates.mountainNote = "山路沒有明顯較短，不顯示";
               } else {
@@ -10791,6 +11003,8 @@
                   : "") +
                 (mode === "mountain"
                   ? "\n⚠ 山區管制路段" +
+                    (routeHasZhonghengEast(c[mode])
+                      ? "\n" + zhonghengControlNote(c[mode]) : "") +
                     (!isCarMode() ||
                      routeMountainControl(c[mode]).some(
                        function (x) {
@@ -10799,7 +11013,10 @@
                        })
                       ? "\n" + MOUNTAIN_SNOW_TEXT : "")
                   : routeMountainControl(c[mode]).length
-                    ? "\n⚠ 山區管制路段" : "");
+                    ? "\n⚠ 山區管制路段" +
+                      (routeHasZhonghengEast(c[mode])
+                        ? "\n" + zhonghengControlNote(c[mode]) : "")
+                    : "");
               btns[mode].disabled = false;
             } else {
               infos[mode].textContent = (mode === "best" && cl.bestNote)
@@ -10823,12 +11040,20 @@
               "（加上更精確的地址）再試。";
             return;
           }
+          if (routeModeMountainBtn) {
+            var mEst = c.mountain
+              ? zhonghengEntryEstimate(c.mountain) : null;
+            routeModeMountainBtn.classList.toggle(
+              "mountain-closed", !!(mEst && mEst.closed));
+          }
           var mountainAny = ["best", "express", "shortest", "mountain"].some(
             function (mode) {
               return c[mode] && routeMountainControl(c[mode]).length;
             });
           if (mountainEl && mountainAny) {
             mountainEl.textContent = "⚠ " + MOUNTAIN_CONTROL_TEXT +
+              (c.mountain && routeHasZhonghengEast(c.mountain)
+                ? "。" + zhonghengControlNote(c.mountain) : "") +
               (c.mountain ? "。" + MOUNTAIN_SNOW_TEXT : "");
             mountainEl.hidden = false;
           }
@@ -10857,7 +11082,10 @@
                     : "") + "。"
                 : "") +
               (mountainAny
-                ? "<br><strong>⚠ " + MOUNTAIN_CONTROL_TEXT + "</strong>"
+                ? "<br><strong>⚠ " + MOUNTAIN_CONTROL_TEXT +
+                  (c.mountain && routeHasZhonghengEast(c.mountain)
+                    ? "。" + zhonghengControlNote(c.mountain) : "") +
+                  "</strong>"
                 : "") +
               (c.googleTraffic
                 ? "<br>Google 路線時間<strong>含即時路況</strong>，到達時間依含路況時間估算。"
@@ -10914,6 +11142,8 @@
           }
           if (mountainAny) {
             note += "<br><strong>⚠ " + MOUNTAIN_CONTROL_TEXT +
+              (c.mountain && routeHasZhonghengEast(c.mountain)
+                ? "。" + zhonghengControlNote(c.mountain) : "") +
               (c.mountain ? "。" + MOUNTAIN_SNOW_TEXT : "") + "</strong>";
           }
           routeModeNote.innerHTML = note;
@@ -12816,6 +13046,8 @@
           }
           if (routeMountainControl(route).length) {
             summary += "<br>⚠ " + MOUNTAIN_CONTROL_TEXT +
+              (routeHasZhonghengEast(route)
+                ? "。" + zhonghengControlNote(route) : "") +
               (nav.routeMode === "mountain" &&
                (!isCarMode() || routeMountainControl(route).some(
                  function (x) {
@@ -15122,6 +15354,8 @@
                     : "開始導航，全程無國道，" + fmtDist(nav.route.distance)) +
                   (routeMountainControl(nav.route).length
                     ? "。" + MOUNTAIN_CONTROL_TEXT +
+                      (routeHasZhonghengEast(nav.route)
+                        ? "。" + zhonghengControlNote(nav.route) : "") +
                       (nav.routeMode === "mountain"
                         ? "。" + MOUNTAIN_SNOW_TEXT : "") : "") +
                   (firstText ? "。" + firstText : ""), true, VP.INFO, "start");
@@ -15136,6 +15370,8 @@
                   " 公尺），注意迴轉空間" : "") +
               (routeMountainControl(nav.route).length
                 ? "。⚠ " + MOUNTAIN_CONTROL_TEXT +
+                  (routeHasZhonghengEast(nav.route)
+                    ? "。" + zhonghengControlNote(nav.route) : "") +
                   (nav.routeMode === "mountain"
                     ? "。" + MOUNTAIN_SNOW_TEXT : "") : "") +
               "。請保持此畫面在前景、螢幕開啟" +
@@ -16395,7 +16631,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.40";
+        var APP_VERSION = "2026-12-14.41";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now(), manual: false };
         function goLatestVersion(v) {
