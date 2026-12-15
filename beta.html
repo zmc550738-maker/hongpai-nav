@@ -7360,10 +7360,12 @@
               { label: "南投", lat: 23.913, lng: 120.687 },
               { label: "中興新村", lat: 23.950, lng: 120.690 }
             ],
-            /* 適用判定：起訖分屬山脈兩側（西側在合歡山
-               以西、東側在大禹嶺以東），且直線距離夠長；
-               同側或目的地本身在山區（台中→合歡山）不
-               產生山路卡，照原三卡規劃。 */
+            /* 適用判定：起訖分屬中央山脈兩側（西側含北部
+               台北／基隆，東側為宜花東，見 eastSideOfRange），
+               且直線距離夠長；同側不產生山路卡。目的地本身
+               在山區（台中→合歡山）為例外。westMaxLng／
+               eastMinLng 為舊經度判定欄位，保留供其他
+               橫貫公路設定參考，判定已改用兩側函式。 */
             westMaxLng: 121.20, eastMinLng: 121.35, minKm: 60,
             /* 山區目的地（合歡山／霧社／大禹嶺一帶）：環島
                走廊排不到（台中→合歡山原三卡全被國6擋下），
@@ -7376,15 +7378,40 @@
             viaLabel: "台7北橫", chain: [], tai3: [],
             westMaxLng: 121.30, eastMinLng: 121.55, minKm: 60 }
         ];
+        /* 中央山脈兩側判定（.22）：不能只看經度——台北
+           121.56、基隆 121.74 經度比大禹嶺還東，但都在
+           山脈西／北側，舊判定把嘉義→台北、台中→台北
+           誤判跨山脈，山路卡顯示「含禁行路段，已擋下」。
+           東側＝宜花東：花東（緯度 ≤24.65 且經度 ≥121.30）
+           或宜蘭（緯度 24.60～24.95 且經度 ≥121.65）；
+           西側＝其餘西部與北部（台北／新北／基隆／桃園
+           都算西側）。只有起訖分屬兩側才產生山路卡；
+           一端本身在山區（合歡山一帶）保留例外，否則
+           台中→合歡山原三卡全被擋下時無路可選。 */
+        function eastSideOfRange(pt) {
+          return !!pt && ((pt.lat <= 24.65 && pt.lng >= 121.30) ||
+            (pt.lat >= 24.60 && pt.lat <= 24.95 &&
+             pt.lng >= 121.65));
+        }
+        function westSideOfRange(pt) {
+          return !!pt && !eastSideOfRange(pt) &&
+                 (pt.lng < 121.35 || pt.lat >= 24.85);
+        }
+        function crossMountainRange(origin, dest) {
+          return (westSideOfRange(origin) &&
+                  eastSideOfRange(dest)) ||
+                 (eastSideOfRange(origin) &&
+                  westSideOfRange(dest));
+        }
         function mountainPassFor(origin, dest) {
           if (!origin || !dest || isCarMode()) return null;
           for (var i = 0; i < MOUNTAIN_PASSES.length; i++) {
             var pass = MOUNTAIN_PASSES[i];
             if (!pass.enabled || !pass.chain.length) continue;
-            var west = origin.lng <= pass.westMaxLng &&
-                       dest.lng >= pass.eastMinLng;
-            var east = origin.lng >= pass.eastMinLng &&
-                       dest.lng <= pass.westMaxLng;
+            var west = westSideOfRange(origin) &&
+                       eastSideOfRange(dest);
+            var east = eastSideOfRange(origin) &&
+                       westSideOfRange(dest);
             function inMtn(pt) {
               return pass.mtn && pt.lat >= pass.mtn.s &&
                      pt.lat <= pass.mtn.n && pt.lng >= pass.mtn.w &&
@@ -7786,6 +7813,17 @@
           c._vhPromise = runRound(pending, 1);
           return c;
         }
+        /* 替代路線卡小字：標出跟最短路線的時間差，
+           讓使用者一眼知道慢多少（如「比最短多 1 時 38 分」） */
+        function altTimeDiffNote(alt, shortest) {
+          if (!alt || !shortest) return "";
+          var diffMin = Math.round(
+            (alt.duration - shortest.duration) / 60);
+          if (diffMin <= 0) return "與最短時間相同";
+          if (diffMin < 60) return "比最短多 " + diffMin + " 分";
+          var h = Math.floor(diffMin / 60), m = diffMin % 60;
+          return "比最短多 " + h + " 時" + (m ? " " + m + " 分" : "");
+        }
         /* 兩條路線的路段重疊比例：把 b 的幾何每約 50 公尺取一點
            放入約 100 公尺格網，a 每約 100 公尺取樣、加權該取樣段
            長度，取樣點離 b 任一點 ≤40 公尺視為重疊路段；
@@ -7873,6 +7911,32 @@
           if (/水沙連高速公路/.test(text)) return "國6路線";
           if (dir === "car-direct") return "直達路線";
           return "另一條路線";
+        }
+        /* 路線的主要編號（refKm 里程最多者）：走廊替代判定用，
+           如台61快速路線主編號 61、台1全程主編號 1。 */
+        function mainRefOf(route) {
+          var best = { ref: "", km: 0 }, refKm = (route && route.refKm) || {};
+          Object.keys(refKm).forEach(function (r) {
+            if (refKm[r] > best.km) best = { ref: r, km: refKm[r] };
+          });
+          return best;
+        }
+        /* 山路卡是否適用於這條路線的起訖：分屬中央山脈兩側
+           （西 vs 宜花東），或一端在山區（合歡山一帶，
+           台中→合歡山例外）；同側行程（嘉義→台北等）
+           整張山路卡隱藏，不顯示擋下訊息誤導使用者。 */
+        function mountainCardApplicable(route) {
+          if (!route || !route.latlngs || route.latlngs.length < 2)
+            return false;
+          var o = route.latlngs[0],
+              d = route.latlngs[route.latlngs.length - 1];
+          if (crossMountainRange(o, d)) return true;
+          var mtn = MOUNTAIN_PASSES[0] && MOUNTAIN_PASSES[0].mtn;
+          function inMtn(pt) {
+            return mtn && pt.lat >= mtn.s && pt.lat <= mtn.n &&
+                   pt.lng >= mtn.w && pt.lng <= mtn.e;
+          }
+          return inMtn(o) !== inMtn(d);
         }
         function buildCandidatesFromPools(pools, onlyMode) {
           var modes = ["best", "express", "shortest"];
@@ -8008,7 +8072,20 @@
                  假替代（如台北→宜蘭繞忠孝橋多 19 公里即被淘汰）；
                  找不到符合條件的替代時不硬湊：最佳卡不給路線
                  （只給快速＋最短兩張不同路線的卡），加註
-                 「無合理替代路線」，最短卡小字註明即最佳。 */
+                 「無合理替代路線」，最短卡小字註明即最佳。
+                 例外（.22 重機走廊替代）：西部南北向有兩條
+                 真正不同的走廊（台61快速 vs 台1全程平面），
+                 台1距離只多約一成、重疊約四成，但平面道路
+                 時間天生慢 1.4～1.65 倍，1.2 倍時間門檻會把
+                 台1全程淘汰，三卡只剩台61一條路（實測嘉義→
+                 台北台1全程 310.6 公里／6:06 vs 台61
+                 279 公里／4:28，距離 1.11 倍、時間 1.37 倍、
+                 重疊 40%）。緊替代找不到時，再找走廊替代：
+                 距離 ≤1.30 倍、時間 ≤1.70 倍、重疊 <70%，
+                 且主編號與最短／快速都不同、主編號里程
+                 ≥40 公里（真走廊而非市區繞路）；假替代仍被
+                 重疊與主編號擋下（台北→宜蘭繞忠孝橋重疊
+                 71.7% 且主編號同為台9，不會入選）。 */
             candidates.bestLabel = "最佳路線";
             candidates.bestNote = "";
             candidates.shortestNote = "";
@@ -8029,11 +8106,12 @@
                   });
                 };
               };
-              if (candidates.express &&
+              var expressNeedsAlt = candidates.express &&
                   (sameRoute(candidates.express, b0) ||
                    (candidates.shortest &&
                     sameRoute(candidates.express, candidates.shortest) &&
-                    !sameRoute(candidates.shortest, b0)))) {
+                    !sameRoute(candidates.shortest, b0)));
+              function swapExpressAlt() {
                 var altE = pickModeCandidate("express",
                   sane.filter(distinctFrom([b0, candidates.shortest])));
                 if (altE) candidates.express = altE;
@@ -8047,20 +8125,75 @@
                 }).filter(distinctFrom(
                     [candidates.shortest, candidates.express]));
                 var altB = pickModeCandidate("best", altPool);
+                var corridorAlt = false;
+                if (!altB && !isCarMode()) {
+                  var shortMain = mainRefOf(candidates.shortest);
+                  var expressMain = candidates.express
+                    ? mainRefOf(candidates.express) : { ref: "" };
+                  var corridorPool = safeAll.filter(function (r) {
+                    var m = mainRefOf(r);
+                    return r.distance <= b0.distance * 1.30 &&
+                           r.duration <= b0.duration * 1.70 &&
+                           m.km >= 40 &&
+                           m.ref !== shortMain.ref &&
+                           m.ref !== expressMain.ref &&
+                           routeOverlapRatio(r,
+                             candidates.shortest) < 0.7;
+                  }).filter(distinctFrom(
+                      [candidates.shortest, candidates.express]));
+                  altB = pickModeCandidate("best", corridorPool);
+                  corridorAlt = !!altB;
+                }
+                /* 有替代路線（台1走廊等）時快速卡保留原本
+                   那條台61，最短卡註明與快速道路相同，不換成
+                   近乎同一條的變體製造假的不同；沒有替代時
+                   才把快速卡換成另一條候選，維持兩張不同卡
+                   （如台北→宜蘭快速 84.7 vs 最短 84.2）。 */
+                if (!altB && expressNeedsAlt) swapExpressAlt();
                 candidates.bestLabel = "替代路線";
+                /* 汽車模式國道優先與最短相同時該卡會被移除
+                   （下方），最短卡不標與國道優先相同 */
+                var expressSameShortest = !isCarMode() &&
+                  candidates.express &&
+                  sameRoute(candidates.express, candidates.shortest);
+                /* 顯示上幾乎相同（距離差 ≤500 公尺、時間差
+                   ≤60 秒、重疊 ≥90%，如嘉義→台北市中心
+                   快速 279.3／最短 279.0 公里同為 4:28）
+                   也註明，避免看起來三卡只有一條路卻沒說明 */
+                var expressAlmostSame = !expressSameShortest &&
+                  !isCarMode() && candidates.express &&
+                  Math.abs(candidates.express.distance -
+                           candidates.shortest.distance) <= 500 &&
+                  Math.abs(candidates.express.duration -
+                           candidates.shortest.duration) <= 60 &&
+                  routeOverlapRatio(candidates.express,
+                                    candidates.shortest) >= 0.9;
                 if (altB) {
                   candidates.best = altB;
-                  candidates.bestNote = "最短路線即最佳";
-                  candidates.shortestNote = "";
+                  candidates.bestNote = (corridorAlt
+                    ? "台" + mainRefOf(altB).ref +
+                      "走廊・最短路線即最佳"
+                    : "最短路線即最佳") +
+                    "・" + altTimeDiffNote(altB, candidates.shortest);
+                  candidates.shortestNote = expressSameShortest
+                    ? "與快速道路相同"
+                    : expressAlmostSame ? "與快速道路幾乎相同" : "";
                 } else {
                   candidates.best = null;
                   candidates.bestNote = "無合理替代路線";
-                  candidates.shortestNote = "最短路線即最佳";
+                  candidates.shortestNote = expressSameShortest
+                    ? "與快速道路相同・最短路線即最佳"
+                    : expressAlmostSame
+                      ? "與快速道路幾乎相同・最短路線即最佳"
+                      : "最短路線即最佳";
                 }
-              } else if (candidates.shortest && candidates.express &&
-                         sameRoute(candidates.shortest, candidates.express)) {
-                candidates.shortestNote = isCarMode()
-                  ? "與國道優先相同" : "與快速道路相同";
+              } else {
+                if (expressNeedsAlt) swapExpressAlt();
+                if (candidates.shortest && candidates.express &&
+                    !isCarMode() &&
+                    sameRoute(candidates.shortest, candidates.express)) {
+                  candidates.shortestNote = "與快速道路相同";
+                }
               }
               if (isCarMode() && candidates.express &&
                   ((candidates.best &&
@@ -8122,6 +8255,13 @@
                  「明顯較短」門檻——山路本來就常較短，重點是
                  讓使用者自己選並看到管制提醒。 */
               var carMPool = candidates._carMountainPool || [];
+              /* 同側行程不顯示山路卡（僅此山路可達時例外，
+                 否則無路可選）；跨山脈／山區目的地才顯示 */
+              if (carMPool.length &&
+                  !candidates.mountainOnly &&
+                  !mountainCardApplicable(carMPool[0])) {
+                carMPool = [];
+              }
               if (carMPool.length) {
                 candidates.mountainApplicable = true;
                 var carMPick = pickModeCandidate("shortest",
@@ -8150,7 +8290,11 @@
                   candidates.expressNote = "僅此山路可達";
                 }
               }
-            } else if (mountainPool.length) {
+            } else if (mountainPool.length &&
+                       (onlyMode === "mountain" ||
+                        mountainCardApplicable(mountainPool[0]) ||
+                        mountainCardApplicable(candidates.shortest) ||
+                        mountainCardApplicable(candidates.best))) {
               candidates.mountainApplicable = true;
               var mSafe = mountainPool.filter(function (r) {
                 return !r.blocked.length &&
@@ -8171,10 +8315,33 @@
                 candidates.mountain = mPick;
                 candidates.mountainNote =
                   "⚠ 山區管制路段・" + MOUNTAIN_SNOW_TEXT;
+              } else if (mSafe.length) {
+                candidates.mountainNote = "山路沒有明顯較短，不顯示";
               } else {
-                candidates.mountainNote = mSafe.length
-                  ? "山路沒有明顯較短，不顯示"
-                  : "山路候選含禁行路段，已擋下";
+                /* 寫明哪一段被擋、為什麼，不只寫含禁行路段 */
+                var mBlocked = [];
+                mountainPool.forEach(function (r) {
+                  (r.blocked || []).forEach(function (n) {
+                    var label = String(n).replace(/（[^）]*）$/, "");
+                    if (mBlocked.indexOf(label) === -1)
+                      mBlocked.push(label);
+                  });
+                });
+                if (mBlocked.some(function (n) {
+                      return n.indexOf("谷關") !== -1 ||
+                             n.indexOf("臨37") !== -1;
+                    })) {
+                  candidates.mountainNote =
+                    "山路候選經谷關～德基便道" +
+                    "（台8臨37，僅居民通行），已擋下";
+                } else if (mBlocked.length) {
+                  candidates.mountainNote =
+                    "山路候選含禁行路段（" +
+                    mBlocked.slice(0, 3).join("、") + "），已擋下";
+                } else {
+                  candidates.mountainNote =
+                    "山路候選未經中橫管制段，不顯示";
+                }
               }
             }
             return candidates;
@@ -8343,6 +8510,14 @@
               if (mode === "best") {
                 subNote = cl.bestNote ||
                   (sameRoute(c.best, c.shortest) ? "與最短相同" : "");
+                /* 替代路線卡標時間差；舊快照還原的 bestNote
+                   可能沒有，顯示時補上（不重複） */
+                if (cl.bestLabel === "替代路線" && c.shortest &&
+                    subNote.indexOf("比最短多") === -1 &&
+                    subNote.indexOf("與最短時間相同") === -1) {
+                  subNote = (subNote ? subNote + "・" : "") +
+                    altTimeDiffNote(c.best, c.shortest);
+                }
               } else if (mode === "express") {
                 subNote = cl.expressNote || expressCorridorNote();
               } else if (mode === "shortest") {
@@ -13706,7 +13881,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.21";
+        var APP_VERSION = "2026-12-14.22";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
