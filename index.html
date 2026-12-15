@@ -1753,6 +1753,23 @@
       .detail-body .card { box-shadow: none; margin-bottom: 14px; }
       .detail-body .mode-toggle { margin-top: 12px; }
       .detail-body .steps-box summary { min-height: 52px; }
+      .settings-group { margin-top: 18px; }
+      .settings-group:first-child { margin-top: 8px; }
+      .settings-group > h3 { font-size: 14px; letter-spacing: .08em; color: var(--muted); margin: 0 0 4px; }
+      #detailBox .orient-label { min-width: 84px; }
+      .setting-note { flex-basis: 100%; color: var(--muted); font-size: 13px; line-height: 1.45; }
+      .result-detail, .usage-box { margin-top: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+      .result-detail > summary, .usage-box > summary { cursor: pointer; list-style: none; min-height: 52px; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; font-size: 16px; font-weight: 900; }
+      .result-detail > summary::-webkit-details-marker, .usage-box > summary::-webkit-details-marker { display: none; }
+      .result-detail > summary::after, .usage-box > summary::after { content: "＋"; color: var(--muted); font-size: 20px; }
+      .result-detail[open] > summary::after, .usage-box[open] > summary::after { content: "－"; }
+      .result-detail-body, .usage-body { padding: 2px 16px 16px; border-top: 1px solid var(--line); }
+      .usage-body h4 { font-size: 15px; margin: 16px 0 6px; }
+      .usage-body p { color: var(--muted); font-size: 14.5px; line-height: 1.65; margin: 0; }
+      .gm-key-saved { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; }
+      .gm-key-saved[hidden], .gm-key-edit[hidden] { display: none !important; }
+      #voiceModeRow .segmented button { min-width: 60px; padding: 6px 8px; font-size: 14px; }
+
       #inputCard .btn-plan { grid-column: 1 / -1; }
       @media (orientation: landscape) and (max-height: 540px) {
         .steps-bar { margin-bottom: 10px; }
@@ -1951,6 +1968,14 @@
           <button type="button" class="btn-ghost" id="homeSetBtn">設定家</button>
         </div>
         <button type="button" class="btn-ghost rides-btn" id="ridesBtn">🗂 騎乘紀錄（行車軌跡）</button>
+        <div class="chips-head">
+          <span>常用城市快速填入</span>
+          <div class="segmented" role="group" aria-label="城市填入目標">
+            <button type="button" id="segOrigin" aria-pressed="true">填起點</button>
+            <button type="button" id="segDest" aria-pressed="false">填終點</button>
+          </div>
+        </div>
+        <div class="chips" id="chips"></div>
       </section>
 
       <section class="card" id="navCard" hidden aria-label="路線安全確認與導航">
@@ -1958,7 +1983,7 @@
         <p class="card-sub" id="segSummary">輸入起點和終點後，這裡會顯示整段路線的檢查結果。</p>
         <div class="verdict wait" id="verdictBox" aria-live="polite">
           <div class="verdict-title">尚未規劃</div>
-          <p>輸入地名或地址、點選候選地點（不必加縣市，程式會從地址自動判斷），就會沿環島走廊順／逆時針兩方向排出整段路線並逐段檢查道路清單。</p>
+          <p>輸入地名或地址、點選候選地點（不必加縣市，程式會從地址自動判斷），就會沿紅牌合法走廊排出整段路線並逐段檢查道路清單。</p>
         </div>
         <div id="modeArea" hidden>
           <div id="inAppArea">
@@ -1973,6 +1998,18 @@
                 <button type="button" id="routeModeMountain" aria-pressed="false"><span id="routeModeMountainLabel">⛰ 山路（中橫）</span><span class="rm-sub" id="routeModeMountainInfo">經合歡山・台8中橫</span></button>
               </div>
             </div>
+            <details class="result-detail" id="safetyDetailBox">
+              <summary>安全檢查明細</summary>
+              <div class="result-detail-body">
+                <p class="detail-text" id="verdictDetail">規劃路線後顯示。</p>
+                <div id="roadListArea"></div>
+                <p class="route-mode-note" id="routeModeNote" aria-live="polite">候選路線逐段掃描路名與道路類別，含國道、雪隧或禁行路段就排除；國道3甲紅牌可走會標示。</p>
+              </div>
+            </details>
+            <details class="steps-box result-detail" id="stepsBox" hidden>
+              <summary id="stepsSummary">轉彎清單</summary>
+              <ol class="steps-list" id="stepsList"></ol>
+            </details>
             <p class="mountain-control-note" id="mountainControlNote" role="alert" hidden></p>
             <p class="car-interval-note" id="carIntervalNote" hidden>國道區間測速資料暫缺，不會提醒</p>
             <p class="nav-status" id="navStatus" aria-live="polite">路線規劃中…</p>
@@ -2056,200 +2093,124 @@
       </section>
 
       <details class="card detail-box" id="detailBox">
-        <summary>詳細資訊</summary>
+        <summary>設定</summary>
         <div class="detail-body">
-          <h3>設定</h3>
-        <div class="orient-row">
-          <span class="orient-label">螢幕方向</span>
-          <div class="segmented orient-toggle" role="group" aria-label="切換螢幕方向">
-            <button type="button" class="orient-btn" data-orient="landscape" aria-pressed="false"><span class="orient-icon landscape" aria-hidden="true"></span>橫式</button>
-            <button type="button" class="orient-btn" data-orient="portrait" aria-pressed="true"><span class="orient-icon portrait" aria-hidden="true"></span>直式</button>
-          </div>
-          <span class="locate-status">按「橫式」會直接把畫面強制旋轉，再把手機橫放（機身頂部朝左）</span>
-        </div>
-        <div class="orient-row theme-row">
-          <span class="orient-label">日間／黑夜</span>
-          <div class="segmented theme-toggle" role="group" aria-label="切換日間或黑夜主題">
-            <button type="button" class="theme-btn" data-theme-mode="auto" aria-pressed="true">自動</button>
-            <button type="button" class="theme-btn" data-theme-mode="day" aria-pressed="false"><svg class="theme-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"/></svg>日間</button>
-            <button type="button" class="theme-btn" data-theme-mode="night" aria-pressed="false"><svg class="theme-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z"/></svg>黑夜</button>
-          </div>
-          <span class="locate-status" id="themeStatus" role="status"></span>
-        </div>
-        <div class="orient-row">
-          <span class="orient-label">地圖</span>
-          <div class="segmented theme-toggle engine-toggle" role="group" aria-label="地圖樣式">
-            <button type="button" class="engine-btn" data-engine="vector" aria-pressed="true">新版</button>
-            <button type="button" class="engine-btn" data-engine="classic" aria-pressed="false">經典（省電）</button>
-            <button type="button" class="engine-btn" data-engine="google" aria-pressed="false">Google</button>
-          </div>
-          <span class="locate-status" id="engineStatus" role="status"></span>
-        </div>
-        <div class="orient-row" id="gmKeyRow">
-          <span class="orient-label">Google 金鑰</span>
-          <div class="gm-key-box">
-            <input id="gmKeyInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off"
-                   spellcheck="false" placeholder="貼上 Google Maps API 金鑰" aria-label="Google Maps API 金鑰">
-            <input id="gmMapIdInput" type="text" autocomplete="off" autocapitalize="off"
-                   spellcheck="false" placeholder="地圖 ID（Map ID，可空白）" aria-label="Google 地圖 ID">
-            <button type="button" id="gmKeySave">儲存並使用</button>
-            <button type="button" id="gmKeyClear">清除</button>
-          </div>
-          <span class="locate-status" id="gmKeyStatus" role="status">金鑰只存在這支手機的瀏覽器，不會放上網站。</span>
-        </div>
-        <div class="orient-row" id="personalBundleRow">
-          <span class="orient-label">個人資料包</span>
-          <div class="gm-key-box">
-            <button type="button" id="personalBundleImport">匯入個人資料包</button>
-            <button type="button" id="personalBundleRemove">移除（全回內建）</button>
-            <input id="personalBundleFile" type="file" accept=".json,application/json" hidden>
-          </div>
-          <span class="locate-status" id="personalBundleStatus" role="status">個人資料包：未載入。整包只存在這支手機（IndexedDB），不會上傳或放進網站。</span>
-        </div>
-        <div class="orient-row" id="voiceStyleRow">
-          <span class="orient-label">語音風格</span>
-          <div class="segmented theme-toggle" role="group" aria-label="語音風格">
-            <button type="button" class="voice-style-btn" data-voice-style="standard" aria-pressed="true">標準</button>
-            <button type="button" class="voice-style-btn" data-voice-style="d2" aria-pressed="false">D2 濃撒嬌</button>
-          </div>
-          <span class="locate-status">語音片段模式適用；選擇會存在這支手機</span>
-        </div>
-        <div class="orient-row">
-          <span class="orient-label">導航視角</span>
-          <div class="segmented theme-toggle view-toggle" role="group" aria-label="導航視角">
-            <button type="button" class="view-btn" data-view="heading" aria-pressed="true">車頭朝上</button>
-            <button type="button" class="view-btn" data-view="3d" aria-pressed="true">3D</button>
-          </div>
-        </div>
-        <div class="orient-row" id="appVersionRow">
-          <span class="orient-label">版本</span>
-          <div class="gm-key-box">
-            <button type="button" id="checkUpdateBtn">檢查更新</button>
-          </div>
-          <span class="locate-status" id="appVersionText" role="status"></span>
-          <span class="locate-status" id="updateCheckStatus" role="status"></span>
-        </div>
-
-        <h3>測速照相提醒</h3>
-        <p class="detail-text"><span id="camDataSource">測速資料：警政署固定式測速，下載日期2026-12-13，1,908支。</span>內建資料共 1,908 筆（座標、速限、拍攝方向、地址），其中地址或方向標示「區間測速」者 51 筆。規劃路線後，地圖會標示沿線（路線 130 公尺內）且拍攝方向與行進方向相符的測速點並顯示全程支數：雙向都提醒，單向只提醒同向，方向不明保守提醒。騎乘中依車速約 15 秒前（市區約 300 公尺）語音播報「前方XXX公尺測速照相，速限XX」並顯示橫幅，橫幅依車速分級（遠且慢黃色、接近速限橘色、超速紅色閃爍）；車速在速限減 10 以下只播一次，接近速限時約 8 秒前再提醒一次，超速立即語音警告並每 3 秒響警示音直到降回速限內；偏離路線時改用目前位置與行進方向比對前方測速點，照常提醒。區間測速以紫色標示，通過時進入區間模式，顯示平均速度與剩餘距離，平均超速會警告。提醒可在路線畫面或騎乘選單開關，預設開啟。資料以固定式為主、區間測速資料有限（區間只有一個座標點，起訖位置是從地址里程推估，畫面標「估計」；判不出長度的追蹤 3 公里後請依現場標誌），也可能有新增、移設或座標誤差，仍建議搭配神盾測速照相，並以現場標誌與速限為準。</p>
-        <div class="chips-head">
-          <span>常用城市快速填入</span>
-          <div class="segmented" role="group" aria-label="城市填入目標">
-            <button type="button" id="segOrigin" aria-pressed="true">填起點</button>
-            <button type="button" id="segDest" aria-pressed="false">填終點</button>
-          </div>
-        </div>
-        <div class="chips" id="chips"></div>
-          <h3>安全判定明細</h3>
-          <p class="detail-text" id="verdictDetail">規劃路線後顯示。</p>
-          <div id="roadListArea"></div>
-
-              <p class="route-mode-note" id="routeModeNote" aria-live="polite">程式沿環島走廊順時針與逆時針兩方向都規劃再比較：<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、<strong>快速道路路線</strong>密集經由點鎖走廊、優先快速道路。所有候選逐段掃描路名：含國道本線／支線（國1甲、國2、國4、國6、國8、國10等）、雪山隧道、台76八卦山隧道段、快速道路接國道末端段或禁行機車高架、自行車道或大客車專用道一律排除，全部命中就擋下不給開始；國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。</p>
-          <h3>轉彎步驟與限制說明</h3>
-            <details class="steps-box" id="stepsBox" hidden>
-              <summary id="stepsSummary">轉彎步驟</summary>
-              <ol class="steps-list" id="stepsList"></ol>
-            </details>
-            <p class="nav-limits"><strong>先講清楚限制：</strong>按開始後進入全螢幕騎乘畫面，表單與清單會收起，只留右下角「選單・結束」小按鈕可展開語音、跟隨、螢幕方向（橫式／直式）與結束導航；地圖自動跟隨目前位置、依速度縮放（市區放大、快速道路縮小看遠），開始時先拉近；右側「＋／－」可再拉近或拉遠（會記住，疊加在自動縮放上），按中間的「自動」回到預設；拖動地圖後按左下「◎ 回到目前位置」回到跟隨。位置保持在畫面下三分之一。按「橫式」不依賴系統方向：程式會直接把整個畫面強制旋轉 90 度（同時仍會嘗試全螢幕與鎖定橫向作為輔助），你只要把手機實體橫放、機身頂部朝左，看到的就是橫式全螢幕導航畫面，App 鎖定直式也一樣可用；按「直式」立即轉回。程式內導航是 iPhone 網頁程式，<strong>無法在背景、縮小或鎖屏時持續定位與語音播報</strong>，騎乘時請<strong>保持此畫面在前景、螢幕開啟</strong>並允許定位權限（建議插電）；開始時會啟用 Screen Wake Lock 螢幕常亮防止自動熄滅，回到前景會自動重新啟用並恢復定位追蹤與語音。切到其他 App、縮小或鎖屏期間定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續原路線、不需重新規劃；若頁面被系統回收，重新打開也會自動接續上次導航（按結束導航或抵達後會清除保存狀態）。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。<strong>沒有即時路況</strong>，預估時間不含塞車。路線由 OSRM 公開服務以汽車路網規劃：程式把全台紅牌合法走廊建成環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64），任一起訖縣市都沿順／逆時針兩方向規劃比較，最佳路線看時間、最短路線看距離、快速道路路線優先快速道路走廊；三種模式程式都會逐段掃描回傳路名（含國道所有支線、雪山隧道／蔣渭水、台76八卦山隧道段、其他縣市禁行高架、快速道路接國道末端段（台65土城、台74霧峰、台78古坑、台82水上、台88五甲、環東南港、建國接國1、大中接國10）；台北市區快速高架依 2012 年公告、新北環河快速道路大型重機可走，不排除），任一命中就排除該候選，全部命中擋下不給開始並說明；開始前會顯示「已確認全程無國道」，國道3甲紅牌可走會標示，南迴改與蘇花改也會標示。騎乘中程式每約 8 秒以目前 GPS 座標向 OSRM 查詢所在路名，若判定誤上國道／禁行路段，立即全螢幕紅色大字警告並語音重複「請立即駛離國道」，離開後自動解除並重新規劃合法路線；偵測失敗或無網路不誤報。但圖資仍可能有誤，<strong>開始前先在地圖上預覽整條路線、掃一遍路名</strong>，騎乘中以現場標誌為準。你輸入的地名會送到 Photon／OpenStreetMap 公開服務搜尋候選地點，起訖座標會送到 OSRM 公開服務規劃路線，騎乘中目前座標會定期送到 OSRM 查詢所在路名以偵測誤上國道；最近使用地點只存在這台裝置的瀏覽器裡，方便下次重選。偏離路線超過 50 公尺持續約 6 秒，程式會自動依目前選的模式（最佳／快速道路／最短）以目前位置重新規劃替代道路並語音提示；新路線同樣要通過禁行路段掃描，掃描不過會保留原路線並語音提醒回到原路線，重新規劃有冷卻時間不會頻繁觸發。</p>
-        <div class="mode-diff" aria-label="導航方式說明" style="grid-template-columns:1fr">
-          <div class="diff primary">
-            <span class="diff-badge">導航方式</span><br />
-            <b>程式內導航</b>：按開始後進入<b>全螢幕騎乘畫面</b>（直式、橫式皆可；上方表單或騎乘選單按「<b>橫式</b>」會直接把畫面強制旋轉 90 度、不依賴系統方向，再把手機橫放（機身頂部朝左）就是橫式全螢幕，橫幅與底部資訊列會變矮；按「直式」轉回），頂部大字轉彎、底部剩餘距離／到達時間／速度，地圖依速度自動縮放，一次導航到終點，<b>不停站、不分段</b>。出發前可選<b>最佳路線（看時間）／快速道路路線（優先快速道路走廊）／最短路線（看距離）</b>，順／逆時針兩方向都會比較並標示距離與時間；偏離路線持續數秒會依目前模式自動重新規劃。<b>iPhone 網頁程式無法在背景、縮小或鎖屏時持續定位與語音播報</b>，騎乘時請保持此畫面在前景、螢幕開啟並允許定位（開始後自動啟用螢幕常亮；切走再回來會自動接續原路線與進度，不需重新規劃）。
-          </div>
-        </div>
-          <h3>運作原理</h3>
-          <p class="detail-text">輸入起點和終點（像 Google 地圖一樣打地名、點選候選即可，不必先加縣市名；也可以用目前位置或貼上座標），程式只用查證過的環島合法走廊排路線——西部台61＋台82／台64／台78接駁、南部台17／台1、南迴台9草埔森永隧道、東部台11海岸與台9縱谷、蘇花改、北宜台9、北部台2／台64接回台61——任一起訖縣市都沿順／逆時針兩方向規劃比較，在這個頁面裡直接導航：按開始後地圖全螢幕、頂部大字轉彎指示、底部顯示剩餘距離與速度、語音播報轉彎，<strong>A 點到 B 點一次完成，中間不停站、不分段</strong>。路線可選三種、產生方式真正不同：<strong>最佳路線</strong>（兩方向比較、看時間）、<strong>快速道路路線</strong>（密集經由點鎖走廊、優先快速道路，走廊如台61快速／北宜＋蘇花改／南迴台9會以小字註明）、<strong>最短路線</strong>（兩方向比較、看距離，可走台1／台17等省道），三種都逐段通過禁行路段掃描（國道、雪隧、台76八卦山隧道段、禁行高架、快速接國道末端段一律排除；南迴改與蘇花改紅牌可走並標示）；騎乘中偏離路線會依目前選的模式<strong>自動重新規劃替代道路</strong>，不用邊騎邊操作。本程式不提供 Google 地圖連結：Google 把經由點當停靠站，也沒有經過禁行路段掃描，可能把你帶上國道，所以已移除。真的無法確認安全時（同縣市短程、地點不在本島支援縣市、候選全含禁行路段），會明確顯示「無法確認安全」與原因，不給未檢查的路線。</p>
-      <section class="card" id="whyCard" aria-label="運作原理">
-        <h2>為什麼這樣排路線？</h2>
-        <div class="setting-rows">
-          <div class="setting-row">
-            <span class="mark yes" aria-hidden="true">✓</span>
-            <span><b>程式內導航：OSRM 整段規劃＋即時定位</b><span class="why">把環島走廊的座標經由點（附行進方向角，避免吸附到對向車道）一次送給 OSRM 公開路由服務，取得整段路線幾何與轉彎步驟，在頁面地圖（Leaflet＋OpenStreetMap）畫出來。按開始後以瀏覽器定位持續追蹤，顯示目前位置、剩餘距離與下一個轉彎，並用語音播報，全程一次執行到終點。三種路線模式用<b>不同的經由點分別產生</b>，不是同一批候選換個挑法：<b>最佳路線</b>順／逆時針兩方向都用疏化走廊點加台1省道變體產生候選，以時間為主、距離與快速道路占比加權挑選；<b>快速道路路線</b>用密集走廊經由點強制沿走廊走，優先快速道路占比最高的一條（不繞荒謬大圈），走廊（台61快速／北宜＋蘇花改／南迴台9等）以小字註明；<b>最短路線</b>兩方向都用直達替代、疏化走廊點與台1省道錨點產生候選，挑距離最短的，可走台1／台17／台9丁等較短路段。三種模式各自逐段排除含國道、雪隧、台76八卦山隧道段、其他縣市禁行高架、快速接國道末端段的候選（台北市區快速高架與新北環河快速道路大型重機可走），兩方向距離與時間都顯示供比較；若某兩種模式結果相同會註明。偏離路線超過 50 公尺持續約 6 秒會<b>自動重新規劃</b>：依目前選的模式以目前位置重新產生替代道路，語音提示「已重新規劃路線」；掃描不過就保留原路線並提醒回到原路線，並有冷卻時間避免頻繁重規劃。OSRM 是汽車路網，所以仍靠走廊經由點鎖定合法路線，程式另外掃描回傳路名，發現國道或禁行機車高架就擋下。</span></span>
-          </div>
-          <div class="setting-row">
-            <span class="mark yes" aria-hidden="true">✓</span>
-            <span><b>環島走廊圖＋座標經由點鎖走廊</b><span class="why">全台走廊節點座標都經地理編碼／OSM 路段查證並以 OSRM 逐段驗證：台61八里到七股、南部台17（安南、台南、茄萣、彌陀、左營、高雄）與台1（鳳山、屏東、潮州、枋寮、楓港）及台17海岸（林園、東港、林邊、佳冬）、南迴台9（楓港、達仁、大武、金崙、太麻里、台東）、台11海岸與台9縱谷（台東到花蓮）、蘇花改、北宜台9、台2北海岸（頭城、福隆、基隆、金山、淡水、關渡接回八里）。程式內導航把方案節點全部釘上，繞去國道再回來比較慢，只能沿走廊走。</span></span>
-          </div>
-          <div class="setting-row">
-            <span class="mark yes" aria-hidden="true">✓</span>
-            <span><b>東部與南部：北宜＋蘇花改避雪隧、南迴改可走</b><span class="why">雪山隧道是國道5號，紅牌禁行。台北／新北往宜蘭改走台9線北宜公路，經由點釘在新店、北宜路三段、石碇、北宜路六段、北宜路八段、坪林、石牌界、頭城、礁溪、宜蘭——石牌界在北宜山區正中間，沒辦法抄雪隧捷徑。宜蘭往花蓮走台9線蘇花改，釘五結、羅東、冬山、蘇澳、東澳、南澳、武塔、漢本、和平、和仁、崇德、加灣、新城、花蓮，紅牌可走蘇花改長隧道；部分城鎮段可能走台9丁舊蘇花（合法但彎多），程式會標示提醒。花蓮往台東有台11海岸與台9縱谷兩條分支一起比較；台東往高雄／屏東走南迴台9，釘楓港與大武兩端自然穿草埔森永隧道（南迴改，紅牌可走），不釘隧道中點以免被吸附去台9戊舊南迴。</span></span>
-          </div>
-          <div class="setting-row">
-            <span class="mark yes" aria-hidden="true">✓</span>
-            <span><b>接駁段也釘經由點</b><span class="why">起點到走廊入口、出口到終點同樣釘點走合法走廊：嘉義經太保、朴子走台82往東石（不碰國道3號交流道）；台北往西經中山北路、延平北路、台北橋、重新路、中正北路、台64接八里（避開國道1號），往東經景美、羅斯福路接新店進北宜；雲林經台78、台中經台12、嘉義經台82；台南、高雄、屏東、台東、花蓮、宜蘭、基隆的入口直接在環島走廊節點上，順／逆時針自動挑方向與入口組合。</span></span>
-          </div>
-          <div class="setting-row">
-            <span class="mark no" aria-hidden="true">✕</span>
-            <span><b>無法確認，就不給路線</b><span class="why">環島走廊涵蓋本島全部縣市，跨區（例如高雄→台東、嘉義→花蓮、屏東→宜蘭）都能順／逆時針規劃。同縣市市區路線改為起訖直接規劃，照樣逐段掃描、含禁行就排除。只有真的無法確認時才擋下：地點不在本島支援縣市（例如離島）、還沒選定候選地點，或三種模式候選全含禁行路段；程式會顯示「無法確認安全」與原因，不會給一條看似可走、其實未檢查的路線。</span></span>
-          </div>
-        </div>
-        <p class="note"><strong>先說清楚：</strong>沒有任何導航有紅牌專用模式，經由點鎖走廊是目前最可靠的作法，但<strong>仍不能保證 100%</strong>——圖資誤差、重新規劃都可能出錯。程式內導航開始前先預覽整條路線、掃一遍路名確認沒有國道編號；偏離路線時程式會自動重新規劃，不要邊騎邊操作手機；若語音提醒保留原路線、回到原路線，先靠邊停車確認，不要盲目跟著指示走。</p>
-      </section>
-
-      <section class="card" id="safetyCard" aria-label="安全提醒">
-        <h2>出發前安全檢查</h2>
-        <ul class="safety">
-          <li>
-            <span class="num">1</span>
-            <span><b>開始前先預覽整條路線，掃一遍路名</b>
-              <span class="sub">在程式內地圖上看完整條藍線，並展開轉彎步驟掃路名，確認沒有出現國道1、2、3、4、5、6、8、10號及國1甲等支線（國道3甲是唯一例外，紅牌可走，程式會標示）與禁行機車高架。開始前畫面會顯示「已確認全程無國道」。程式已自動掃描並會擋下含禁行路段的路線，但接駁段（市區到走廊入口）最容易出錯，仍要自己看仔細。看到國道編號，不要出發。</span></span>
-          </li>
-          <li>
-            <span class="num">2</span>
-            <span><b>雪山隧道禁行紅牌</b>
-              <span class="sub">雪隧是國道5號的一部分，紅牌跟白牌一樣不能走。台北往宜蘭只能走台9線北宜公路或台2線濱海（本工具兩條都會規劃比較）；預覽時看到「國道5號」「雪山隧道」字樣，絕對不要出發。</span></span>
-          </li>
-          <li>
-            <span class="num">3</span>
-            <span><b>北宜公路有區間測速</b>
-              <span class="sub">北宜山區多處區間測速與固定測速，速限以現場標誌為準。程式內建測速提醒會提前語音播報，但資料以固定式為主、區間測速資料有限，出發前仍建議手動開啟神盾測速照相背景提醒；山區彎道多，別為了趕路壓速限邊緣。</span></span>
-          </li>
-          <li>
-            <span class="num">4</span>
-            <span><b>蘇花改隧道速限與管制看現場公告</b>
-              <span class="sub">蘇花改長隧道紅牌可走，但各隧道速限、車道管制與施工封閉以現場公告為準；出發前先查公路局路況，隧道內保持車距、不要變換車道搶快。</span></span>
-          </li>
-          <li>
-            <span class="num">5</span>
-            <span><b>南迴改草埔森永隧道紅牌可走</b>
-              <span class="sub">台9線南迴改（楓港－大武）草埔森永隧道開放大型重機，程式會標示；不要誤入台9戊舊南迴，隧道速限與管制以現場公告為準。</span></span>
-          </li>
-          <li>
-            <span class="num">6</span>
-            <span><b>台76八卦山隧道禁行大型重機</b>
-              <span class="sub">台76西段（林厝以西）紅牌可走，只有林厝交流道～中興系統交流道的八卦山隧道段禁行。往南投方向不要進隧道。</span></span>
-          </li>
-          <li>
-            <span class="num">7</span>
-            <span><b>快速道路接國道的末端路段</b>
-              <span class="sub">例如台74接霧峰交流道那段屬於國道系統，不能跟著導航走到底，提前下交流道。台北市區快速高架（市民、建國、新生等）依台北市警局交大 2012 年公告大型重機可走，但接國道的匝道不要上；本工具穿越台北走台64＋台北橋平面道路。</span></span>
-          </li>
-          <li>
-            <span class="num">8</span>
-            <span><b>偏離路線會自動重新規劃，不要邊騎邊操作</b>
-              <span class="sub">偏離超過 50 公尺持續約 6 秒，程式會自動依目前選的模式（最佳／快速道路／最短）以目前位置規劃替代道路並語音提示「已重新規劃路線」，新路線同樣通過禁行路段掃描。若語音提醒保留原路線、請回到原路線，或你覺得指示不對，先靠邊停看清楚，不要盲目跟著迴轉指示，也不要邊騎邊操作手機。</span></span>
-          </li>
-          <li>
-            <span class="num">9</span>
-            <span><b>以現場標誌為準</b>
-              <span class="sub">交流道口看到綠底國道標誌就不要進，任何導航都比不上現場標誌可靠。</span></span>
-          </li>
-          <li>
-            <span class="num">10</span>
-            <span><b>程式內導航不能背景執行，測速提醒開背景</b>
-              <span class="sub">iPhone 網頁程式無法在背景、縮小或鎖屏時持續定位與語音播報：騎乘時保持導航畫面在前景、螢幕開啟（開始後自動螢幕常亮）；切走期間定位與語音暫停，回到前景自動接續原路線與進度。需要背景導航請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道。出發前記得手動開啟神盾測速照相，背景提醒測速。</span></span>
-          </li>
-          <li>
-            <span class="num">11</span>
-            <span><b>誤上國道會全螢幕大字警告</b>
-              <span class="sub">騎乘中程式每約 8 秒查詢目前所在路名，若判定誤上國道或禁行路段，會全螢幕紅色大字顯示「請立即駛離國道以免發生危險」並語音重複播報：保持冷靜、靠右行駛、由最近交流道駛離、切勿停車或逆向。離開國道後警告自動解除並重新規劃合法路線；偏離後新路線掃描不過也會大字警告不要跟隨。偵測需要網路與定位，失敗時不誤報，但也不能取代現場標誌。</span></span>
-          </li>
-        </ul>
-      </section>
-
-      <footer>主要模式為程式內導航：依你選定起訖地點的地址自動判斷縣市，沿環島走廊圖（台61、台17／台1、南迴台9、台11／台9縱谷、蘇花改、北宜台9、台2／台64）順／逆時針兩方向規劃比較，以座標經由點向 OSRM 公開服務取得整段路線，在頁面地圖（新版 MapLibre＋OpenFreeMap 向量地圖，可切換經典 Leaflet 圖磚）上一次導航到終點，不停站、不分段；可選最佳路線（看時間）、快速道路路線（優先快速道路走廊）或最短路線（看距離）三種路線，偏離時依目前模式自動重新規劃替代道路，三種都逐段通過禁行路段掃描，南迴改與蘇花改紅牌可走並標示。路線服務沒有回應或掃描不通過時不提供路線，也不改用其他地圖程式。真的無法確認安全時不提供路線並說明原因。地圖與路線資料 © OpenStreetMap contributors；新版地圖圖磚 OpenFreeMap © OpenMapTiles。</footer>
+          <section class="settings-group" aria-label="顯示設定">
+            <h3>顯示</h3>
+            <div class="orient-row">
+              <span class="orient-label">螢幕方向</span>
+              <div class="segmented orient-toggle" role="group" aria-label="切換螢幕方向">
+                <button type="button" class="orient-btn" data-orient="landscape" aria-pressed="false"><span class="orient-icon landscape" aria-hidden="true"></span>橫式</button>
+                <button type="button" class="orient-btn" data-orient="portrait" aria-pressed="true"><span class="orient-icon portrait" aria-hidden="true"></span>直式</button>
+              </div>
+              <span class="setting-note">橫式會強制旋轉畫面，再把手機橫放（頂部朝左）。</span>
+            </div>
+            <div class="orient-row theme-row">
+              <span class="orient-label">日間／黑夜</span>
+              <div class="segmented theme-toggle" role="group" aria-label="切換日間或黑夜主題">
+                <button type="button" class="theme-btn" data-theme-mode="auto" aria-pressed="true">自動</button>
+                <button type="button" class="theme-btn" data-theme-mode="day" aria-pressed="false">日間</button>
+                <button type="button" class="theme-btn" data-theme-mode="night" aria-pressed="false">黑夜</button>
+              </div>
+              <span class="setting-note" id="themeStatus" role="status"></span>
+            </div>
+            <div class="orient-row">
+              <span class="orient-label">地圖</span>
+              <div class="segmented theme-toggle engine-toggle" role="group" aria-label="地圖樣式">
+                <button type="button" class="engine-btn" data-engine="vector" aria-pressed="true">新版</button>
+                <button type="button" class="engine-btn" data-engine="classic" aria-pressed="false">經典（省電）</button>
+                <button type="button" class="engine-btn" data-engine="google" aria-pressed="false">Google</button>
+              </div>
+              <span class="setting-note" id="engineStatus" role="status"></span>
+            </div>
+            <div class="orient-row">
+              <span class="orient-label">導航視角</span>
+              <div class="segmented theme-toggle view-toggle" role="group" aria-label="導航視角">
+                <button type="button" class="view-btn" data-view="heading" aria-pressed="true">車頭朝上</button>
+                <button type="button" class="view-btn" data-view="3d" aria-pressed="true">3D</button>
+              </div>
+            </div>
+          </section>
+          <section class="settings-group" aria-label="聲音設定">
+            <h3>聲音</h3>
+            <div class="orient-row" id="voiceModeRow">
+              <span class="orient-label">播報模式</span>
+              <div class="segmented theme-toggle" role="group" aria-label="播報模式">
+                <button type="button" class="voice-mode-btn" data-voice-mode="speech" aria-pressed="true">語音</button>
+                <button type="button" class="voice-mode-btn" data-voice-mode="clip" aria-pressed="false">語音片段</button>
+                <button type="button" class="voice-mode-btn" data-voice-mode="tone" aria-pressed="false">只響測速</button>
+                <button type="button" class="voice-mode-btn" data-voice-mode="off" aria-pressed="false">關</button>
+              </div>
+              <span class="setting-note">片段／只響測速可同時聽音樂。</span>
+            </div>
+            <div class="orient-row" id="turnDetailRow">
+              <span class="orient-label">轉彎播報</span>
+              <div class="segmented theme-toggle" role="group" aria-label="轉彎播報">
+                <button type="button" class="turn-detail-btn" data-turn-detail="concise" aria-pressed="true">簡潔</button>
+                <button type="button" class="turn-detail-btn" data-turn-detail="detail" aria-pressed="false">詳細</button>
+              </div>
+            </div>
+            <div class="orient-row" id="voiceStyleRow">
+              <span class="orient-label">語音風格</span>
+              <div class="segmented theme-toggle" role="group" aria-label="語音風格">
+                <button type="button" class="voice-style-btn" data-voice-style="standard" aria-pressed="true">標準</button>
+                <button type="button" class="voice-style-btn" data-voice-style="d2" aria-pressed="false">D2 濃撒嬌</button>
+              </div>
+              <span class="setting-note">語音片段模式適用，選擇存在這支手機。</span>
+            </div>
+          </section>
+          <section class="settings-group" aria-label="資料設定">
+            <h3>資料</h3>
+            <div class="orient-row" id="personalBundleRow">
+              <span class="orient-label">個人資料包</span>
+              <div class="gm-key-box">
+                <button type="button" id="personalBundleImport">匯入個人資料包</button>
+                <button type="button" id="personalBundleRemove">移除（全回內建）</button>
+                <input id="personalBundleFile" type="file" accept=".json,application/json" hidden>
+              </div>
+              <span class="setting-note" id="personalBundleStatus" role="status">個人資料包：未載入。只存在這支手機（IndexedDB），不會上傳。</span>
+            </div>
+            <div class="orient-row" id="gmKeyRow">
+              <span class="orient-label">Google 金鑰</span>
+              <div class="gm-key-saved" id="gmKeySaved" hidden><span>已設定 ✓</span><button type="button" id="gmKeyEdit">更改</button></div>
+              <div class="gm-key-box gm-key-edit" id="gmKeyEditBox">
+                <input id="gmKeyInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="貼上 Google Maps API 金鑰" aria-label="Google Maps API 金鑰">
+                <input id="gmMapIdInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="地圖 ID（Map ID，可空白）" aria-label="Google 地圖 ID">
+                <button type="button" id="gmKeySave">儲存並使用</button>
+                <button type="button" id="gmKeyClear">清除</button>
+              </div>
+              <span class="setting-note" id="gmKeyStatus" role="status">金鑰只存在這支手機，不會放上網站。</span>
+            </div>
+          </section>
+          <section class="settings-group" aria-label="關於">
+            <h3>關於</h3>
+            <div class="orient-row" id="appVersionRow">
+              <span class="orient-label">版本</span>
+              <div class="gm-key-box"><button type="button" id="checkUpdateBtn">檢查更新</button></div>
+              <span class="setting-note" id="appVersionText" role="status"></span>
+              <span class="setting-note" id="updateCheckStatus" role="status"></span>
+            </div>
+          </section>
+          <details class="usage-box" id="usageBox">
+            <summary>使用說明</summary>
+            <div class="usage-body">
+              <h4>測速照相提醒</h4>
+              <p><span id="camDataSource">測速資料：警政署固定式測速，下載日期2026-12-13，1,908支。</span><br>沿線同向測速點會提前語音提醒，超速會警告。<br>區間測速資料有限，仍建議搭配神盾。<br>以現場標誌與速限為準。</p>
+              <section id="whyCard" aria-label="運作原理">
+                <h4>運作原理</h4>
+                <p>輸入起訖、點選候選，程式沿紅牌合法走廊規劃整段路線。<br>最佳看時間、快速優先快速道路、最短看距離，另有山路卡。<br>候選逐段掃描，含國道或禁行路段就排除。<br>A 點到 B 點一次完成，不停站、不分段。<br>偏離路線會自動重新規劃，新路線同樣掃描。</p>
+              </section>
+              <section id="safetyCard" aria-label="安全提醒">
+                <h4>安全提醒</h4>
+                <p>出發前預覽整條路線，掃一遍路名確認沒有國道編號。<br>雪山隧道禁行；台北往宜蘭走北宜或台2。<br>看到綠底國道標誌就不要進，以現場標誌為準。<br>誤上國道會全螢幕警告，請由最近交流道駛離。<br>圖資可能有誤，程式不能保證 100%。</p>
+              </section>
+              <h4>限制</h4>
+              <p>iPhone 網頁無法背景定位與播報，騎乘時保持前景、螢幕開啟。<br>重機模式沒有即時路況，預估時間不含塞車。<br>起訖座標會送到公開路由服務規劃，個人資料包只存手機。<br>出發前手動開啟神盾，並建議插電。</p>
+            </div>
+          </details>
         </div>
       </details>
+      <footer>地圖與路線資料 © OpenStreetMap contributors；新版地圖圖磚 OpenFreeMap © OpenMapTiles。</footer>
     </main>
     <div class="rides-modal" id="ridesModal" hidden role="dialog" aria-label="騎乘紀錄">
       <div class="rides-panel">
@@ -4072,7 +4033,7 @@
            真的無法確認（地點不在支援縣市、候選全含禁行）才顯示
            「無法確認安全」與原因，不產生任何導航按鈕。 */
         function setVerdict(state, title, body) {
-          /* 主畫面只顯示判定一行，明細收進「詳細資訊」 */
+          /* 主畫面只顯示判定一行，明細收進路線卡下方的「安全檢查明細」 */
           verdictBox.className = "verdict " + state;
           verdictBox.innerHTML =
             '<div class="verdict-title">' + title + "</div>";
@@ -10738,7 +10699,7 @@
               ? "<strong>🚗 汽車模式</strong>規劃中：直達＋北線／南線／國道走廊候選（會走國道），山路另放一張卡，" +
                 "<strong>最佳路線</strong>看時間、<strong>國道優先</strong>看國道里程、" +
                 "<strong>最短路線</strong>看距離。騎重機請勿使用汽車模式路線。"
-              : "正在沿環島走廊<strong>順時針與逆時針兩方向</strong>分別規劃三種路線：" +
+              : "正在沿紅牌合法走廊規劃三種路線：" +
               "<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、" +
               "<strong>快速道路路線</strong>優先快速道路走廊。" +
               "含國道本線／支線、雪山隧道、台76八卦山隧道段、快速接國道末端段或禁行機車高架的候選一律排除；" +
@@ -10755,7 +10716,7 @@
                 "<strong>最佳路線</strong>看時間、<strong>國道優先</strong>看國道里程、" +
                 "<strong>最短路線</strong>看距離。騎重機請勿使用汽車模式路線。"
               : "程式沿環島走廊（台61、台17／台1、南迴台9、台11／台9縱谷、" +
-              "蘇花改、北宜台9、台2／台64）<strong>順時針與逆時針兩方向</strong>" +
+              "蘇花改、北宜台9、台2／台64）" +
               "都規劃再比較：<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、" +
               "<strong>快速道路路線</strong>密集經由點鎖走廊、優先快速道路。" +
               "含國道、雪隧或禁行機車高架的候選一律排除。";
@@ -12046,6 +12007,7 @@
             writePref(MAP_ENGINE_KEY, "google");
             syncMapPrefButtons();
             renderGmKeyStatus("請先貼上 Google 金鑰再按「儲存並使用」");
+            syncGmKeyUi(true);
             var ki = document.getElementById("gmKeyInput");
             if (ki) ki.focus();
             return;
@@ -12077,6 +12039,14 @@
         });
         /* 金鑰欄位：存在這支手機；換金鑰要重新載入頁面
            （Google 程式庫一個頁面只能用一把金鑰載入一次） */
+        function syncGmKeyUi(editing) {
+          var saved = document.getElementById("gmKeySaved");
+          var box = document.getElementById("gmKeyEditBox");
+          if (!saved || !box) return;
+          var collapsed = !!gmaps.key && !editing;
+          saved.hidden = !collapsed;
+          box.hidden = collapsed;
+        }
         function renderGmKeyStatus(msg) {
           var el = document.getElementById("gmKeyStatus");
           if (!el) return;
@@ -12095,6 +12065,13 @@
           initPersonalBundleUi();
           var saveBtn = document.getElementById("gmKeySave");
           var clearBtn = document.getElementById("gmKeyClear");
+          var editBtn = document.getElementById("gmKeyEdit");
+          if (editBtn) editBtn.addEventListener("click", function () {
+            syncGmKeyUi(true);
+            ki.value = "";
+            ki.focus();
+          });
+          syncGmKeyUi(false);
           if (!ki || !saveBtn) return;
           if (gmaps.key) ki.value = gmaps.key.slice(0, 6) + "…（已儲存）";
           if (mi) mi.value = gmaps.mapId;
@@ -12126,6 +12103,7 @@
             ki.value = k.slice(0, 6) + "…（已儲存）";
             if (gmaps.state === "failed") gmaps.state = "idle";
             selectMapEngine("google");
+            syncGmKeyUi(false);
           });
           if (clearBtn) clearBtn.addEventListener("click", function () {
             if (nav.navigating && placesFromGoogle() &&
@@ -12139,6 +12117,7 @@
             ki.value = ""; if (mi) mi.value = "";
             if (mapPrefs.engine === "google") selectMapEngine("vector");
             if (wasInjected) { location.reload(); return; }
+            syncGmKeyUi(true);
             renderGmKeyStatus();
           });
           renderGmKeyStatus();
@@ -12726,7 +12705,7 @@
             stepsListEl.appendChild(li);
             nav.stepLiByIdx[idx] = li;
           });
-          stepsSummary.textContent = "轉彎步驟（共 " + nav.route.steps.length + " 步，點開掃路名）";
+          stepsSummary.textContent = "轉彎清單（共 " + nav.route.steps.length + " 步，點開掃路名）";
           stepsBox.hidden = false;
         }
 
@@ -15263,6 +15242,9 @@
           });
         }
         function syncVoiceBtn() {
+          document.querySelectorAll(".voice-mode-btn").forEach(function (btn) {
+            btn.setAttribute("aria-pressed", btn.getAttribute("data-voice-mode") === nav.voiceMode ? "true" : "false");
+          });
           navVoiceBtn.setAttribute("aria-pressed", nav.voice ? "true" : "false");
           navVoiceBtn.textContent = nav.voiceMode === "clip" ? "播報：語音片段（可聽音樂）" : nav.voiceMode === "tone" ? "播報：只響測速（可聽音樂）"
             : nav.voiceMode === "off" ? "播報：關" : "播報：語音";
@@ -15280,7 +15262,25 @@
           saveNavState();
         });
         syncVoiceBtn();
+        document.querySelectorAll(".voice-mode-btn").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var mode = btn.getAttribute("data-voice-mode");
+            if (mode === nav.voiceMode) return;
+            nav.voiceMode = mode;
+            nav.voice = nav.voiceMode !== "off";
+            writePref(VOICE_MODE_KEY, nav.voiceMode);
+            syncVoiceBtn();
+            voiceClear(true);
+            if (nav.voiceMode === "tone") { primeTone(); setTimeout(function () { playTone("cam"); }, 250); }
+            if (nav.voiceMode === "clip") { primeClips(); setTimeout(function () { playClips("前方300公尺右轉", VP.TURN, true); }, 250); }
+            if (nav.voiceMode === "speech") speak("語音播報已開啟", true);
+            saveNavState();
+          });
+        });
         function syncTurnBtn() {
+          document.querySelectorAll(".turn-detail-btn").forEach(function (btn) {
+            btn.setAttribute("aria-pressed", (btn.getAttribute("data-turn-detail") === "detail") === nav.turnDetail ? "true" : "false");
+          });
           if (!navTurnBtn) return;
           navTurnBtn.setAttribute("aria-pressed", nav.turnDetail ? "true" : "false");
           navTurnBtn.textContent = "轉彎播報：" + (nav.turnDetail ? "詳細" : "簡潔");
@@ -15295,6 +15295,16 @@
           saveNavState();
         });
         syncTurnBtn();
+        document.querySelectorAll(".turn-detail-btn").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var detail = btn.getAttribute("data-turn-detail") === "detail";
+            if (detail === nav.turnDetail) return;
+            nav.turnDetail = detail;
+            writePref(TURN_ANNOUNCE_KEY, nav.turnDetail ? "detail" : "concise");
+            syncTurnBtn();
+            saveNavState();
+          });
+        });
         navCamBtn.addEventListener("click", function () {
           nav.camAlert = !nav.camAlert;
           syncCamBtn();
@@ -15598,7 +15608,7 @@
               "直接輸入地名或地址、點選跳出來的候選地點就好，不必加縣市名（例：<strong>嘉義高工 → 實踐大學</strong>）；也可以按「用目前位置」。" +
               (isCarMode()
                 ? "🚗 汽車模式會以直達＋北線／南線／國道走廊規劃（會走國道，山路另放一張卡），騎重機請勿使用。"
-                : "選好後就會沿環島走廊順／逆時針兩方向排出整段路線、逐段檢查道路清單，並在頁面內一次導航到終點。"));
+                : "選好後就會沿紅牌合法走廊排出整段路線、逐段檢查道路清單，並在頁面內一次導航到終點。"));
             return;
           }
           /* 縣市優先從選定候選的地址自動判斷，不必使用者打縣市名 */
@@ -15774,7 +15784,7 @@
             '<span class="road-chips">' + wholeChips + "</span>" +
             '<span class="check-line"><span class="ck">走廊道路：</span>以上走廊道路開放紅牌大型重機行駛；實際路線是否含國道，以下方程式內路線逐段掃描結果為準。</span>' +
             '<span class="check-line"><span class="avoid-label">已避開：</span>' + wholeCheck.avoided.join("、") + "。</span>" +
-            '<span class="check-line caution">程式內導航順／逆時針兩方向都規劃，三種模式分別用疏化走廊點、密集走廊點、省道錨點產生候選，並逐條掃描 OSRM 回傳路名與道路類別（motorway），含國道、雪隧、台76八卦山隧道段、快速接國道末端段或禁行高架就排除該候選。' +
+            '<span class="check-line caution">三種模式分別產生候選，並逐條掃描回傳路名與道路類別，含國道、雪隧或禁行路段就排除該候選。' +
               wholeCheck.caution + "</span>";
           roadListArea.appendChild(roadList);
           modeArea.hidden = false;
@@ -16406,7 +16416,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.37";
+        var APP_VERSION = "2026-12-14.38";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now(), manual: false };
         function goLatestVersion(v) {
