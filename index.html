@@ -379,16 +379,6 @@
       body.ride-mode #orientToast {
         bottom: calc(var(--ride-bottom-h) + var(--sa-bottom) + 16px);
       }
-      /* ---------- city chips ---------- */
-      .chips-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        flex-wrap: wrap;
-        margin: 20px 0 10px;
-      }
-      .chips-head span { font-weight: 700; font-size: 15px; }
       .segmented {
         display: inline-flex;
         background: var(--surface-2);
@@ -414,21 +404,6 @@
         background: var(--ink);
         color: var(--surface);
       }
-      .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-      .chip {
-        appearance: none;
-        font: inherit;
-        font-size: 15.5px;
-        font-weight: 500;
-        min-height: 44px;
-        padding: 8px 17px;
-        border-radius: 999px;
-        border: 1.5px solid var(--line);
-        background: var(--surface-2);
-        color: var(--ink);
-        cursor: pointer;
-      }
-      .chip:active { background: var(--blue-solid); border-color: var(--blue-solid); color: #fff; }
       /* ---------- segment buttons ---------- */
       .seg-list { display: grid; gap: 12px; }
       .seg-btn {
@@ -1288,15 +1263,11 @@
         #inputCard .field + .field { margin-top: 0; }
         #inputCard .swap-row,
         #inputCard .orient-row,
-        #inputCard .chips-head,
-        #inputCard .pick-panel,
-        #inputCard .chips { grid-column: 1 / -1; }
+        #inputCard .pick-panel { grid-column: 1 / -1; }
         .field label { margin-bottom: 5px; font-size: 14.5px; }
         input[type="text"] { min-height: 48px; font-size: 16px; padding: 9px 13px; }
         .swap-row { margin-top: 11px; }
         .orient-row { margin-top: 11px; }
-        .chips-head { margin: 13px 0 8px; }
-        .chip { min-height: 38px; padding: 5px 14px; font-size: 14.5px; }
         .segmented button { min-height: 36px; }
         .segmented.orient-toggle button { min-height: 44px; }
         .mode-diff { grid-template-columns: 1fr 1fr; }
@@ -1450,15 +1421,11 @@
       body.force-landscape #inputCard .field + .field { margin-top: 0; }
       body.force-landscape #inputCard .swap-row,
       body.force-landscape #inputCard .orient-row,
-      body.force-landscape #inputCard .chips-head,
-      body.force-landscape #inputCard .pick-panel,
-        #inputCard .chips { grid-column: 1 / -1; }
+      body.force-landscape #inputCard .pick-panel { grid-column: 1 / -1; }
       body.force-landscape .field label { margin-bottom: 5px; font-size: 14.5px; }
       body.force-landscape input[type="text"] { min-height: 48px; font-size: 16px; padding: 9px 13px; }
       body.force-landscape .swap-row { margin-top: 11px; }
       body.force-landscape .orient-row { margin-top: 11px; }
-      body.force-landscape .chips-head { margin: 13px 0 8px; }
-      body.force-landscape .chip { min-height: 38px; padding: 5px 14px; font-size: 14.5px; }
       body.force-landscape .segmented button { min-height: 36px; }
       body.force-landscape .segmented.orient-toggle button { min-height: 44px; }
       body.force-landscape .mode-diff { grid-template-columns: 1fr 1fr; }
@@ -1968,14 +1935,6 @@
           <button type="button" class="btn-ghost" id="homeSetBtn">設定家</button>
         </div>
         <button type="button" class="btn-ghost rides-btn" id="ridesBtn">🗂 騎乘紀錄（行車軌跡）</button>
-        <div class="chips-head">
-          <span>常用城市快速填入</span>
-          <div class="segmented" role="group" aria-label="城市填入目標">
-            <button type="button" id="segOrigin" aria-pressed="true">填起點</button>
-            <button type="button" id="segDest" aria-pressed="false">填終點</button>
-          </div>
-        </div>
-        <div class="chips" id="chips"></div>
       </section>
 
       <section class="card" id="navCard" hidden aria-label="路線安全確認與導航">
@@ -2910,8 +2869,6 @@
             access: [{ node: "高雄", connector: [] }] }
         ];
 
-        var QUICK = ["台北市", "桃園市", "新竹市", "台中市", "彰化縣", "嘉義市",
-                     "台南市", "高雄市", "屏東縣", "宜蘭縣", "花蓮縣", "台東縣"];
 
         function haversineKm(a, b) {
           var R = 6371;
@@ -3682,7 +3639,6 @@
           });
           locateStatus.textContent = "";
           locateStatus.className = "locate-status";
-          if (typeof setFillTarget === "function") setFillTarget("origin");
           clearSavedNavState();
           showNavAlert("");
           refresh();
@@ -15942,52 +15898,11 @@
           );
         });
 
-        /* 常用城市 */
-        var fillTarget = "origin";
-        var segOrigin = document.getElementById("segOrigin");
-        var segDest = document.getElementById("segDest");
-        function setFillTarget(target) {
-          fillTarget = target;
-          segOrigin.setAttribute("aria-pressed", target === "origin" ? "true" : "false");
-          segDest.setAttribute("aria-pressed", target === "destination" ? "true" : "false");
-        }
-        segOrigin.addEventListener("click", function () { setFillTarget("origin"); });
-        segDest.addEventListener("click", function () { setFillTarget("destination"); });
         originEl.addEventListener("focus", function () {
-          setFillTarget("origin");
           handlePlaceFocus("origin");
         });
         destEl.addEventListener("focus", function () {
-          setFillTarget("destination");
           handlePlaceFocus("destination");
-        });
-
-        var chipsBox = document.getElementById("chips");
-        QUICK.forEach(function (city) {
-          var b = document.createElement("button");
-          b.type = "button";
-          b.className = "chip";
-          b.textContent = city.replace(/[市縣]$/, "");
-          b.setAttribute("aria-label", "填入" + city);
-          b.addEventListener("click", function () {
-            var cityObj = detectCity(city);
-            var place = cityObj ? {
-              name: city, address: city,
-              lat: cityObj.lat, lng: cityObj.lng,
-              cityName: cityObj.name, osmValue: "", osmKey: ""
-            } : null;
-            if (fillTarget === "origin") {
-              if (place) setSelectedPlace("origin", place, {});
-              else { originEl.value = city; refresh(); }
-              setFillTarget("destination");
-            } else if (place) {
-              setSelectedPlace("destination", place, {});
-            } else {
-              destEl.value = city;
-              refresh();
-            }
-          });
-          chipsBox.appendChild(b);
         });
 
         /* ================= 一鍵回家 =================
@@ -16416,7 +16331,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.38";
+        var APP_VERSION = "2026-12-14.39";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now(), manual: false };
         function goLatestVersion(v) {
