@@ -4201,7 +4201,8 @@
              只有進行中導航的 sessionStorage 接續快照會帶著當下模式，
              避免汽車導航被頁面回收後用重機規則接續同一條國道路線。 */
           vehicleMode: "motorcycle",
-          corridor: "ring", expressLabel: "", plans: null,
+          corridor: "ring", expressLabel: "", expressCardLabel: "",
+          plans: null,
           /* 偏離自動重新規劃：持續偏離判定＋冷卻時間 */
           offSince: 0, offFixes: 0, lastAutoReplanAt: 0,
           /* 螢幕方向偏好（landscape／portrait），開始導航時重新套用 */
@@ -7484,6 +7485,173 @@
           return sets;
         }
 
+        /* ===== 汽車模式走廊候選（.21） =====
+           OSRM alternatives 對長途常只回 1 條，且跨山脈時
+           直達會把中橫山路當唯一路線（嘉義→花蓮 285 公里，
+           中橫夜間封閉／冬季降雪管制，不能是唯一選擇）。
+           汽車模式比照重機走廊經由點機制產生多組候選：
+           直達＋北線（宜蘭／蘇澳，國5雪隧＋蘇花改）＋
+           南線（枋寮／台東，南迴＋台9縱谷／台11海岸兩分支）
+           ＋西部南北國1／國3走廊錨點＋北宜／基隆北線；
+           不做國道／紅牌禁行掃描（谷關～德基仍擋，見
+           parseOsrmRoute 汽車分支）。經山區管制段的候選
+           在 buildCandidatesFromPools 分流到山路卡，不進
+           三張主卡。走廊只在地理上合理時產生，另有合理性
+           上限（距離／時間 ≤ 非山路最佳 1.6 倍＋緩衝）
+           擋下繞島荒謬候選。 */
+        var CAR_NORTH_CHAIN = [
+          { label: "宜蘭", lat: 24.75363, lng: 121.77156 },
+          { label: "蘇澳", lat: 24.59700, lng: 121.83484 }
+        ];
+        var CAR_SOUTH_CHAIN = [
+          { label: "枋寮", lat: 22.36825, lng: 120.59529 },
+          { label: "台東", lat: 22.75604, lng: 121.14565 }
+        ];
+        var CAR_BEIYI_CHAIN = [
+          { label: "新店", lat: 24.95201, lng: 121.54784 },
+          { label: "石碇", lat: 24.96110, lng: 121.61506 },
+          { label: "坪林", lat: 24.90224, lng: 121.72018 },
+          { label: "石牌界", lat: 24.86600, lng: 121.77429 },
+          { label: "頭城", lat: 24.84031, lng: 121.79021 }
+        ];
+        /* 西部南北走廊錨點（城鎮／交流道附近座標，北→南）：
+           只取最接近起訖緯度中點的一點當經由點，OSRM 自然
+           沿該國道走；釘太多城鎮點反而多次下交流道繞市區
+           （實測台中→高雄國3釘名間一點 216 公里／2:47，
+           釘四城鎮 222 公里／3:23）。 */
+        var CAR_G1_CHAIN = [
+          { label: "汐止", lat: 25.06, lng: 121.65 },
+          { label: "五股", lat: 25.09, lng: 121.44 },
+          { label: "桃園", lat: 25.00, lng: 121.27 },
+          { label: "中壢", lat: 24.96, lng: 121.22 },
+          { label: "新竹", lat: 24.78, lng: 121.01 },
+          { label: "苗栗", lat: 24.55, lng: 120.82 },
+          { label: "台中", lat: 24.17, lng: 120.62 },
+          { label: "彰化", lat: 24.08, lng: 120.52 },
+          { label: "斗南", lat: 23.67, lng: 120.48 },
+          { label: "嘉義", lat: 23.48, lng: 120.42 },
+          { label: "新營", lat: 23.31, lng: 120.31 },
+          { label: "永康", lat: 23.04, lng: 120.26 },
+          { label: "岡山", lat: 22.79, lng: 120.30 },
+          { label: "楠梓", lat: 22.72, lng: 120.32 }
+        ];
+        var CAR_G3_CHAIN = [
+          { label: "新店", lat: 24.98, lng: 121.54 },
+          { label: "土城", lat: 24.97, lng: 121.44 },
+          { label: "大溪", lat: 24.88, lng: 121.29 },
+          { label: "關西", lat: 24.79, lng: 121.18 },
+          { label: "竹南", lat: 24.68, lng: 120.88 },
+          { label: "苑裡", lat: 24.44, lng: 120.65 },
+          { label: "沙鹿", lat: 24.24, lng: 120.57 },
+          { label: "霧峰", lat: 24.06, lng: 120.70 },
+          { label: "草屯", lat: 23.98, lng: 120.68 },
+          { label: "名間", lat: 23.84, lng: 120.69 },
+          { label: "斗六", lat: 23.71, lng: 120.56 },
+          { label: "古坑", lat: 23.63, lng: 120.56 },
+          { label: "竹崎", lat: 23.52, lng: 120.55 },
+          { label: "白河", lat: 23.35, lng: 120.42 },
+          { label: "善化", lat: 23.13, lng: 120.30 },
+          { label: "關廟", lat: 22.96, lng: 120.33 },
+          { label: "九如", lat: 22.72, lng: 120.48 }
+        ];
+        function carPointSets(origin, dest) {
+          var sets = [];
+          function push(id, label, viaLabel, chain) {
+            /* 經由點離起訖太近（<12 公里）就拿掉，避免在
+               終點旁繞圈；整組拿光就不產生這組候選 */
+            var pts = (chain || []).filter(function (pt) {
+              return haversineKm(pt, origin) >= 12 &&
+                     haversineKm(pt, dest) >= 12;
+            });
+            if (chain && chain.length && !pts.length) return;
+            var points = dedupePoints([origin].concat(pts)
+              .concat([dest]));
+            if (points.length < 2) return;
+            sets.push({
+              plan: { direction: id, directionLabel: label,
+                      viaLabel: viaLabel, zones: [], nodes: points },
+              points: points, viaLabel: viaLabel
+            });
+          }
+          push("car-direct", "汽車直達", "", []);
+          function eastSouth(pt) {
+            return pt.lng >= 121.30 && pt.lat <= 24.65;
+          }
+          function yilanArea(pt) {
+            return pt.lng >= 121.65 && pt.lat >= 24.60 &&
+                   pt.lat <= 24.95;
+          }
+          var oEast = eastSouth(origin), dEast = eastSouth(dest);
+          if (oEast !== dEast) {
+            /* 跨中央山脈／往東部：北線經宜蘭蘇澳（國5雪隧
+               ＋蘇花改）、南線經枋寮台東（南迴＋台9）；
+               東端在花蓮一帶時南線再分縱谷／海岸兩分支 */
+            var north = CAR_NORTH_CHAIN.slice();
+            var southBase = CAR_SOUTH_CHAIN.slice();
+            if (oEast) { north.reverse(); southBase.reverse(); }
+            push("car-north", "北線",
+                 "北線：宜蘭→蘇澳（國5雪隧＋蘇花改）", north);
+            var eastPt = oEast ? origin : dest;
+            if (eastPt.lat >= 23.20) {
+              var valley = { label: "玉里", lat: 23.32856,
+                             lng: 121.31910 };
+              var coast = { label: "成功", lat: 23.10512,
+                            lng: 121.37990 };
+              push("car-south-valley", "南線（縱谷）",
+                   "南線：枋寮→台東→玉里（南迴＋台9縱谷）",
+                   oEast ? [valley].concat(southBase)
+                         : southBase.concat([valley]));
+              push("car-south-coast", "南線（海岸）",
+                   "南線：枋寮→台東→成功（南迴＋台11海岸）",
+                   oEast ? [coast].concat(southBase)
+                         : southBase.concat([coast]));
+            } else {
+              push("car-south", "南線",
+                   "南線：枋寮→台東（南迴＋台9）", southBase);
+            }
+          }
+          /* 北部宜蘭往返：北宜台9替代（不經雪隧）；另一端
+             在台北以西（桃園等）再加基隆北線（國1／國3），
+             台北→宜蘭經基隆會回頭走雪隧，不產生 */
+          var oYilan = yilanArea(origin), dYilan = yilanArea(dest);
+          if (oYilan !== dYilan) {
+            var other = oYilan ? dest : origin;
+            if (other.lat >= 24.85 && other.lng <= 121.65) {
+              var beiyi = CAR_BEIYI_CHAIN.slice();
+              if (oYilan) beiyi.reverse();
+              push("car-beiyi", "北宜線",
+                   "北宜公路（台9，不經雪隧）", beiyi);
+              if (other.lng <= 121.40) {
+                push("car-keelung", "基隆北線",
+                     "基隆北線（國5→國3／國1）",
+                     [{ label: "基隆", lat: 25.13, lng: 121.74 }]);
+              }
+            }
+          }
+          /* 西部南北向：國1／國3走廊各取緯度中點附近錨點 */
+          if (!oEast && !dEast &&
+              Math.abs(origin.lat - dest.lat) >= 0.60) {
+            var midLat = (origin.lat + dest.lat) / 2;
+            [["car-g1", "國1走廊", "國1走廊", CAR_G1_CHAIN],
+             ["car-g3", "國3走廊", "國3走廊", CAR_G3_CHAIN]
+            ].forEach(function (cfg) {
+              var bestPt = null, bestD = Infinity;
+              cfg[3].forEach(function (pt) {
+                var d = Math.abs(pt.lat - midLat);
+                if (d < bestD) { bestD = d; bestPt = pt; }
+              });
+              if (bestPt &&
+                  haversineKm(bestPt, origin) >= 25 &&
+                  haversineKm(bestPt, dest) >= 25) {
+                push(cfg[0], cfg[1],
+                     cfg[2] + "（經" + bestPt.label + "）",
+                     [bestPt]);
+              }
+            });
+          }
+          return sets;
+        }
+
         /* 三種模式分別產生、分別挑選（每種都比較順／逆時針兩方向）。
            某模式自己的候選全含禁行路段時：best／shortest 退回其他模式
            的安全路線（fallback 標記，說明文字會註明）；express 不退回。
@@ -7491,23 +7659,24 @@
            directionSummary：兩方向各自最快的 安全路線，供比較說明。 */
         function fetchAllCandidates(planPoints, onlyMode) {
           if (isCarMode()) {
-            /* 汽車模式：不經環島走廊經由點、不做 Valhalla 複查，
-               直接 OSRM 起訖＋alternatives 產生候選 */
-            var direct = planPoints[0] ? planPoints[0].points : [];
-            return fetchOsrmRoutes(direct).then(function (routes) {
-              routes.forEach(function (r) {
-                r.viaPoints = [];
-                r.direction = "car";
-                r.directionLabel = "汽車模式";
-                r.viaLabel = "";
-                r.planZones = [];
-                r.planNodes = null;
+            /* 汽車模式：不做 Valhalla 複查、不做紅牌禁行掃描
+               （谷關～德基仍擋）；候選由直達＋走廊經由點
+               （北線／南線／國1／國3／北宜）產生，山路候選
+               在 buildCandidatesFromPools 分流到山路卡。
+               騎乘中重新規劃（onlyMode）也走同一套：目前模式
+               是山路時山路池照樣產生，主卡模式則從非山路
+               候選挑，不會被默默換成中橫。 */
+            var directPts = planPoints[0] ? planPoints[0].points : [];
+            var carOrigin = directPts[0];
+            var carDest = directPts[directPts.length - 1];
+            return fetchSetsPool(carPointSets(carOrigin, carDest))
+              .then(function (routes) {
+                var c = buildCandidatesFromPools(
+                  [routes, [], [], []], onlyMode);
+                c.vhState = "car";
+                c._vhDone = true;
+                return c;
               });
-              var c = buildCandidatesFromPools([routes, [], []], onlyMode);
-              c.vhState = "car";
-              c._vhDone = true;
-              return c;
-            });
           }
           vhWarmup();
           var modes = ["best", "express", "shortest"];
@@ -7553,6 +7722,7 @@
             ["best","express","shortest","mountain","excluded","poolCount","blockedNames",
              "fallback","blockedPreview","directionSummary","expressLabel",
              "bestNote","shortestNote","expressNote","bestLabel",
+             "expressCardLabel",
              "mountainLabel","mountainNote","mountainApplicable"].forEach(function (k) { c[k] = cur[k]; });
             var now = [c.best, c.express, c.shortest, c.mountain].filter(function (r, i, a) {
               return r && a.indexOf(r) === i;
@@ -7673,17 +7843,53 @@
           }
           return total ? overlap / total : 1;
         }
+        /* 汽車第二張卡的特徵名稱：這張卡原本挑國道里程最多，
+           但為了三張卡是三條不同路線，可能被換成另一條替代
+           （如嘉義→花蓮北線同時是最佳／最短且國道最多，
+           第二張卡改給南線）。此時不能再叫「國道優先」，
+           改依路線方向／主要道路特徵命名，卡名與內容一致。 */
+        function carRouteFeatureLabel(route) {
+          if (!route) return "另一條路線";
+          var dir = route.direction || "";
+          if (dir === "car-north") return "北線路線";
+          if (dir.indexOf("car-south") === 0) return "南迴路線";
+          if (dir === "car-beiyi") return "北宜路線";
+          if (dir === "car-keelung") return "基隆北線";
+          if (dir === "car-g1") return "國1路線";
+          if (dir === "car-g3") return "國3路線";
+          var text = (route.viaLabel || "") + " " +
+                     (route.directionLabel || "") + " " +
+                     (route.steps || []).map(function (st) {
+                       return st.name || "";
+                     }).join(" ");
+          if (/南迴/.test(text)) return "南迴路線";
+          if (/南橫/.test(text)) return "南橫路線";
+          if (/中橫|合歡山/.test(text)) return "中橫路線";
+          if (/北宜/.test(text)) return "北宜路線";
+          if (/蘇花|雪山隧道|雪隧/.test(text)) return "北線路線";
+          if (/福爾摩沙高速公路/.test(text)) return "國3路線";
+          if (/中山高速公路/.test(text)) return "國1路線";
+          if (/蔣渭水高速公路/.test(text)) return "國5路線";
+          if (/水沙連高速公路/.test(text)) return "國6路線";
+          if (dir === "car-direct") return "直達路線";
+          return "另一條路線";
+        }
         function buildCandidatesFromPools(pools, onlyMode) {
           var modes = ["best", "express", "shortest"];
           {
             var candidates = {
               best: null, express: null, shortest: null,
-              mountain: null, mountainLabel: "⛰ 山路（中橫）",
+              mountain: null,
+              mountainLabel: isCarMode() ? "⛰ 山路路線"
+                                         : "⛰ 山路（中橫）",
               mountainNote: "", mountainApplicable: false,
+              mountainOnly: false,
               excluded: 0, poolCount: 0, blockedNames: [],
               fallback: {}, corridor: isCarMode() ? "car" : "ring",
               vehicleMode: nav.vehicleMode,
               expressLabel: nav.expressLabel, blockedPreview: null,
+              expressCardLabel: isCarMode() ? "國道優先"
+                                            : "快速道路路線",
               directionSummary: []
             };
             var safeAll = [];
@@ -7707,6 +7913,48 @@
               });
               candidates[mode] = pickModeCandidate(mode, pool);
             });
+            if (isCarMode()) {
+              /* 汽車山路分流：經山區管制段（中橫東段／合歡山／
+                 南橫）的候選不進三張主卡，另放山路卡附管制
+                 提醒；主卡只從非山路候選挑。真的沒有非山路
+                 候選時才用山路當主卡，並加註「僅此山路可達」。
+                 先去重（直達與走廊組常產生同一條路），再套
+                 合理性上限擋繞島荒謬候選（北線／南線彼此
+                 在 1.6 倍內保留，繞島大圈排除）。 */
+              var deduped = [];
+              safeAll.forEach(function (r) {
+                if (!deduped.some(function (u) {
+                      return sameRoute(u, r);
+                    })) deduped.push(r);
+              });
+              var carMountain = deduped.filter(function (r) {
+                return routeMountainControl(r).length;
+              });
+              var carMain = deduped.filter(function (r) {
+                return !routeMountainControl(r).length;
+              });
+              if (carMain.length) {
+                var minDist = Math.min.apply(null, carMain.map(
+                  function (r) { return r.distance; }));
+                var minDur = Math.min.apply(null, carMain.map(
+                  function (r) { return r.duration; }));
+                var saneMain = carMain.filter(function (r) {
+                  return r.distance <= minDist * 1.6 + 20000 &&
+                         r.duration <= minDur * 1.6 + 1800;
+                });
+                if (saneMain.length) carMain = saneMain;
+              } else if (carMountain.length) {
+                candidates.mountainOnly = true;
+                carMain = carMountain;
+              }
+              candidates._carMountainPool = carMountain;
+              safeAll = carMain;
+              /* 三卡改從分流後的主池重挑（下方 repick 會做）；
+                 先清掉 modes 迴圈用未分流池挑的結果 */
+              candidates.best = null;
+              candidates.express = null;
+              candidates.shortest = null;
+            }
             /* 最佳／最短在全部安全候選中挑（兩方向、三種產生方式一起比），
                保證最佳不會比快速路線還慢、最短不會比其他模式還長；
                快速路線只從密集走廊候選挑，維持走廊鎖定。 */
@@ -7718,8 +7966,10 @@
                 /* 汽車候選只有一批直達 alternatives，三卡都從同一批挑 */
                 candidates.express = pickModeCandidate("express", safeAll);
               }
-              if (!ownBest) candidates.fallback.best = true;
-              if (!ownShortest) candidates.fallback.shortest = true;
+              if (!ownBest && !isCarMode())
+                candidates.fallback.best = true;
+              if (!ownShortest && !isCarMode())
+                candidates.fallback.shortest = true;
             }
             ["ccw", "cw"].forEach(function (dir) {
               var inDir = safeAll.filter(function (r) {
@@ -7825,9 +8075,25 @@
             }
             if (candidates.express && isCarMode()) {
               var fwKm = freewayKmOf(candidates.express);
-              candidates.expressNote = fwKm >= 0.5
-                ? "國道約 " + fwKm.toFixed(1) + " 公里"
-                : "此路線未走國道";
+              /* 卡名與內容一致：只有這張卡的國道里程確實是
+                 主卡候選中最多（1 公里內視為並列，同挑選
+                 容差）才叫「國道優先」；為三卡不同而改給
+                 替代路線時，依路線特徵命名（如南迴路線），
+                 並註明非國道最多，避免誤導。 */
+              var maxFwKm = safeAll.length ? Math.max.apply(null,
+                safeAll.map(function (r) {
+                  return freewayKmOf(r);
+                })) : fwKm;
+              if (fwKm >= maxFwKm - 1) {
+                candidates.expressCardLabel = "國道優先";
+                candidates.expressNote = fwKm >= 0.5
+                  ? "國道約 " + fwKm.toFixed(1) + " 公里"
+                  : "此路線未走國道";
+              } else {
+                candidates.expressCardLabel =
+                  carRouteFeatureLabel(candidates.express);
+                candidates.expressNote = "非國道最多路線";
+              }
               candidates.expressLabel = candidates.expressNote;
             } else if (candidates.express) {
               /* 快速道路卡名副其實：經過的快速道路（台61～88 等
@@ -7850,7 +8116,41 @@
                騎乘中重新規劃（onlyMode=mountain）不套顯示
                門檻，目前模式的路線必須給得出來。 */
             var mountainPool = pools[3] || [];
-            if (mountainPool.length && !isCarMode()) {
+            if (isCarMode()) {
+              /* 汽車山路卡：山路候選（直達中橫／南橫等）獨立
+                 一張卡，不當預設、不進主卡；顯示條件不套
+                 「明顯較短」門檻——山路本來就常較短，重點是
+                 讓使用者自己選並看到管制提醒。 */
+              var carMPool = candidates._carMountainPool || [];
+              if (carMPool.length) {
+                candidates.mountainApplicable = true;
+                var carMPick = pickModeCandidate("shortest",
+                                                carMPool);
+                if (carMPick) {
+                  candidates.mountain = carMPick;
+                  var carSegs = routeMountainControl(carMPick);
+                  candidates.mountainNote =
+                    "⚠ 山區管制路段（" + carSegs.join("、") + "）" +
+                    (candidates.mountainOnly
+                      ? "・僅此山路可達" : "") +
+                    (carSegs.some(function (x) {
+                       return x.indexOf("14甲") !== -1 ||
+                              x.indexOf("台8") !== -1;
+                     }) ? "・" + MOUNTAIN_SNOW_TEXT : "");
+                }
+              }
+              if (candidates.mountainOnly) {
+                /* 主卡被迫用山路：三張主卡都加註僅此山路可達 */
+                candidates.bestNote = candidates.best
+                  ? "僅此山路可達" : candidates.bestNote;
+                candidates.shortestNote = candidates.shortestNote
+                  ? candidates.shortestNote + "・僅此山路可達"
+                  : "僅此山路可達";
+                if (candidates.express) {
+                  candidates.expressNote = "僅此山路可達";
+                }
+              }
+            } else if (mountainPool.length) {
               candidates.mountainApplicable = true;
               var mSafe = mountainPool.filter(function (r) {
                 return !r.blocked.length &&
@@ -7926,12 +8226,15 @@
         function routeModeLabel(mode) {
           mode = mode || nav.routeMode;
           if (mode === "express") {
-            return isCarMode() ? "國道優先" : "快速道路路線";
+            if (!isCarMode()) return "快速道路路線";
+            return (nav.candidates &&
+                    nav.candidates.expressCardLabel) ||
+                   nav.expressCardLabel || "國道優先";
           }
           if (mode === "shortest") return "最短路線";
           if (mode === "mountain") {
             return (nav.candidates && nav.candidates.mountainLabel) ||
-                   "⛰ 山路（中橫）";
+                   (isCarMode() ? "⛰ 山路路線" : "⛰ 山路（中橫）");
           }
           return (nav.candidates && nav.candidates.bestLabel) ||
                  "最佳路線";
@@ -7953,8 +8256,11 @@
         /* 更新三種模式按鈕上的距離時間與比較說明；
            切換模式立即換上該模式的路線在地圖預覽（見 setRouteMode） */
         function renderRouteModeInfo() {
+          var cl0 = nav.candidates || {};
           routeModeExpressLabel.textContent = isCarMode()
-            ? "國道優先" : "快速道路路線";
+            ? (cl0.expressCardLabel || nav.expressCardLabel ||
+               "國道優先")
+            : "快速道路路線";
           var vmr = document.getElementById("vehicleModeResult");
           if (vmr) vmr.textContent = vehicleModeLabel();
           var carNoteEl = document.getElementById("carIntervalNote");
@@ -7971,21 +8277,22 @@
           var infos = { best: routeModeBestInfo, express: routeModeExpressInfo,
                         shortest: routeModeShortestInfo,
                         mountain: routeModeMountainInfo };
-          /* 山路卡只在重機模式且跨山脈適用時顯示；汽車模式
-             與同側路線不顯示（不硬湊第四張） */
+          /* 山路卡：重機跨山脈適用時顯示；汽車有山路候選時
+             顯示（山路不進主卡、另放一張附管制提醒） */
           if (routeModeMountainWrap) {
-            routeModeMountainWrap.hidden = isCarMode() ||
+            routeModeMountainWrap.hidden =
               !(nav.candidates && nav.candidates.mountainApplicable);
           }
           if (routeModeMountainLabelEl) {
             routeModeMountainLabelEl.textContent =
-              cl.mountainLabel || "⛰ 山路（中橫）";
+              cl.mountainLabel ||
+              (isCarMode() ? "⛰ 山路路線" : "⛰ 山路（中橫）");
           }
           var defaults = isCarMode() ? {
             best: "時間最短優先",
             express: "國道里程最多",
             shortest: "距離最短",
-            mountain: "經合歡山・台8中橫"
+            mountain: "經山區管制路段"
           } : {
             best: "時間最短優先\n順逆時針比較",
             express: "優先快速道路\n走廊鎖定",
@@ -8003,7 +8310,7 @@
               btns[mode].disabled = false;
             });
             routeModeNote.innerHTML = isCarMode()
-              ? "<strong>🚗 汽車模式</strong>規劃中：直接以起訖點規劃（會走國道），" +
+              ? "<strong>🚗 汽車模式</strong>規劃中：直達＋北線／南線／國道走廊候選（會走國道），山路另放一張卡，" +
                 "<strong>最佳路線</strong>看時間、<strong>國道優先</strong>看國道里程、" +
                 "<strong>最短路線</strong>看距離。騎重機請勿使用汽車模式路線。"
               : "正在沿環島走廊<strong>順時針與逆時針兩方向</strong>分別規劃三種路線：" +
@@ -8019,7 +8326,7 @@
               btns[mode].disabled = false;
             });
             routeModeNote.innerHTML = isCarMode()
-              ? "<strong>🚗 汽車模式</strong>：直接以起訖點規劃（會走國道），" +
+              ? "<strong>🚗 汽車模式</strong>：直達＋北線／南線／國道走廊候選（會走國道），山路另放一張卡，" +
                 "<strong>最佳路線</strong>看時間、<strong>國道優先</strong>看國道里程、" +
                 "<strong>最短路線</strong>看距離。騎重機請勿使用汽車模式路線。"
               : "程式沿環島走廊（台61、台17／台1、南迴台9、台11／台9縱谷、" +
@@ -8041,17 +8348,28 @@
               } else if (mode === "shortest") {
                 subNote = cl.shortestNote || "";
               } else if (mode === "mountain") {
-                subNote = "經台14甲合歡山・台8中橫";
+                subNote = isCarMode()
+                  ? (routeMountainControl(c[mode]).join("、") ||
+                     "山區管制路段")
+                  : "經台14甲合歡山・台8中橫";
               }
               infos[mode].textContent = fmtDist(c[mode].distance) +
                 "\n約 " + fmtDuration(c[mode].duration) +
                 (isCarMode()
                   ? "\n國道 " + freewayKmOf(c[mode]).toFixed(1) + " 公里"
                   : "") +
-                (subNote && !(isCarMode() && mode === "express")
+                (subNote && !(isCarMode() && mode === "express" &&
+                              /^(國道約|此路線未走國道)/.test(subNote))
                   ? "\n" + subNote : "") +
                 (mode === "mountain"
-                  ? "\n⚠ 山區管制路段\n" + MOUNTAIN_SNOW_TEXT
+                  ? "\n⚠ 山區管制路段" +
+                    (!isCarMode() ||
+                     routeMountainControl(c[mode]).some(
+                       function (x) {
+                         return x.indexOf("14甲") !== -1 ||
+                                x.indexOf("台8") !== -1;
+                       })
+                      ? "\n" + MOUNTAIN_SNOW_TEXT : "")
                   : routeMountainControl(c[mode]).length
                     ? "\n⚠ 山區管制路段" : "");
               btns[mode].disabled = false;
@@ -8088,10 +8406,23 @@
           if (isCarMode()) {
             routeModeNote.innerHTML =
               "<strong>🚗 汽車模式</strong>：共比較 " + c.poolCount +
-              " 條直達候選；<strong>最佳路線</strong>依時間、" +
-              "<strong>國道優先</strong>依國道里程最多、" +
+              " 條候選（直達＋北線／南線／國道走廊）；" +
+              "<strong>最佳路線</strong>依時間、" +
+              (c.express && c.expressCardLabel &&
+               c.expressCardLabel !== "國道優先"
+                ? "<strong>" + escapeHtml(c.expressCardLabel) +
+                  "</strong>為另一條不同路線（國道里程最多的" +
+                  "路線已在最佳／最短卡，此卡不叫國道優先）、"
+                : "<strong>國道優先</strong>依國道里程最多、") +
               "<strong>最短路線</strong>依距離挑選，卡片已標國道里程。" +
               "汽車模式會規劃國道，騎重機請勿使用。" +
+              (c.mountain
+                ? "<br>另有<strong>⛰ 山路路線</strong>卡（經山區管制路段），" +
+                  "不會自動變預設，要走山路請自己點選" +
+                  (c.mountainOnly
+                    ? "；本次<strong>僅此山路可達</strong>，主卡也只能用山路"
+                    : "") + "。"
+                : "") +
               (mountainAny
                 ? "<br><strong>⚠ " + MOUNTAIN_CONTROL_TEXT + "</strong>"
                 : "") +
@@ -8301,7 +8632,10 @@
             express: ser(c.express),
             shortest: ser(c.shortest),
             mountain: ser(c.mountain),
-            mountainLabel: c.mountainLabel || "⛰ 山路（中橫）",
+            mountainLabel: c.mountainLabel ||
+              (c.vehicleMode === "car" ? "⛰ 山路路線"
+                                       : "⛰ 山路（中橫）"),
+            mountainOnly: !!c.mountainOnly,
             mountainNote: c.mountainNote || "",
             mountainApplicable: !!c.mountainApplicable,
             excluded: c.excluded || 0, poolCount: c.poolCount || 0,
@@ -8310,6 +8644,8 @@
             corridor: c.corridor || nav.corridor,
             vehicleMode: c.vehicleMode || nav.vehicleMode,
             expressLabel: c.expressLabel || nav.expressLabel,
+            expressCardLabel: c.expressCardLabel ||
+              (c.vehicleMode === "car" ? "國道優先" : "快速道路路線"),
             bestLabel: c.bestLabel || "最佳路線",
             bestNote: c.bestNote || "",
             shortestNote: c.shortestNote || "",
@@ -8333,7 +8669,10 @@
             shortest: deser(data.shortest),
             mountain: data.mountain === undefined ? null
               : deser(data.mountain),
-            mountainLabel: data.mountainLabel || "⛰ 山路（中橫）",
+            mountainLabel: data.mountainLabel ||
+              (data.vehicleMode === "car" ? "⛰ 山路路線"
+                                          : "⛰ 山路（中橫）"),
+            mountainOnly: !!data.mountainOnly,
             mountainNote: data.mountainNote || "",
             mountainApplicable: !!data.mountainApplicable,
             excluded: data.excluded || 0, poolCount: data.poolCount || 0,
@@ -8342,6 +8681,8 @@
             corridor: data.corridor || "ring",
             vehicleMode: data.vehicleMode || nav.vehicleMode,
             expressLabel: data.expressLabel || "",
+            expressCardLabel: data.expressCardLabel ||
+              (data.vehicleMode === "car" ? "國道優先" : "快速道路路線"),
             bestLabel: data.bestLabel || "最佳路線",
             bestNote: data.bestNote || "",
             shortestNote: data.shortestNote || "",
@@ -8386,6 +8727,7 @@
             vehicleMode: nav.vehicleMode,
             camAlert: nav.camAlert,
             corridor: nav.corridor, expressLabel: nav.expressLabel,
+            expressCardLabel: nav.expressCardLabel || "",
             preferredOrientation: nav.preferredOrientation,
             approxNote: nav.approxNote,
             originCoord: nav.originCoord, destCoord: nav.destCoord,
@@ -9999,7 +10341,12 @@
           }
           if (routeMountainControl(route).length) {
             summary += "<br>⚠ " + MOUNTAIN_CONTROL_TEXT +
-              (nav.routeMode === "mountain"
+              (nav.routeMode === "mountain" &&
+               (!isCarMode() || routeMountainControl(route).some(
+                 function (x) {
+                   return x.indexOf("14甲") !== -1 ||
+                          x.indexOf("台8") !== -1;
+                 }))
                 ? "。" + MOUNTAIN_SNOW_TEXT : "");
           }
           if (nav.approxNote) summary += nav.approxNote;
@@ -10226,6 +10573,7 @@
             if (candidates.expressLabel) {
               nav.expressLabel = candidates.expressLabel;
             }
+            nav.expressCardLabel = candidates.expressCardLabel || "";
             /* 目前選的模式被擋下時，自動切到第一個有安全路線的模式 */
             if (!candidates[nav.routeMode]) {
               /* 山路卡不自動變預設：原三卡有路線時只在
@@ -12470,6 +12818,7 @@
             nav.candidates = picked;
             nav.excludedAlt = picked.excluded;
             if (picked.expressLabel) nav.expressLabel = picked.expressLabel;
+            nav.expressCardLabel = picked.expressCardLabel || "";
             nav.route = route;
             if (nav.nodes && nav.nodes.length >= 2) {
               nav.nodes = [nav.nodes[0]].concat(remainingNodes)
@@ -12548,7 +12897,7 @@
                 : !destText ? "還沒輸入終點。" : "還沒輸入起點（也可以按上面的「用目前位置」）。") +
               "直接輸入地名或地址、點選跳出來的候選地點就好，不必加縣市名（例：<strong>嘉義高工 → 實踐大學</strong>）；也可以按「用目前位置」。" +
               (isCarMode()
-                ? "🚗 汽車模式會直接以起訖點規劃（會走國道），騎重機請勿使用。"
+                ? "🚗 汽車模式會以直達＋北線／南線／國道走廊規劃（會走國道，山路另放一張卡），騎重機請勿使用。"
                 : "選好後就會沿環島走廊順／逆時針兩方向排出整段路線、逐段檢查道路清單，並在頁面內一次導航到終點。"));
             return;
           }
@@ -12563,8 +12912,9 @@
           var pendingTarget = placeFieldPending("origin", originText) ? "起點"
             : placeFieldPending("destination", destText) ? "終點" : "";
           if (isCarMode()) {
-            /* 汽車模式：不經環島走廊、不受同縣市／支援縣市限制，
-               直接以起訖座標規劃（會走國道） */
+            /* 汽車模式：不受同縣市／支援縣市限制，以直達＋
+               北線／南線／國道走廊經由點規劃（會走國道，
+               山路候選另放山路卡、不當預設） */
             if (pendingTarget) {
               clearInAppRoute();
               segSummary.textContent = "還沒選定" + pendingTarget + "。";
@@ -12587,17 +12937,18 @@
             nav.corridor = "car";
             nav.plans = [carPlan];
             nav.expressLabel = "";
+            nav.expressCardLabel = "";
             segSummary.textContent = "🚗 汽車模式・" + originText +
-              " → " + destText + "・直接規劃（會走國道）";
+              " → " + destText + "・走廊候選規劃（會走國道）";
             setVerdict("wait", "🚗 汽車模式規劃中…",
-              "汽車模式直接以起訖點規劃最佳（時間）、國道優先（國道里程最多）、" +
-              "最短（距離）三種路線，會走國道，不做紅牌禁行掃描。" +
+              "汽車模式以直達＋北線／南線／國道走廊規劃最佳（時間）、國道優先（國道里程最多）、" +
+              "最短（距離）三種路線，經山區管制路段的另放山路卡；會走國道，不做紅牌禁行掃描。" +
               "騎重機請勿使用汽車模式路線。");
             var carList = document.createElement("div");
             carList.className = "road-list";
             carList.innerHTML =
               "<h3>🚗 汽車模式</h3>" +
-              '<span class="check-line"><span class="ck">規劃：</span>起訖直接規劃，比較替代路線。</span>' +
+              '<span class="check-line"><span class="ck">規劃：</span>直達＋北線（宜蘭／蘇澳）／南線（枋寮／台東）／國1／國3走廊候選比較；山路不當預設，另放山路卡。</span>' +
               '<span class="check-line caution">會規劃國道，騎重機請勿使用；測速提醒含國道照相；國道區間測速資料暫缺，不會提醒。</span>';
             roadListArea.appendChild(carList);
             modeArea.hidden = false;
@@ -12653,6 +13004,7 @@
             nav.corridor = "local";
             nav.plans = [localPlan];
             nav.expressLabel = "";
+            nav.expressCardLabel = "";
             segSummary.textContent = fromCity.name + "市區路線・起訖直接規劃";
             setVerdict("wait", "市區路線，路線掃描確認中…",
               "起訖都在" + escapeHtml(fromCity.name) + "，沒有環島走廊可以鎖定，" +
@@ -12777,6 +13129,8 @@
               (candidates && candidates.corridor) || "west";
             nav.expressLabel = saved.expressLabel ||
               (candidates && candidates.expressLabel) || "";
+            nav.expressCardLabel = saved.expressCardLabel ||
+              (candidates && candidates.expressCardLabel) || "";
             nav.candidates = candidates;
             nav.excludedAlt = candidates ? candidates.excluded : 0;
             nav.nodes = saved.nodes || null;
@@ -12799,6 +13153,9 @@
             nav.nodes = saved.nodes || nav.nodes;
             nav.expressLabel = saved.expressLabel ||
               (candidates && candidates.expressLabel) || nav.expressLabel;
+            nav.expressCardLabel = saved.expressCardLabel ||
+              (candidates && candidates.expressCardLabel) ||
+              nav.expressCardLabel;
             renderRouteModeInfo();
             applyPlannedRoute(route);
             nav.restoring = false;
@@ -13349,7 +13706,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.20";
+        var APP_VERSION = "2026-12-14.21";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now() };
         function goLatestVersion(v) {
