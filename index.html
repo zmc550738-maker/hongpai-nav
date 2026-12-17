@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.64";
+      window.__APP_VERSION = "2026-12-14.65";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -959,6 +959,16 @@
         box-shadow: 0 2px 10px rgba(0,0,0,0.5);
         display: flex; align-items: center; justify-content: center;
         transition: transform 0.3s ease;
+      }
+      /* 14.65：重機圖示，白色細光暈＋陰影，淺色、深色地圖都看得清楚 */
+      .pos-marker.bike,
+      :root[data-theme="night"] .pos-marker.bike {
+        background: transparent; border: 0; border-radius: 0; box-shadow: none;
+      }
+      .pos-marker.bike .pos-bike {
+        flex: none; display: block; overflow: visible;
+        filter: drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.9))
+                drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5));
       }
       .pos-arrow {
         width: 0; height: 0; margin-bottom: 5px;
@@ -2390,7 +2400,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.64"></script>
+    <script src="lkroute.js?v=2026-12-14.65"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -12816,6 +12826,11 @@
             .addTo(nav.gl);
           nav.glCamMarkers.push(mk);
         }
+        /* 14.65：目前位置改成俯視的重機圖示（原創通用跑車造型，車頭朝行進方向），
+           外層 .pos-marker 照舊負責旋轉與定位 */
+        var POS_MARKER_HTML = '<div class="pos-marker bike">' +
+          '<svg class="pos-bike" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 46" width="27" height="44" aria-hidden="true"><rect x="11.6" y="0.8" width="4.8" height="10" rx="2.4" fill="#1b1f24" stroke="#0b1118" stroke-width="1"/><rect x="11.2" y="34.4" width="5.6" height="11" rx="2.8" fill="#1b1f24" stroke="#0b1118" stroke-width="1"/><path d="M5.2 14.4H22.8" stroke="#0b1118" stroke-width="2.4" stroke-linecap="round"/><ellipse cx="5.6" cy="12.4" rx="1.9" ry="1.1" fill="#0b1118"/><ellipse cx="22.4" cy="12.4" rx="1.9" ry="1.1" fill="#0b1118"/><path d="M14 4.4C16.8 5.4 19.2 8.4 20 12.4L20.5 17C20.5 19 19 20.6 18.6 23L18.2 31C18 34.5 16.4 38.4 14 39.4C11.6 38.4 10 34.5 9.8 31L9.4 23C9 20.6 7.5 19 7.5 17L8 12.4C8.8 8.4 11.2 5.4 14 4.4Z" fill="#1a73e8" stroke="#0b1118" stroke-width="1.2" stroke-linejoin="round"/><path d="M14 6.4C15.8 7.2 17.2 9.1 17.6 11.5H10.4C10.8 9.1 12.2 7.2 14 6.4Z" fill="#d6e8ff"/><path d="M11.6 28H16.4L16 33.2C15.7 35 14.9 36.1 14 36.3C13.1 36.1 12.3 35 12 33.2Z" fill="#20262e"/><rect x="12.5" y="37.3" width="3" height="1.3" rx="0.6" fill="#ff4d5e"/><path d="M10.6 22.6L7.4 15.6M17.4 22.6L20.6 15.6" stroke="#2b3440" stroke-width="2.3" stroke-linecap="round"/><ellipse cx="14" cy="25.6" rx="4.1" ry="4.4" fill="#2b3440" stroke="#0b1118" stroke-width="0.8"/><circle cx="14" cy="20.4" r="3.5" fill="#39444f" stroke="#fff" stroke-width="1"/><path d="M11.8 19.2C12.6 18 15.4 18 16.2 19.2" stroke="#9fd0ff" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg>' +
+          '</div>';
         /* 位置標記：向量地圖用貼地的標記，箭頭角度＝行進方向減地圖
            旋轉角（車頭朝上時箭頭固定朝上） */
         function makePosMarker(pos) {
@@ -12824,7 +12839,7 @@
             var el = document.createElement("div");
             el.style.width = "34px";
             el.style.height = "34px";
-            el.innerHTML = '<div class="pos-marker"><div class="pos-arrow"></div></div>';
+            el.innerHTML = POS_MARKER_HTML;
             var mk = new maplibregl.Marker({ element: el, rotationAlignment: "map",
                                              pitchAlignment: "map" })
               .setLngLat([pos.lng, pos.lat]).addTo(nav.gl);
@@ -12836,7 +12851,7 @@
           }
           return L.marker([pos.lat, pos.lng], {
             icon: L.divIcon({ className: "",
-                              html: '<div class="pos-marker"><div class="pos-arrow"></div></div>',
+                              html: POS_MARKER_HTML,
                               iconSize: [34, 34], iconAnchor: [17, 17] })
           }).addTo(nav.map);
         }
@@ -13202,7 +13217,7 @@
           var el = document.createElement("div");
           el.style.width = "34px";
           el.style.height = "34px";
-          el.innerHTML = '<div class="pos-marker"><div class="pos-arrow"></div></div>';
+          el.innerHTML = POS_MARKER_HTML;
           wrap.appendChild(el);
           var outer = document.createElement("div");
           outer.style.cssText = "transform:translateY(50%);";
