@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.63";
+      window.__APP_VERSION = "2026-12-14.64";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1011,6 +1011,28 @@
       #camBanner .cam-speed { font-weight: 900; }
       #camBanner.overspeed .cam-speed { font-size: 1.55em; }
       body.cam-overspeed #statSpeed { font-size: 1.45em; color: #ff5c73; }
+      /* 14.64：速限圓牌（導航王路網 LKG5 才有速限），放在目前速度左邊 */
+      .speed-limit-sign[hidden] { display: none !important; }
+      .speed-limit-sign {
+        width: 40px; height: 40px; border-radius: 50%;
+        background: #fff; color: #111; border: 4px solid #d90429;
+        display: flex; align-items: center; justify-content: center;
+        font-weight: 900; font-size: 16px; line-height: 1; letter-spacing: -0.5px;
+      }
+      .speed-limit-sign.three { font-size: 13.5px; letter-spacing: -0.8px; }
+      #statSpeedCell.has-limit {
+        display: grid; grid-template-columns: auto minmax(0, 1fr);
+        column-gap: 6px; align-items: center;
+      }
+      #statSpeedCell.has-limit .speed-limit-sign { grid-column: 1; grid-row: 1 / span 3; }
+      #statSpeedCell.has-limit .k,
+      #statSpeedCell.has-limit .v,
+      #statSpeedCell.has-limit .v-sub { grid-column: 2; }
+      #statSpeedCell.has-limit .v { font-size: clamp(20px, 5.6vw, 28px); }
+      body.cam-overspeed #statSpeedCell.has-limit #statSpeed { font-size: clamp(20px, 5.6vw, 28px); }
+      #statSpeed .spd-u { font-size: inherit; }
+      #statSpeedCell.has-limit #statSpeed .spd-u { font-size: 0.5em; font-weight: 800; }
+      #statSpeed.over-limit { color: #ff5c73; }
       .cam-limit-badge {
         flex: none; width: 62px; height: 62px; border-radius: 50%;
         background: #fff; color: #111; border: 6px solid #d90429;
@@ -2087,7 +2109,7 @@
             <div class="nav-stats" id="navStats" hidden>
               <div class="nav-stat"><div class="k">剩餘距離</div><div class="v" id="statRemaining">—</div><div class="v-sub" id="statRemainingSub"></div></div>
               <div class="nav-stat"><div class="k">預計到達</div><div class="v" id="statEta">—</div><div class="v-sub"></div></div>
-              <div class="nav-stat"><div class="k">目前速度</div><div class="v" id="statSpeed">—</div><div class="v-sub" id="statSpeedSub"></div></div>
+              <div class="nav-stat" id="statSpeedCell"><div class="speed-limit-sign" id="speedLimitSign" hidden role="img" aria-label=""><span id="speedLimitNum"></span></div><div class="k">目前速度</div><div class="v" id="statSpeed">—</div><div class="v-sub" id="statSpeedSub"></div></div>
             </div>
             <div id="ridePanel">
               <div class="nav-controls">
@@ -2368,7 +2390,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.63"></script>
+    <script src="lkroute.js?v=2026-12-14.64"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -5813,7 +5835,7 @@
         }
         function lkGraphValidate(g) {
           if (!g) return null;
-          if (g.format !== "LKG4" || g.encoding !== "gzip+base64" ||
+          if ((g.format !== "LKG4" && g.format !== "LKG5") || g.encoding !== "gzip+base64" ||
               !/^[0-9a-f]{64}$/i.test(g.sha256 || "")) return null;
           /* 存回 IndexedDB 的 bundle 只留中繼資料，gzip 本體在
              獨立 store；無 data 視為已儲存參照，不算未載入 */
@@ -15355,6 +15377,56 @@
         function setText(el, text) {
           if (el && el.textContent !== text) el.textContent = text;
         }
+        /* 目前速度：數字＋單位分開，顯示速限牌時單位縮小，欄寬才放得下 */
+        function setSpeedText(kmh) {
+          if (!statSpeedEl) return;
+          var key = kmh != null ? String(Math.round(kmh)) : "";
+          if (statSpeedEl.getAttribute("data-spd") === key && statSpeedEl.firstChild) return;
+          statSpeedEl.setAttribute("data-spd", key);
+          if (!key) { statSpeedEl.textContent = "—"; return; }
+          statSpeedEl.textContent = "";
+          var n = document.createElement("span");
+          n.className = "spd-n"; n.textContent = key;
+          var u = document.createElement("span");
+          u.className = "spd-u"; u.textContent = " km/h";
+          statSpeedEl.appendChild(n); statSpeedEl.appendChild(u);
+        }
+        /* 14.64：速限牌。只在重機模式導航中、導航王路網（LKG5）
+           有這條路的速限時顯示；用每 2 秒查一次的目前路段（nav.lkRoad），
+           不另外查。查不到路段時沿用上一個速限最多 6 秒，避免閃爍。
+           超過速限 5 km/h 以上持續 3 秒，目前速度數字變紅（不加語音） */
+        nav.spLimit = 0; nav.spLimitAt = 0; nav.overLimitSince = 0;
+        function updateSpeedLimitSign(speedKmh) {
+          var sign = document.getElementById("speedLimitSign");
+          var cell = document.getElementById("statSpeedCell");
+          if (!sign || !cell) return;
+          var now = Date.now(), lim = 0;
+          if (nav.navigating && !isCarMode() && LK_GRAPH && LK_GRAPH.SPL) {
+            var road = nav.lkRoad;
+            if (road && road.limit > 0) { nav.spLimit = road.limit; nav.spLimitAt = now; }
+            else if (road) nav.spLimit = 0;
+            if (nav.spLimit > 0 && now - nav.spLimitAt <= 6000) lim = nav.spLimit;
+          }
+          if (!lim) {
+            nav.spLimit = 0; nav.overLimitSince = 0;
+            if (!sign.hidden) sign.hidden = true;
+            cell.classList.remove("has-limit");
+            if (statSpeedEl) statSpeedEl.classList.remove("over-limit");
+            return;
+          }
+          var txt = String(lim);
+          var numEl = document.getElementById("speedLimitNum");
+          if (numEl && numEl.textContent !== txt) numEl.textContent = txt;
+          sign.classList.toggle("three", txt.length >= 3);
+          sign.setAttribute("aria-label", "速限 " + txt + " 公里");
+          if (sign.hidden) sign.hidden = false;
+          cell.classList.add("has-limit");
+          var over = speedKmh != null && speedKmh > lim + 5;
+          if (over) { if (!nav.overLimitSince) nav.overLimitSince = now; }
+          else nav.overLimitSince = 0;
+          if (statSpeedEl) statSpeedEl.classList.toggle("over-limit",
+            !!(nav.overLimitSince && now - nav.overLimitSince >= 3000));
+        }
 
         function pointAtS(sVal) {
           var pts = nav.route.latlngs, cum = nav.route.cum;
@@ -15592,8 +15664,7 @@
           setText(statEtaEl,
             ("0" + etaDate.getHours()).slice(-2) + ":" +
             ("0" + etaDate.getMinutes()).slice(-2));
-          setText(statSpeedEl,
-            r.speedKmh != null ? Math.round(r.speedKmh) + " km/h" : "—");
+          setSpeedText(r.speedKmh);
           /* 騎乘中只在定位不準（>30 公尺）才顯示精度，少一行常駐文字 */
           var rideNow = document.body.classList.contains("ride-mode");
           var poorFix = r.accuracy && r.accuracy > 30;
@@ -15893,6 +15964,7 @@
           nav.fixV = (nav.speedKmh != null && nav.speedKmh >= 3) ? nav.speedKmh / 3.6 : 0;
           /* 區間測速平均速度追蹤＋測速照相提醒（依車速約 20／8 秒前，見 updateCameraAlert） */
           updateLkCurrentRoad(pos, nav.heading);
+          updateSpeedLimitSign(speedKmh);
           updateIntervalZone(pos, fixDist);
           updateCameraAlert(s, speedKmh, proj.dist);
           updateFuelReminder(s);
@@ -16420,8 +16492,7 @@
           var eta0 = new Date(Date.now() + remainSec0 * 1000);
           setText(statEtaEl,
             ("0" + eta0.getHours()).slice(-2) + ":" + ("0" + eta0.getMinutes()).slice(-2));
-          setText(statSpeedEl,
-            nav.speedKmh != null ? Math.round(nav.speedKmh) + " km/h" : "—");
+          setSpeedText(nav.speedKmh);
           setText(statSpeedSubEl, "定位中…");
           navStartBtn.textContent = "結束導航";
           navStartBtn.classList.add("stop");
@@ -16518,6 +16589,7 @@
           nav.danger.failCount = 0;
           if (detectBadgeEl) detectBadgeEl.hidden = true;
           nav.navigating = false;
+          updateSpeedLimitSign(null);
           nav.displayBearing = null;
           nav.glZoomTarget = null;
           if (nav.gl) {

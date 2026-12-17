@@ -1,13 +1,17 @@
-/* 導航王重機路網（LKG4）路線引擎參考實作
+/* 導航王重機路網（LKG4／LKG5）路線引擎參考實作
    - 路網資料只來自使用者手機上的個人資料包（IndexedDB），不得放進 repo；本檔只有程式
-   - LK.loadGraph(arrayBuffer)：解析已解壓的 LKG4，自建 CSR 與 1 公里格網
+   - LK.loadGraph(arrayBuffer)：解析已解壓的 LKG4／LKG5，自建 CSR 與 1 公里格網
+       LKG5＝LKG4 內容原樣（開頭改 "LKG5"），名稱區塊之後多一段
+       Uint8Array SPL（長度 K）：邊 e 的法定速限 km/h，0＝未知；
+       讀進 G.SPL，LKG4 時 G.SPL＝null。速限只供顯示，不影響路線權重
    - LK.plan(G, from, to, opts)：A* 算最快路線，回傳導引點 [{lat,lng,bearing}]
        與完整 geometry [{lat,lng}]、edges [{name,distance,duration,
        level,ramp,startIdx,endIdx,bearingIn,bearingOut}]（.51 直接導航用）
        opts.avoidMountain（預設 true）：山區管制框內路段權重 ×8（山路卡設 false）
        opts.spacing：導引點間距（公尺，預設 6000）
        谷關～德基（旗標 8）一律不走
-   - LK.roadAt(G, lat, lng, heading)：目前所在路段 {name, level, distM}
+   - LK.roadAt(G, lat, lng, heading)：目前所在路段 {name, level, distM, limit}
+       limit：速限 km/h，0＝未知（LKG4 或上下層重疊且速限不同時為 0）
        level：0 地下／1 平面／2 高架／3 第二層高架
    邊旗標 F：1 山區管制框、2 可放導引點、4 匝道、8 谷關德基（index 載入時也把本 App 禁行路名標 8）、16 單行(u→v)、bit5-6 高度層 */
 (function (root) {
@@ -48,7 +52,7 @@
   function loadGraph(buf) {
     var dv = new DataView(buf), p = 0;
     var magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
-    if (magic !== "LKG4") throw new Error("路網格式不對（需要 LKG4）");
+    if (magic !== "LKG4" && magic !== "LKG5") throw new Error("路網格式不對（需要 LKG4 或 LKG5）");
     var N = dv.getUint32(4, true), K = dv.getUint32(8, true), S = dv.getUint32(12, true), NB = dv.getUint32(16, true);
     p = 20;
     function take(Ctor, n, bytes) { var a = new Ctor(buf.slice(p, p + n * bytes)); p += n * bytes; return a; }
@@ -56,6 +60,13 @@
     var W = take(Uint16Array, K, 2), F = take(Uint8Array, K, 1), NM = take(Uint32Array, K, 4);
     var SC = take(Uint8Array, K, 1), SP = take(Int16Array, 2 * S, 2);
     var names = new TextDecoder("utf-8").decode(new Uint8Array(buf, p, NB)).split("\n");
+    p += NB;
+    /* LKG5：名稱區塊後接每條邊的速限（km/h，0＝未知） */
+    var SPL = null;
+    if (magic === "LKG5") {
+      if (buf.byteLength < p + K) throw new Error("路網速限資料不完整（LKG5）");
+      SPL = new Uint8Array(buf.slice(p, p + K)); p += K;
+    }
     var i, e;
     var XY = new Int32Array(2 * N), ax = 0, ay = 0;
     for (i = 0; i < N; i++) { ax += XYd[2 * i]; ay += XYd[2 * i + 1]; XY[2 * i] = ax; XY[2 * i + 1] = ay; }
@@ -104,7 +115,7 @@
       return { items: idx.items, from: idx.start[c], to: idx.start[c + 1] };
     }
     return { N: N, K: K, M: M, XY: XY, EU: EU, EV: EV, W: W, F: F, NM: NM, SOFF: SOFF, SP: SP,
-             names: names, OFF: OFF, TGT: TGT, ARC: ARC,
+             names: names, OFF: OFF, TGT: TGT, ARC: ARC, SPL: SPL,
              nodeCell: function (cx, cy) { return cellList(nodeIdx, cx, cy); },
              edgeCell: function (cx, cy) { return cellList(edgeIdx, cx, cy); } };
   }
@@ -156,8 +167,13 @@
     }
     if (!best) return null;
     var level = best.level;
-    for (var k in bestPer) if (+k !== best.level && bestPer[k].distM <= best.distM + 10) { level = -1; break; }
-    return { name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM };
+    var limit = G.SPL ? G.SPL[best.edge] : 0;
+    for (var k in bestPer) if (+k !== best.level && bestPer[k].distM <= best.distM + 10) {
+      level = -1;
+      /* 上下層重疊分不出在哪一層：兩層速限不同就當未知 */
+      if (G.SPL && G.SPL[bestPer[k].edge] !== limit) limit = 0;
+    }
+    return { name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM, limit: limit };
   }
   function astar(G, s, t, avoidMountain) {
     var N = G.N, g = new Float64Array(N), prevNode = new Int32Array(N), prevArc = new Int32Array(N);
