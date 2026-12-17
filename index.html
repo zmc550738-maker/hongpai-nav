@@ -751,6 +751,21 @@
         background: var(--surface-2); color: var(--muted);
         border-color: var(--line); cursor: not-allowed;
       }
+      .route-mode-lk { margin-top: 7px; }
+      .route-mode-lk button {
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 2px; width: 100%; min-height: 68px; padding: 9px 8px;
+        font-size: 15.5px; font-weight: 900; line-height: 1.28;
+        background: var(--surface); color: var(--ink);
+        border: 2px solid var(--line); border-radius: 14px; overflow-wrap: anywhere;
+      }
+      .route-mode-lk button[aria-pressed="true"] {
+        background: var(--red-solid); border-color: var(--red-solid); color: #fff;
+      }
+      .route-mode-lk button[disabled] {
+        background: var(--surface-2); color: var(--muted);
+        border-color: var(--line); cursor: not-allowed;
+      }
       .route-mode-note strong { color: var(--ink); }
       .mountain-control-note {
         margin: 10px 0 0; padding: 10px 12px; border-radius: 12px;
@@ -2016,6 +2031,9 @@
               </div>
               <div class="route-mode-mountain" id="routeModeMountainWrap" hidden>
                 <button type="button" id="routeModeMountain" aria-pressed="false"><span id="routeModeMountainLabel">⛰ 山路（中橫）</span><span class="rm-sub" id="routeModeMountainInfo">經合歡山・台8中橫</span></button>
+              </div>
+              <div class="route-mode-lk" id="routeModeLkWrap" hidden>
+                <button type="button" id="routeModeLk" aria-pressed="false"><span id="routeModeLkLabel">導航王路網</span><span class="rm-sub" id="routeModeLkInfo">導航王路網</span></button>
               </div>
             </div>
             <details class="result-detail" id="safetyDetailBox">
@@ -4263,6 +4281,9 @@
         var routeModeMountainWrap = document.getElementById("routeModeMountainWrap");
         var routeModeMountainLabelEl = document.getElementById("routeModeMountainLabel");
         var routeModeMountainInfo = document.getElementById("routeModeMountainInfo");
+        var routeModeLkBtn = document.getElementById("routeModeLk");
+        var routeModeLkWrap = document.getElementById("routeModeLkWrap");
+        var routeModeLkInfo = document.getElementById("routeModeLkInfo");
         var routeModeNote = document.getElementById("routeModeNote");
         var vehicleMotorcycleBtn = document.getElementById("vehicleMotorcycle");
         var vehicleCarBtn = document.getElementById("vehicleCar");
@@ -10670,7 +10691,12 @@
         }
         function lkCandidateRoutes(origin, dest, avoidMountain) {
           var plan = lkPlanVias(origin, dest, avoidMountain);
-          if (!plan) return Promise.resolve([]);
+          if (!plan) {
+            if (avoidMountain && LK_GRAPH && !isCarMode())
+              nav.lkDiagMain =
+                "導航王路網算不出路線（起訖點可能不在路網涵蓋範圍）";
+            return Promise.resolve([]);
+          }
           var vias = plan.vias.map(function (v) {
             return { label: "導航王路網", kind: "lk",
                      lat: v.lat, lng: v.lng, bearing: v.bearing };
@@ -10688,7 +10714,11 @@
               }).sort(function (a, b) {
                 return a.duration - b.duration;
               })[0] || routes[0];
-              if (!route) return [];
+              if (!route) {
+                if (avoidMountain)
+                  nav.lkDiagMain = "導航王導引點送 OSRM 後無路線回應";
+                return [];
+              }
               var uturnLegs = {}, uturnCount = 0;
               route.steps.forEach(function (st) {
                 if (st.modifier !== "uturn" || st.leg == null) return;
@@ -10725,8 +10755,13 @@
               route.lkUturnRounds = round;
               route.uturnPenaltySec = uturnCount * 60;
               /* 罰分只進 cmpDuration 比較，不加進顯示預估時間 */
+              if (avoidMountain) nav.lkDiagMain = "";
               return [route];
-            }).catch(function () { return []; });
+            }).catch(function () {
+              if (avoidMountain)
+                nav.lkDiagMain = "導航王導引點送 OSRM 連線失敗";
+              return [];
+            });
           }
           return attempt([origin].concat(vias).concat([dest]), 0);
         }
@@ -10772,7 +10807,7 @@
              山路卡 avoidMountain:false 進山路池。無路網回空陣列，
              行為與 .45 相同。 */
           var lkMainMode = onlyMode && onlyMode !== "mountain"
-            ? onlyMode : "best";
+            ? (onlyMode === "lk" ? "best" : onlyMode) : "best";
           return Promise.all(modes.map(function (mode) {
             /* 騎乘中重新規劃只算目前模式，其餘給空池，快很多 */
             if (onlyMode && mode !== onlyMode) return Promise.resolve([]);
@@ -10808,7 +10843,7 @@
         function vhVerifyCandidates(pools, onlyMode) {
           var c = buildCandidatesFromPools(pools, onlyMode);
           c._pools = pools;
-          var chosen = [c.best, c.express, c.shortest, c.mountain].filter(function (r, i, a) {
+          var chosen = [c.best, c.express, c.shortest, c.mountain, c.lk].filter(function (r, i, a) {
             return r && a.indexOf(r) === i;
           });
           chosen.forEach(vhPrepare);
@@ -10819,8 +10854,9 @@
              "fallback","blockedPreview","directionSummary","expressLabel",
              "bestNote","shortestNote","expressNote","bestLabel","shortestLabel",
              "expressCardLabel",
-             "mountainLabel","mountainNote","mountainApplicable"].forEach(function (k) { c[k] = cur[k]; });
-            var now = [c.best, c.express, c.shortest, c.mountain].filter(function (r, i, a) {
+             "mountainLabel","mountainNote","mountainApplicable",
+             "lk","lkNote","lkApplicable"].forEach(function (k) { c[k] = cur[k]; });
+            var now = [c.best, c.express, c.shortest, c.mountain, c.lk].filter(function (r, i, a) {
               return r && a.indexOf(r) === i;
             });
             var todo = now.filter(function (r) { return !r._vh; });
@@ -11016,7 +11052,7 @@
           {
             var candidates = {
               best: null, express: null, shortest: null,
-              mountain: null,
+              mountain: null, lk: null, lkNote: "", lkApplicable: false,
               mountainLabel: isCarMode() ? "⛰ 山路路線"
                                          : "⛰ 山路（中橫）",
               mountainNote: "", mountainApplicable: false,
@@ -11551,6 +11587,46 @@
                 }
               }
             }
+            /* 導航王卡（.48）：重機＋有 v4 路網時，主 LK 候選
+               （avoidMountain）通過完整禁行掃描就多一張卡，
+               可選取、不取代最佳預設（預設仍第一格最佳）；
+               失敗／被擋只在安全明細寫原因（lkNote）。 */
+            if (!isCarMode()) {
+              var lkRoutes = [];
+              pools.slice(0, 3).forEach(function (pool) {
+                (pool || []).forEach(function (r) {
+                  if (r.source === "lk" && r.direction === "lk")
+                    lkRoutes.push(r);
+                });
+              });
+              var lkSafeCard = lkRoutes.filter(function (r) {
+                return !r.blocked.length;
+              }).sort(function (a, b) {
+                return cmpDuration(a) - cmpDuration(b);
+              });
+              if (lkSafeCard.length) {
+                candidates.lk = lkSafeCard[0];
+                candidates.lkApplicable = true;
+                candidates.lkNote = "導航王路網候選通過禁行掃描（" +
+                  fmtDist(candidates.lk.distance) + "・約 " +
+                  fmtDuration(candidates.lk.duration) + "），" +
+                  "另放一張卡，不自動變預設。";
+              } else if (lkRoutes.length) {
+                var lkBlocked = [];
+                lkRoutes.forEach(function (r) {
+                  (r.blocked || []).forEach(function (n) {
+                    if (lkBlocked.indexOf(n) === -1) lkBlocked.push(n);
+                  });
+                });
+                candidates.lkNote =
+                  "導航王路網候選含禁行路段（" +
+                  lkBlocked.slice(0, 3).join("、") +
+                  "），已擋下，不顯示導航王卡。";
+              } else if (LK_GRAPH) {
+                candidates.lkNote = (nav.lkDiagMain ||
+                  "導航王路網候選未產生") + "，不顯示導航王卡。";
+              }
+            }
             return candidates;
           }
         }
@@ -11609,6 +11685,7 @@
             return (nav.candidates &&
                     nav.candidates.shortestLabel) || "最短路線";
           }
+          if (mode === "lk") return "導航王路網";
           if (mode === "mountain") {
             return (nav.candidates && nav.candidates.mountainLabel) ||
                    (isCarMode() ? "⛰ 山路路線" : "⛰ 山路（中橫）");
@@ -11654,15 +11731,19 @@
               cl.shortestLabel || "最短路線";
           var btns = { best: routeModeBestBtn, express: routeModeExpressBtn,
                        shortest: routeModeShortestBtn,
-                       mountain: routeModeMountainBtn };
+                       mountain: routeModeMountainBtn, lk: routeModeLkBtn };
           var infos = { best: routeModeBestInfo, express: routeModeExpressInfo,
                         shortest: routeModeShortestInfo,
-                        mountain: routeModeMountainInfo };
+                        mountain: routeModeMountainInfo, lk: routeModeLkInfo };
           /* 山路卡：重機跨山脈適用時顯示；汽車有山路候選時
              顯示（山路不進主卡、另放一張附管制提醒） */
           if (routeModeMountainWrap) {
             routeModeMountainWrap.hidden =
               !(nav.candidates && nav.candidates.mountainApplicable);
+          }
+          if (routeModeLkWrap) {
+            routeModeLkWrap.hidden =
+              !(nav.candidates && nav.candidates.lk && !isCarMode());
           }
           if (routeModeMountainLabelEl) {
             routeModeMountainLabelEl.textContent =
@@ -11673,12 +11754,12 @@
             best: "時間最短優先",
             express: "國道里程最多",
             shortest: "距離最短",
-            mountain: "經山區管制路段"
+            mountain: "經山區管制路段", lk: "導航王路網"
           } : {
             best: "時間最短優先\n順逆時針比較",
             express: "優先快速道路\n走廊鎖定",
             shortest: "距離最短\n順逆時針比較",
-            mountain: "經合歡山・台8中橫"
+            mountain: "經合歡山・台8中橫", lk: "導航王路網"
           };
           Object.keys(btns).forEach(function (mode) {
             btns[mode].setAttribute("aria-pressed",
@@ -11717,7 +11798,7 @@
               "含國道、雪隧或禁行機車高架的候選一律排除。";
             return;
           }
-          var anyRoute = c.best || c.express || c.shortest || c.mountain;
+          var anyRoute = c.best || c.express || c.shortest || c.mountain || c.lk;
           Object.keys(infos).forEach(function (mode) {
             if (c[mode]) {
               var subNote = "";
@@ -11744,6 +11825,11 @@
                   subNote = (subNote ? subNote + "・" : "") +
                     altTimeDiffNote(c.shortest, c.best, "最佳");
                 }
+              } else if (mode === "lk") {
+                subNote = "導航王路網" + (c.best
+                  ? (sameRoute(c.lk, c.best) ? "・與最佳相同"
+                     : "・" + altTimeDiffNote(c.lk, c.best, "最佳"))
+                  : "");
               } else if (mode === "mountain") {
                 subNote = isCarMode()
                   ? (routeMountainControl(c[mode]).join("、") ||
@@ -11790,6 +11876,8 @@
                   ? cl.expressNote
                   : (mode === "mountain" && cl.mountainNote)
                     ? cl.mountainNote
+                  : (mode === "lk" && cl.lkNote)
+                    ? cl.lkNote
                     : isCarMode() ? "無其他不同路線" : "含禁行路段\n已擋下";
               btns[mode].disabled = true;
             }
@@ -11897,6 +11985,14 @@
           if (sameNotes.length) {
             note += "本次<strong>" + sameNotes.join("、") +
               "結果相同</strong>（同一條路），切換不會換路線。";
+          }
+          if (c.lk) {
+            note += "另有<strong>導航王路網</strong>卡（" +
+              fmtDist(c.lk.distance) + "・約 " +
+              fmtDuration(c.lk.duration) +
+              "），通過禁行掃描，不會自動變預設，要走請自己點選。";
+          } else if (c.lkNote) {
+            note += escapeHtml(c.lkNote);
           }
           if (c.mountain) {
             note += "另有<strong>⛰ 山路（中橫）</strong>卡（經台14甲合歡山、" +
@@ -12062,7 +12158,7 @@
         }
         function serializeCandidates(c) {
           if (!c || !(c.best || c.express || c.shortest ||
-                      c.mountain)) return null;
+                      c.mountain || c.lk)) return null;
           /* 與 best 同一條路線的模式存 null，還原時指回同一物件；
              模式本身無安全路線（express 被擋下）存 "none" 區分 */
           function ser(route) {
@@ -12074,6 +12170,8 @@
             express: ser(c.express),
             shortest: ser(c.shortest),
             mountain: ser(c.mountain),
+            lk: ser(c.lk), lkNote: c.lkNote || "",
+            lkApplicable: !!c.lkApplicable,
             mountainLabel: c.mountainLabel ||
               (c.vehicleMode === "car" ? "⛰ 山路路線"
                                        : "⛰ 山路（中橫）"),
@@ -12100,7 +12198,7 @@
         }
         function deserializeCandidates(data) {
           if (!data || !(data.best || data.express || data.shortest ||
-                         data.mountain)) {
+                         data.mountain || data.lk)) {
             return null;
           }
           var best = data.best ? deserializeRoute(data.best) : null;
@@ -12114,6 +12212,9 @@
             shortest: deser(data.shortest),
             mountain: data.mountain === undefined ? null
               : deser(data.mountain),
+            lk: data.lk === undefined ? null : deser(data.lk),
+            lkNote: data.lkNote || "",
+            lkApplicable: !!data.lkApplicable,
             mountainLabel: data.mountainLabel ||
               (data.vehicleMode === "car" ? "⛰ 山路路線"
                                           : "⛰ 山路（中橫）"),
@@ -12139,7 +12240,8 @@
             blockedPreview: null
           };
           if (!(candidates.best || candidates.express ||
-                candidates.shortest || candidates.mountain)) return null;
+                candidates.shortest || candidates.mountain ||
+                candidates.lk)) return null;
           return candidates;
         }
         /* 序列化結果快取：路線物件沒換就不重算幾何疏化，
@@ -12161,7 +12263,7 @@
           var parts = serializedNavParts();
           var activeCandidate = null;
           if (nav.candidates) {
-            ["best", "express", "shortest"].forEach(function (mode) {
+            ["best", "express", "shortest", "mountain", "lk"].forEach(function (mode) {
               if (!activeCandidate && nav.route &&
                   nav.route === nav.candidates[mode]) {
                 activeCandidate = mode;
@@ -13927,6 +14029,11 @@
         if (routeModeMountainBtn) {
           routeModeMountainBtn.addEventListener("click", function () {
             setRouteMode("mountain");
+          });
+        }
+        if (routeModeLkBtn) {
+          routeModeLkBtn.addEventListener("click", function () {
+            setRouteMode("lk");
           });
         }
 
@@ -17003,7 +17110,7 @@
               /* 保險：目前模式沒有路線、但其他模式有安全路線時，
                  改用那條，不要誤報禁行；只有所有模式都沒有安全
                  路線、且 blockedNames 非空，才顯示含禁行警告。 */
-              var altModes = ["best", "shortest", "express", "mountain"];
+              var altModes = ["best", "shortest", "express", "mountain", "lk"];
               var altMode = null;
               for (var ami = 0; ami < altModes.length; ami++) {
                 if (picked[altModes[ami]]) { altMode = altModes[ami]; break; }
@@ -17339,7 +17446,7 @@
             renderPlaceMeta("origin");
             renderPlaceMeta("destination");
             nav.key = saved.key || (saved.origin + "|" + saved.destination);
-            nav.routeMode = ["best", "express", "shortest", "mountain"]
+            nav.routeMode = ["best", "express", "shortest", "mountain", "lk"]
               .indexOf(saved.routeMode) !== -1 ? saved.routeMode : "best";
             nav.corridor = saved.corridor ||
               (candidates && candidates.corridor) || "west";
