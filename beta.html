@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.67";
+      window.__APP_VERSION = "2026-12-14.68";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2427,7 +2427,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.67"></script>
+    <script src="lkroute.js?v=2026-12-14.68"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -8241,6 +8241,7 @@
           var z = nav.zone;
           nav.zone = null;
           if (!z || silent) return;
+          nav.zoneEndedAt = Date.now();
           speak(z.estimated ? "區間測速應已結束" : "區間測速結束", false, VP.CAM, "zone");
         }
         function pointSegDistM(pos, a, b) {
@@ -8354,6 +8355,30 @@
            不掃全台資料）：依車速約 20 秒前語音＋橫幅、約 8 秒前再提醒
            一次，超速橫幅變紅並語音請減速。偏離路線（離線 120 公尺以上
            或已判定偏離）時改用目前位置＋行進方向比對前方測速點。 */
+        /* .68：通過測速點語音（每支一次）。語音模式唸「已通過測速照相／
+           已通過區間測速」；提示音、語音片段模式只響通過提示音。
+           區間測速剛開始或剛結束（15 秒內）已有區間播報，不再重複。 */
+        function camPassedNotify(cam, st) {
+          if (st.passedSaid) return;
+          st.passedSaid = true;
+          var wasOver = !!st.overActive;
+          st.overActive = false;
+          if (!nav.voice || !nav.camAlert) return;
+          var nowMs = Date.now();
+          var zoneJust = cam.interval &&
+            ((nav.zone && nowMs - (nav.zone.startT || 0) < 15000) ||
+             nowMs - (nav.zoneEndedAt || 0) < 15000);
+          if (zoneJust || nav.voiceMode === "tone" ||
+              nav.voiceMode === "clip") {
+            /* 區間已播報時，只有超速通過才補一聲 */
+            if (!zoneJust || wasOver) {
+              if (!st.passedTone) { st.passedTone = true; playTone("passed"); }
+            }
+            return;
+          }
+          speak(cam.interval ? "已通過區間測速" : "已通過測速照相",
+                false, VP.CAM, "cam");
+        }
         function updateCameraAlert(s, speedKmh, projDist) {
           if (!nav.camAlert || !nav.navigating || nav.arrived ||
               nav.danger.active || !nav.route) {
@@ -8366,17 +8391,30 @@
           if (projDist > 120 || nav.offRoute) {
             var hit = cameraAheadOffRoute(nav.currentPos, nav.heading, speedKmh, showD);
             if (hit) { cam = hit.cam; dist = hit.dist; }
+            /* .68：偏離路線時，上一支已很近（60 公尺內）的測速點
+               不再在前方、且離目前位置超過 30 公尺＝已通過 */
+            var trk = nav.camOffTrack;
+            if (trk && (!hit || hit.cam.id !== trk.cam.id)) {
+              nav.camOffTrack = null;
+              if (trk.lastDist <= 60 && Date.now() - trk.at < 20000 &&
+                  haversineKm(nav.currentPos, trk.cam) * 1000 > 30) {
+                var tst = nav.camAnnounced[trk.cam.id];
+                if (tst && !tst.passedSaid) camPassedNotify(trk.cam, tst);
+              }
+            }
+            if (hit) nav.camOffTrack = { cam: hit.cam, lastDist: hit.dist,
+                                         at: Date.now() };
           } else {
+            nav.camOffTrack = null;
             var cams = camerasAlongRoute(nav.route);
             for (var i = 0; i < cams.length; i++) {
               var d = cams[i].s - s;
               if (d < -40) {
-                /* 超速狀態通過測速點：播一聲提示音，平常不出聲 */
+                /* .68：剛通過提醒過的測速點：語音「已通過測速照相」
+                   （每支一次）；很久以前經過的不補報 */
                 var pst = nav.camAnnounced[cams[i].id];
-                if (pst && pst.overActive && !pst.passedTone) {
-                  pst.passedTone = true; pst.overActive = false;
-                  if (nav.voice) playTone("passed");
-                }
+                if (pst && !pst.passedSaid && d > -400)
+                  camPassedNotify(cams[i], pst);
                 continue;
               } /* 已通過 */
               if (d > showD + 200) break; /* 只看前方一小段，省電節流 */
