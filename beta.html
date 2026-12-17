@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.59";
+      window.__APP_VERSION = "2026-12-14.60";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1956,15 +1956,16 @@
         font-size: 16px; font-weight: 900; box-shadow: 0 6px 20px rgba(0,0,0,0.45);
       }
       #updateBar[hidden] { display: none !important; }
-      body.ride-mode #updateBar { top: auto; bottom: calc(var(--ride-bottom-h) + var(--sa-bottom) + 140px); }
+      /* 14.60 畫面簡潔：騎乘中不跳新版本按鈕，結束導航後才顯示 */
+      body.ride-mode #updateBar { display: none !important; }
+      /* 14.60 畫面簡潔：「選擇路線」旁不再顯示車種標籤；出發前提醒列拿掉 */
+      #vehicleModeResult { display: none !important; }
+      #preCheck { display: none !important; }
     </style>
   </head>
   <body>
     <div id="app">
     <main>
-      <ol class="steps-bar" aria-label="使用步驟">
-        <li><b>1</b>輸入起訖</li><li><b>2</b>選路線</li><li><b>3</b>開始導航</li>
-      </ol>
 
       <section class="card" id="inputCard" aria-label="輸入路線">
         <div class="vehicle-mode" role="group" aria-label="車輛模式">
@@ -1973,7 +1974,7 @@
         </div>
         <p class="car-interval-note" id="googleRouteCount" hidden>今日 Google 路線查詢 0 次</p>
         <div class="field">
-          <label for="origin"><span class="pin from">起</span>起點 <span class="hint">打地名點選候選即可</span></label>
+          <label for="origin"><span class="pin from">起</span>起點</label>
           <div class="input-wrap">
             <input id="origin" type="text" placeholder="例：嘉義高工、台北車站、宜蘭" autocomplete="off" enterkeyhint="next"
                    role="combobox" aria-expanded="false" aria-controls="originSuggest" aria-autocomplete="list" />
@@ -1982,7 +1983,7 @@
           <div class="place-meta" id="originMeta" role="status"></div>
         </div>
         <div class="field">
-          <label for="destination"><span class="pin to">終</span>終點 <span class="hint">打地名點選候選即可</span></label>
+          <label for="destination"><span class="pin to">終</span>終點</label>
           <div class="input-wrap">
             <input id="destination" type="text" placeholder="例：實踐大學、花蓮、高雄" autocomplete="off" enterkeyhint="go"
                    role="combobox" aria-expanded="false" aria-controls="destinationSuggest" aria-autocomplete="list" />
@@ -2118,7 +2119,7 @@
                 </div>
               </div>
               <div class="bg-limit" id="bgLimit" role="note">
-                <strong>背景執行限制（iPhone 網頁程式）：</strong>無法在背景、縮小或鎖屏時持續定位與語音播報。騎乘時請保持此畫面在前景、螢幕開啟（建議插電）。開始導航後會啟用螢幕常亮（Screen Wake Lock）防止自動熄滅；若切到其他 App、縮小或鎖屏，定位與語音會暫停，但路線、目前選的路線模式與進度會保存，回到前景自動接續、不需重新規劃。若需要背景導航，請改用支援背景執行的導航 App（例如導航王），並自行確認路線不含國道；出發前記得手動開啟神盾測速照相，背景提醒測速。
+                <strong>iPhone 網頁無法背景導航：</strong>騎乘時保持此畫面在前景、螢幕開啟。
                 <span class="wake-status" id="wakeLockStatus" role="status">螢幕常亮：按開始導航後自動啟用，防止螢幕自動熄滅</span>
               </div>
             </div>
@@ -2249,7 +2250,7 @@
             <summary>使用說明</summary>
             <div class="usage-body">
               <h4>測速照相提醒</h4>
-              <p><span id="camDataSource">測速資料：警政署固定式測速，下載日期2026-12-13，1,908支。</span><br>沿線同向測速點會提前語音提醒，超速會警告。<br>區間測速資料有限，仍建議搭配神盾。<br>以現場標誌與速限為準。</p>
+              <p><span id="camDataSource">測速資料：警政署固定式測速，下載日期2026-12-13，1,908支。</span><br>沿線同向測速點會提前語音提醒，超速會警告。<br>提醒距離：國道 1 公里與 600 公尺、快速道路 400 公尺、平面 600 與 200 公尺；區間測速會顯示平均速度。偏離路線時也照常比對前方測速。<br>區間測速資料有限，仍建議搭配神盾。<br>以現場標誌與速限為準。</p>
               <section id="whyCard" aria-label="運作原理">
                 <h4>運作原理</h4>
                 <p>輸入起訖、點選候選，程式沿紅牌合法走廊規劃整段路線。<br>最佳看時間、快速優先快速道路、最短看距離，另有山路卡。<br>候選逐段掃描，含國道或禁行路段就排除。<br>A 點到 B 點一次完成，不停站、不分段。<br>偏離路線會自動重新規劃，新路線同樣掃描。</p>
@@ -2358,7 +2359,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.59"></script>
+    <script src="lkroute.js?v=2026-12-14.60"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -6533,9 +6534,6 @@
           if (had) {
             if (dir === "E") {
               g3Say("已通過木柵交流道，繼續直行往深坑。", false);
-              showOrientToast("✅ 已通過木柵交流道", 3500);
-            } else {
-              showOrientToast("✅ 已在國道3甲主線往台北", 3500);
             }
           }
         }
@@ -8026,16 +8024,11 @@
           var cams = camerasAlongRoute(route);
           var intervalCount = 0;
           cams.forEach(function (cam) { if (cam.interval) intervalCount++; });
+          /* 14.60 畫面簡潔：只顯示支數，播報距離等說明移到使用說明 */
           camSummaryEl.innerHTML =
-            "<strong>沿線測速照相共 " + cams.length + " 支</strong>" +
-            (intervalCount ? "（含區間測速 " + intervalCount + " 支，紫色標示）" : "") +
-            (nav.camAlert
-              ? (cams.length ? "，地圖已標示速限；" : "；") +
-                (isCarMode() ? "汽車模式已納入國道照相；國道區間測速資料暫缺，不會提醒；" : "") +
-                "導航中語音提醒：國道 1 公里與 600 公尺、快速道路 400 公尺、平面 600 與 200 公尺，超速變紅警告；" +
-                "區間測速會顯示平均速度。偏離路線時也照常比對前方測速。"
-              : "，但<strong>測速提醒目前關閉</strong>（按下方「測速提醒」可開啟）。") +
-            "測速資料：" + camDataSourceText() + "，區間測速資料有限，仍建議搭配神盾，並以現場標誌為準。";
+            "<strong>沿線測速 " + cams.length + " 支</strong>" +
+            (intervalCount ? "（區間 " + intervalCount + " 支）" : "") +
+            (nav.camAlert ? "" : "，<strong>測速提醒目前關閉</strong>");
           camSummaryEl.hidden = false;
         }
 
@@ -14028,6 +14021,13 @@
               (isBad === true ? " bad" : isBad === "ok" ? " ok" : "") +
               '">' + html + "</div>" : "";
         }
+        /* 14.60 畫面簡潔：騎乘中換新路線的短確認 */
+        function replanDoneHtml(route) {
+          if (isCarMode()) return "<strong>✅ 已換新路線</strong>";
+          return "<strong>✅ 已換新路線，全程無國道</strong>" +
+            (route.warn9ding > 0
+              ? "含台9丁舊蘇花路段，彎多路窄。" : "");
+        }
         function safeConfirmHtml(route) {
           if (isCarMode()) {
             var fw = freewayKmOf(route);
@@ -14081,29 +14081,15 @@
           /* 預覽時先預載起點前方路段圖磚，按開始後地圖不用等載入 */
           preloadTilesAhead();
           renderStepsList();
-          var summary = vehicleModeLabel() + "・" + routeModeLabel() +
-            "・" + fmtDist(route.distance) +
-            "・約 " + fmtDuration(route.duration);
-          if (route.viaLabel) {
-            summary += "<br>經 " + escapeHtml(route.viaLabel);
-          }
+          /* 14.60 畫面簡潔：車種・模式・距離・時間路線卡已有，
+             這裡只留 ⚠ 提醒（窄巷、山區管制）與地址近似說明 */
+          var summaryLines = [];
           if (route.narrowWarn) {
-            summary += "<br>⚠ 終點前巷道狹窄（約 " +
-              route.narrowWarn.width + " 公尺），注意迴轉空間";
-          }
-          var zones = route.planZones || [];
-          var tunnelNotes = [];
-          if (!isCarMode() && zones.indexOf("南迴段") !== -1) {
-            tunnelNotes.push("南迴改草埔森永隧道（紅牌可走）");
-          }
-          if (!isCarMode() && zones.indexOf("蘇花改段") !== -1) {
-            tunnelNotes.push("蘇花改（紅牌可走）");
-          }
-          if (tunnelNotes.length) {
-            summary += "・含" + tunnelNotes.join("、");
+            summaryLines.push("⚠ 終點前巷道狹窄（約 " +
+              route.narrowWarn.width + " 公尺），注意迴轉空間");
           }
           if (routeMountainControl(route).length) {
-            summary += "<br>⚠ " + MOUNTAIN_CONTROL_TEXT +
+            summaryLines.push("⚠ " + MOUNTAIN_CONTROL_TEXT +
               (routeHasZhonghengEast(route)
                 ? "。" + zhonghengControlNote(route) : "") +
               (nav.routeMode === "mountain" &&
@@ -14112,10 +14098,10 @@
                    return x.indexOf("14甲") !== -1 ||
                           x.indexOf("台8") !== -1;
                  }))
-                ? "。" + MOUNTAIN_SNOW_TEXT : "");
+                ? "。" + MOUNTAIN_SNOW_TEXT : ""));
           }
-          if (nav.approxNote) summary += nav.approxNote;
-          navStatusEl.innerHTML = summary;
+          if (nav.approxNote) summaryLines.push(nav.approxNote);
+          navStatusEl.innerHTML = summaryLines.join("<br>");
           if (!isCarMode() && route.blocked.length) {
             verdictBox.className = "verdict bad";
             verdictBox.innerHTML =
@@ -14130,7 +14116,13 @@
             verdictBox.innerHTML = isCarMode()
               ? '<div class="verdict-title">🚗 汽車模式（會走國道）</div>'
               : '<div class="verdict-title">✓ 已確認全程無國道</div>';
-            var confirm = safeConfirmHtml(route);
+            /* 14.60 畫面簡潔：上方標題已寫「已確認全程無國道」，
+               重機只留國3甲、台9丁的額外提醒；汽車模式維持原說明 */
+            var confirm = isCarMode() ? safeConfirmHtml(route) : "";
+            if (!isCarMode() && route.note3jia > 0) {
+              confirm += "含約 " + fmtDist(route.note3jia) +
+                " 國道3甲（台北聯絡線，紅牌可走）。";
+            }
             if (!isCarMode() && route.warn9ding > 0) {
               confirm += "提醒：本路線含約 " + fmtDist(route.warn9ding) +
                 " 的台9丁舊蘇花路段（紅牌合法可走，但彎道多、路幅較窄），其餘走台9線蘇花改。隧道速限與施工管制以公路局公告為準。";
@@ -14240,7 +14232,7 @@
           p.className = "nav-status";
           p.style.marginTop = "6px";
           p.innerHTML = state === "ok"
-            ? "✅ <strong>雙重檢查通過</strong>：路名掃描＋道路等級複查都完成（含無路名匝道），沒有國道等級路段，可以出發。"
+            ? "✅ <strong>雙重檢查通過</strong>"
             : state === "pending"
               ? "⏳ <strong>路名掃描已通過，道路等級複查進行中" + (pct != null ? "（" + pct + "%）" : "") + "</strong>：只查無路名/匝道等可疑路段，通常幾秒完成，結果會自動更新在這裡。複查抓到禁行路段會立刻警告並換路線；等它變成綠色再出發最安心。"
               : state === "partial"
@@ -15966,8 +15958,8 @@
             nav.offRoute = true;
             closeRideMenu();
             if (notStartedYet()) {
-              showNavAlert("<strong>定位離路線約 " + fmtDist(proj.dist) +
-                "（還沒出發，可能是室內 GPS 飄移）</strong>：騎上路線後會自動校正，真的偏離才會重新規劃。", false);
+              showNavAlert("還沒出發，定位離路線約 " + fmtDist(proj.dist) +
+                "（可能是 GPS 飄移）", false);
             } else if (isCarMode()) {
               /* 汽車模式維持現狀；重機偏離不跳警告、不播已偏離，
                  直接自動換新路線（.47） */
@@ -16013,7 +16005,7 @@
              不結束導航——保存狀態並自動重新定位，回到前景／空曠處
              拿到定位就自動接續同一條路線與進度，不需重新規劃。 */
           nav.posErrorShown = true;
-          showNavAlert("<strong>定位暫時中斷</strong>（切到背景／縮小、隧道或遮蔽處常見）：導航狀態已保存，正在自動重新定位，拿到位置就接續原路線，不需重新規劃。請保持此畫面在前景、螢幕開啟。", true);
+          showNavAlert("<strong>定位中斷，自動重新定位中</strong>", true);
           if (nav.navigating) {
             saveNavState();
             if (Date.now() - nav.lastWatchRestartAt >= 10000 &&
@@ -16190,7 +16182,7 @@
             followView(nav.currentPos, autoZoom(nav.speedKmh, null), false);
           }
           if (awayMs >= 3000 || nav.resumeAnnouncePending) {
-            showOrientToast("已回到前景：自動接續原路線與進度，不需重新規劃。請保持此畫面在前景、螢幕開啟");
+            showOrientToast("已接續原路線");
             var next = nextStepAt(nav.lastS);
             speak("已接續導航" +
                   (next && next.step.type !== "arrive"
@@ -16399,7 +16391,7 @@
             if (resumeState.autoRestored) {
               /* 自動還原沒有使用者手勢，iOS 可能擋語音：
                  點一下畫面就重新啟用語音與螢幕常亮 */
-              showOrientToast("已自動接續上次導航（原路線與進度，不需重新規劃）；若沒語音，點一下畫面啟用");
+              showOrientToast("已接續原路線，沒聲音請點一下畫面");
               document.addEventListener("pointerdown", function unlockOnce() {
                 document.removeEventListener("pointerdown", unlockOnce);
                 if (!nav.navigating) return;
@@ -16433,8 +16425,7 @@
           startWatch();
           preloadTilesAhead();
           if (!resuming) {
-            showOrientToast(vehicleModeLabel() + "・" + routeModeLabel() + "，約 " + fmtDuration(nav.route.duration) +
-              (nav.camAlert ? "，沿線測速 " + camerasAlongRoute(nav.route).length + " 支" : "") +
+            showOrientToast(routeModeLabel() + "・約 " + fmtDuration(nav.route.duration) +
               (nav.route.narrowWarn
                 ? "。⚠ 終點前巷道狹窄（約 " + nav.route.narrowWarn.width +
                   " 公尺），注意迴轉空間" : "") +
@@ -16443,11 +16434,9 @@
                   (routeHasZhonghengEast(nav.route)
                     ? "。" + zhonghengControlNote(nav.route) : "") +
                   (nav.routeMode === "mountain"
-                    ? "。" + MOUNTAIN_SNOW_TEXT : "") : "") +
-              "。請保持此畫面在前景、螢幕開啟" +
-              (nav.battery && nav.battery.charging ? "" : "，建議插電") +
-              "，並確認神盾已開啟",
-              routeMountainControl(nav.route).length ? 12000 : 7000);
+                    ? "。" + MOUNTAIN_SNOW_TEXT : "") : ""),
+              routeMountainControl(nav.route).length ? 12000
+                : nav.route.narrowWarn ? 6000 : 3500);
           }
           saveNavState();
           /* 道路等級複查還沒查完/只完成一部分：背景補查未完成段，
@@ -17232,17 +17221,13 @@
               nav.offSince = 0; nav.offFixes = 0;
               showNavAlert((lkSwitched
                   ? "<strong>" + lkSwitchText + "。</strong>" : "") +
-                safeConfirmHtml(route) +
-                (route.warn9ding > 0
-                  ? "提醒：新路線含約 " + fmtDist(route.warn9ding) +
-                    " 的台9丁舊蘇花路段（紅牌合法可走，彎道多、路幅較窄）。"
-                  : ""), "ok");
+                replanDoneHtml(route), "ok");
               if (nav.danger.alertClearTimer)
                 clearTimeout(nav.danger.alertClearTimer);
               nav.danger.alertClearTimer = setTimeout(function () {
                 if (nav.navigating && !nav.danger.active && !nav.offRoute)
                   showNavAlert("");
-              }, 12000);
+              }, lkSwitched ? 8000 : 5000);
               drawRoute();
               renderCamSummary(route);
               renderStepsList();
@@ -17396,11 +17381,7 @@
             nav.offRoute = false; nav.offCount = 0; nav.offAnnounced = false;
             nav.offSince = 0; nav.offFixes = 0;
             navReplanBtn.hidden = true;
-            showNavAlert(safeConfirmHtml(route) +
-              (!isCarMode() && route.warn9ding > 0
-                ? "提醒：新路線含約 " + fmtDist(route.warn9ding) +
-                  " 的台9丁舊蘇花路段（紅牌合法可走，彎道多、路幅較窄）。"
-                : ""), "ok");
+            showNavAlert(replanDoneHtml(route), "ok");
             if (nav.danger.alertClearTimer) {
               clearTimeout(nav.danger.alertClearTimer);
             }
@@ -17408,7 +17389,7 @@
               if (nav.navigating && !nav.danger.active && !nav.offRoute) {
                 showNavAlert("");
               }
-            }, 12000);
+            }, 5000);
             drawRoute();
             renderCamSummary(route);
             renderStepsList();
