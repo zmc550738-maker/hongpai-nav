@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.69";
+      window.__APP_VERSION = "2026-12-14.70";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1023,6 +1023,14 @@
       #camBanner.overspeed .cam-speed { font-size: 1.55em; }
       body.cam-overspeed #statSpeed { font-size: 1.45em; color: #ff5c73; }
       /* 14.64：速限圓牌（導航王路網 LKG5 才有速限），放在目前速度左邊 */
+      /* 14.70：失敗原因一鍵複製 */
+      .fail-copy-btn {
+        appearance: none; font: inherit; font-size: 13px; font-weight: 800;
+        cursor: pointer; margin: 6px 0 0; padding: 5px 11px;
+        border-radius: 10px; border: 1.5px solid currentColor;
+        background: rgba(255,255,255,0.14); color: inherit;
+      }
+      .fail-copy-row { margin-top: 4px; }
       .speed-limit-sign[hidden] { display: none !important; }
       .speed-limit-sign {
         width: 40px; height: 40px; border-radius: 50%;
@@ -2141,7 +2149,7 @@
             <div id="navMap" role="img" aria-label="路線地圖"></div>
             <div class="nav-stats" id="navStats" hidden>
               <div class="nav-stat"><div class="k">剩餘距離</div><div class="v" id="statRemaining">—</div><div class="v-sub" id="statRemainingSub"></div></div>
-              <div class="nav-stat"><div class="k">預計到達</div><div class="v" id="statEta">—</div><div class="v-sub"></div></div>
+              <div class="nav-stat"><div class="k">預計到達</div><div class="v" id="statEta">—</div><div class="v-sub" id="statEtaSub"></div></div>
               <div class="nav-stat" id="statSpeedCell"><div class="speed-limit-sign" id="speedLimitSign" hidden role="img" aria-label=""><span id="speedLimitNum"></span></div><div class="k">目前速度</div><div class="v" id="statSpeed">—</div><div class="v-sub" id="statSpeedSub"></div></div>
             </div>
             <div id="ridePanel">
@@ -2427,7 +2435,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.69"></script>
+    <script src="lkroute.js?v=2026-12-14.70"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -4331,6 +4339,7 @@
         var statRemainingEl = document.getElementById("statRemaining");
         var statRemainingSubEl = document.getElementById("statRemainingSub");
         var statEtaEl = document.getElementById("statEta");
+        var statEtaSubEl = document.getElementById("statEtaSub");
         var statSpeedEl = document.getElementById("statSpeed");
         var statSpeedSubEl = document.getElementById("statSpeedSub");
         var powerHintEl = document.getElementById("powerHint");
@@ -4856,10 +4865,55 @@
             s: 25.02, n: 25.13, w: 121.48, e: 121.63 },
           /* 新北環河快速道路（新北環快通行規定大型重機可走，
              範圍框取自 OSM 該路段幾何） */
+          /* 14.70：框邊改留 30 公尺緩衝，這個框原本就是路的
+             幾何端點（OSM），四邊各往外推約 40 公尺，路的兩端
+             仍在放行範圍；西界另放寬到 121.47830：導航王路網的
+             新北環河快速道路幾何最西到 121.47887（板橋側） */
           { names: ["新北環河快速道路", "新北環河快速",
                     "環河快速道路", "環河快速"],
-            s: 25.01077, n: 25.07443, w: 121.48136, e: 121.51537 }
+            s: 25.01040, n: 25.07480, w: 121.47830, e: 121.51580 }
         ];
+        /* 14.70：使用者指定開放的高架（林口高架橋、台一高架道路、
+           三重台1中山高架、南迴安朔高架橋）加上範圍框：路名吻合
+           而且位置在框內才放行，避免外縣市同名或相近路名被誤放。
+           框取自導航王路網該路名幾何範圍再往外留約 1 公里：
+           林口高架橋 25.1192～25.1233、121.2940～121.3025；
+           台一高架道路 25.0614～25.0616、121.4691～121.4865
+           （三重台1中山高架同一走廊，框涵蓋新莊～台北橋）；
+           安朔高架橋 22.2645～22.2925、120.8377～120.8703。
+           沒有座標時（只看路名的預篩）維持舊行為只看路名。 */
+        var USER_ELEVATED_OK = [
+          { names: ["林口高架橋"],
+            s: 25.105, n: 25.140, w: 121.275, e: 121.320 },
+          { names: ["台一高架道路", "中山高架道路", "台1高架"],
+            s: 25.030, n: 25.085, w: 121.400, e: 121.515 },
+          { names: ["安朔高架橋"],
+            s: 22.245, n: 22.310, w: 120.815, e: 120.890 }
+        ];
+        /* 14.70：放行框留 GPS 誤差緩衝：位置要在框內側 30 公尺
+           以上才算在框內，框邊 20～30 公尺的定位飄移不會把框外
+           的同名禁行路段誤放（禁行框 FORBIDDEN_SEGMENTS 另有
+           自己的邊界校正，不套用） */
+        var ELEV_BOX_BUFFER_M = 30;
+        function inBoxBuffered(q, a) {
+          if (!q || q.lat == null || q.lng == null) return false;
+          var dLat = ELEV_BOX_BUFFER_M / 110540;
+          var dLng = ELEV_BOX_BUFFER_M /
+            (111320 * Math.cos(q.lat * Math.PI / 180));
+          return q.lat >= a.s + dLat && q.lat <= a.n - dLat &&
+                 q.lng >= a.w + dLng && q.lng <= a.e - dLng;
+        }
+        function userElevatedOk(nameN, pos) {
+          if (!pos || pos.lat == null || pos.lng == null) return true;
+          for (var i = 0; i < USER_ELEVATED_OK.length; i++) {
+            var a = USER_ELEVATED_OK[i];
+            if (!inBoxBuffered(pos, a)) continue;
+            for (var j = 0; j < a.names.length; j++) {
+              if (nameN.indexOf(a.names[j]) !== -1) return true;
+            }
+          }
+          return false;
+        }
         /* 座標框禁行段（快速道路接國道末端段／隧道段）：依公路局
            「大型重型機車開放及禁行路段」與高公局銜接點管制說明，
            這些快速道路本線紅牌可走，只有下列末端段禁行。
@@ -4988,8 +5042,7 @@
           var nameN = normalizeRoadText(name);
           for (var i = 0; i < ALLOWED_ELEVATED.length; i++) {
             var a = ALLOWED_ELEVATED[i];
-            if (pos.lat < a.s || pos.lat > a.n ||
-                pos.lng < a.w || pos.lng > a.e) continue;
+            if (!inBoxBuffered(pos, a)) continue;
             for (var j = 0; j < a.names.length; j++) {
               if (nameN.indexOf(a.names[j]) !== -1) return a;
             }
@@ -5046,7 +5099,8 @@
              新北台1三重中山高架（中山高架道路／台1高架）、
              台9南迴改安朔高架橋
              不套用「市區高架禁行機車」規則（使用者確認紅牌可行駛） */
-          var userElevOk = /林口高架橋|台一高架道路|中山高架道路|台1高架|安朔高架橋/.test(nameStrip.text);
+          var userElevOk = /林口高架橋|台一高架道路|中山高架道路|台1高架|安朔高架橋/.test(nameStrip.text) &&
+            userElevatedOk(nameStrip.text, posOne);
           if (/高架/.test(nameStrip.text) && !refParts.length && !userElevOk &&
               !allowedElevated(name, posOne)) {
             return hit(name + "（市區高架路段，禁行機車）");
@@ -5918,9 +5972,55 @@
            不再規劃出「含禁行路段，已擋下」的路線。先只看路名
            （不帶座標）篩出可能禁行的路名，再對這些路名逐邊帶座標
            重判（台北市區快速道路白名單等依位置放行）。 */
+        /* 14.70：導航王路網只有路名、沒有路線編號，從路名推出編號
+           （台NN、快速公路線名、國道N號），讓座標框禁行段（接國道
+           末端段、谷關德基）可以用編號比對 */
+        var LK_EXPRESS_REFS = [
+          ["西部濱海快速", "61"], ["萬里瑞濱線", "62"], ["中投快速", "63"],
+          ["八里新店線", "64"], ["五股土城線", "65"], ["觀音大溪線", "66"],
+          ["南寮竹東線", "68"], ["後龍汶水線", "72"], ["快官霧峰線", "74"],
+          ["芳苑草屯線", "76"], ["台西古坑線", "78"], ["東石嘉義線", "82"],
+          ["北門玉井線", "84"], ["台南關廟線", "86"], ["高雄潮州線", "88"]
+        ];
+        function lkRefsOfName(nm) {
+          var n = normalizeRoadText(nm), out = [];
+          var r = lkRefOfName(n);
+          if (r) out.push(r);
+          for (var i = 0; i < LK_EXPRESS_REFS.length; i++) {
+            if (n.indexOf(LK_EXPRESS_REFS[i][0]) !== -1 &&
+                out.indexOf(LK_EXPRESS_REFS[i][1]) === -1)
+              out.push(LK_EXPRESS_REFS[i][1]);
+          }
+          var m = n.match(/^國道?(1甲|10|[1-8])號?/);
+          if (m && out.indexOf(m[1]) === -1) out.push(m[1]);
+          return out;
+        }
+        /* 這個路名（或推出的編號）可能命中座標框禁行段嗎？ */
+        function lkPosBanCandidate(nm, refs) {
+          var n = normalizeRoadText(nm);
+          for (var i = 0; i < FORBIDDEN_SEGMENTS.length; i++) {
+            var seg = FORBIDDEN_SEGMENTS[i];
+            if (seg.refs.some(function (r) { return refs.indexOf(r) !== -1; }) ||
+                seg.names.some(function (x) { return n.indexOf(x) !== -1; }))
+              return true;
+          }
+          return refs.indexOf("8") !== -1 || n.indexOf("臨37") !== -1 ||
+            n.indexOf("中橫便道") !== -1;
+        }
+        function lkEdgeLatLngs(G, e) {
+          var pts = LK.edgeShape ? LK.edgeShape(G, e)
+            : [[G.XY[2 * G.EU[e]], G.XY[2 * G.EU[e] + 1]],
+               [G.XY[2 * G.EV[e]], G.XY[2 * G.EV[e] + 1]]];
+          return pts.map(function (p) {
+            var ll = LK.tm2Inv(p[0], p[1]);
+            return { lat: ll.lat, lng: ll.lng };
+          });
+        }
         function lkMarkForbiddenEdges(G) {
           if (!G || !G.F || !G.NM || !G.names) return 0;
           var nameBad = new Array(G.names.length), marked = 0;
+          var posCand = new Array(G.names.length);
+          lkMarkForbiddenEdges.extra = 0;
           for (var e = 0; e < G.K; e++) {
             if (G.F[e] & 8) continue;
             var ni = G.NM[e], nm = G.names[ni];
@@ -5930,7 +6030,24 @@
               try { c0 = classifyForbiddenRoad(nm, "", "", "", "", null); } catch (err) {}
               nameBad[ni] = !!(c0 && c0.blocked);
             }
-            if (!nameBad[ni]) continue;
+            if (!nameBad[ni]) {
+              /* 14.70：路名本身不禁行、但在座標框禁行段內（例：
+                 環東大道接南港連絡道段、台74 大里二～霧峰段）：
+                 用推出的編號＋整條邊的幾何點逐點比對 */
+              if (posCand[ni] === undefined) {
+                var refs0 = lkRefsOfName(nm);
+                posCand[ni] = lkPosBanCandidate(nm, refs0) ? refs0 : null;
+              }
+              if (posCand[ni]) {
+                var lls = lkEdgeLatLngs(G, e), ph = null;
+                try {
+                  ph = forbiddenSegmentHit(nm, posCand[ni], lls) ||
+                    guguanDejiHit(nm, posCand[ni].join(";"), lls);
+                } catch (err3) {}
+                if (ph) { G.F[e] |= 8; marked++; lkMarkForbiddenEdges.extra++; }
+              }
+              continue;
+            }
             var u = G.EU[e], ll = LK.tm2Inv(G.XY[2 * u], G.XY[2 * u + 1]), c1 = null;
             try { c1 = classifyForbiddenRoad(nm, "", "", "", "", { lat: ll.lat, lng: ll.lng }); } catch (err2) {}
             if (c1 && c1.blocked) { G.F[e] |= 8; marked++; }
@@ -8378,6 +8495,41 @@
           }
           speak(cam.interval ? "已通過區間測速" : "已通過測速照相",
                 false, VP.CAM, "cam");
+        }
+        /* 14.70：騎乘畫面「下一支測速」常駐小字（預計到達下方）：
+           沿線清單找前方下一支（20 公里內），偏離路線時用目前
+           位置＋行進方向找前方 1.5 公里內；測速提醒關閉或前方
+           沒有就不顯示 */
+        function nextCamShortDist(m) {
+          if (m < 950) return Math.max(10, Math.round(m / 10) * 10) + "m";
+          return (m / 1000).toFixed(m < 10000 ? 1 : 0) + "km";
+        }
+        function updateNextCamReadout(s, speedKmh, projDist) {
+          var text = "";
+          if (nav.camAlert && nav.navigating && !nav.arrived && nav.route) {
+            var cam = null, dist = null;
+            if (projDist > 120 || nav.offRoute) {
+              var hit = cameraAheadOffRoute(nav.currentPos, nav.heading,
+                                            speedKmh, 1500);
+              if (hit) { cam = hit.cam; dist = hit.dist; }
+            } else {
+              var cams = camerasAlongRoute(nav.route);
+              for (var i = 0; i < cams.length; i++) {
+                var d = cams[i].s - s;
+                if (d < -40) continue;
+                if (d > 20000) break;
+                cam = cams[i]; dist = Math.max(0, d);
+                break;
+              }
+            }
+            if (cam) {
+              text = (cam.interval ? "區間 " : "測速 ") +
+                nextCamShortDist(dist) + "・" + cam.limit;
+            }
+          }
+          if (statEtaSubEl && statEtaSubEl.textContent !== text) {
+            statEtaSubEl.textContent = text;
+          }
         }
         function updateCameraAlert(s, speedKmh, projDist) {
           if (!nav.camAlert || !nav.navigating || nav.arrived ||
@@ -14217,6 +14369,94 @@
             return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
           });
         }
+        /* 14.70：失敗原因一鍵複製（純文字：版本、車種、路線卡、
+           原因、各階段結果、起訖約略位置；不含 Google 金鑰與
+           個人資料包內容） */
+        var lastFailInfo = null;
+        function failRough(p) {
+          return p && p.lat != null && p.lng != null
+            ? Number(p.lat).toFixed(2) + "," + Number(p.lng).toFixed(2) : "—";
+        }
+        function failPlainText(html) {
+          return String(html || "").replace(/<[^>]*>/g, "")
+            .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+            .replace(/\s+/g, " ").trim();
+        }
+        function recordFail(where, reason, stages) {
+          var vl = "", cl = "";
+          try { vl = vehicleModeLabel(); } catch (e1) {}
+          try { cl = routeModeLabel(); } catch (e2) {}
+          lastFailInfo = {
+            at: new Date(), where: where,
+            reason: failPlainText(reason), stages: stages || null,
+            vehicle: vl, card: cl,
+            from: nav.navigating ? nav.currentPos
+              : (selectedPlaces && selectedPlaces.origin),
+            to: nav.destCoord || (selectedPlaces && selectedPlaces.destination),
+            online: navigator.onLine !== false,
+            lk: typeof LK_GRAPH !== "undefined" && LK_GRAPH
+              ? (LK_GRAPH.SPL ? "已載入（含速限）" : "已載入") : "未載入"
+          };
+        }
+        function failDiagText() {
+          var f = lastFailInfo;
+          if (!f) return "";
+          var d = f.at, p2 = function (n) { return ("0" + n).slice(-2); };
+          var lines = [
+            "紅牌重機導航 失敗原因",
+            "版本 " + (window.__APP_VERSION || ""),
+            "時間 " + d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" +
+              p2(d.getDate()) + " " + p2(d.getHours()) + ":" +
+              p2(d.getMinutes()) + ":" + p2(d.getSeconds()),
+            "情況 " + f.where,
+            "車種 " + (f.vehicle || "—") + "・路線卡 " + (f.card || "—"),
+            "原因 " + (f.reason || "—")
+          ];
+          if (f.stages && f.stages.length) lines.push("各階段 " + f.stages.join("／"));
+          lines.push((nav.navigating ? "目前位置約 " : "起點約 ") + failRough(f.from));
+          lines.push("終點約 " + failRough(f.to));
+          lines.push("網路 " + (f.online ? "連線中" : "離線") +
+                     "・導航王路網 " + f.lk);
+          return lines.join("\n");
+        }
+        function failCopyBtnHtml() {
+          return ' <button type="button" class="fail-copy-btn" data-fail-copy="1">複製失敗原因</button>';
+        }
+        function copyPlainText(text) {
+          function fallback() {
+            var ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed"; ta.style.top = "0";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            try { ta.setSelectionRange(0, text.length); } catch (e0) {}
+            var ok = false;
+            try { ok = document.execCommand("copy"); } catch (e1) {}
+            ta.remove();
+            return ok ? Promise.resolve() : Promise.reject(new Error("copy"));
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            return navigator.clipboard.writeText(text).catch(fallback);
+          }
+          return fallback();
+        }
+        document.addEventListener("click", function (ev) {
+          var btn = ev.target && ev.target.closest &&
+            ev.target.closest("[data-fail-copy]");
+          if (!btn) return;
+          var text = failDiagText();
+          if (!text) return;
+          copyPlainText(text).then(function () {
+            btn.textContent = "已複製";
+            setTimeout(function () { btn.textContent = "複製失敗原因"; }, 2000);
+          }).catch(function () {
+            try { window.prompt("請長按全選後複製", text); } catch (e) {}
+          });
+        });
         function showNavAlert(html, isBad) {
           /* isBad: true＝紅色警告、"ok"＝綠色安全確認、其餘＝黃色提醒 */
           navAlertArea.innerHTML = html
@@ -14645,9 +14885,13 @@
             navStatusEl.textContent = isCarMode()
               ? "規劃失敗：路線服務暫時沒有回應（已自動重試並切換備援服務仍失敗，多半是網路不穩或服務忙碌）。請確認網路後按下方「重新規劃整段路線」再試一次。"
               : "規劃失敗：路線服務暫時沒有回應（已自動重試並切換備援服務仍失敗，多半是網路不穩或服務忙碌）。為了不把你帶上國道，程式不會給未經掃描的路線。請確認網路後按下方「重新規劃整段路線」再試一次。";
+            recordFail("出發前規劃失敗",
+              (err && err.message ? err.message : "路線服務沒有回應") +
+              "（" + navStatusEl.textContent.slice(0, 40) + "…）");
             verdictBox.className = "verdict bad";
             verdictBox.innerHTML =
-              '<div class="verdict-title">✕ 路線規劃失敗，未提供路線</div>';
+              '<div class="verdict-title">✕ 路線規劃失敗，未提供路線</div>' +
+              '<div class="fail-copy-row">' + failCopyBtnHtml() + '</div>';
             navStartBtn.disabled = true;
             navStartBtn.textContent = "開始全螢幕導航";
             navRetryBtn.hidden = false;
@@ -16109,6 +16353,7 @@
           updateSpeedLimitSign(speedKmh);
           updateIntervalZone(pos, fixDist);
           updateCameraAlert(s, speedKmh, proj.dist);
+          updateNextCamReadout(s, speedKmh, proj.dist);
           updateFuelReminder(s);
           updateLkAuxWarnings(pos, nav.heading, s);
           var remaining = Math.max(0, nav.route.distance - s);
@@ -16734,6 +16979,7 @@
           if (detectBadgeEl) detectBadgeEl.hidden = true;
           nav.navigating = false;
           updateSpeedLimitSign(null);
+          if (statEtaSubEl) statEtaSubEl.textContent = "";
           nav.displayBearing = null;
           nav.glZoomTarget = null;
           if (nav.gl) {
@@ -17568,18 +17814,29 @@
               nav.offSince = Date.now();
               nav.offFixes = 0;
               nav.lastAutoReplanAt = Date.now();
-              showNavAlert("暫時找不到合法新路線，請照原路線騎", false);
+              recordFail("騎乘中重新規劃失敗",
+                "四種重新規劃都沒有合法新路線", stageLog);
+              showNavAlert("暫時找不到合法新路線，請照原路線騎" +
+                failCopyBtnHtml(), false);
               speak("暫時找不到合法新路線，請照原路線騎", true,
                     VP.TURN, "turn");
               rideEvent("replan", "四種重規劃都失敗，保留原路線", true);
             }
+            var stageLog = [];
             (function runStage(i) {
               if (i >= stages.length) { allFailed(); return; }
               stages[i][1]().then(function (route) {
                 if (route && nav.navigating) applyNewRoute(route, stages[i][0]);
                 else if (route) { nav.replanBusy = false; }
-                else runStage(i + 1);
-              }).catch(function () { runStage(i + 1); });
+                else {
+                  stageLog.push(stages[i][0] + "：無結果");
+                  runStage(i + 1);
+                }
+              }).catch(function (err) {
+                stageLog.push(stages[i][0] + "：錯誤 " +
+                  String(err && err.message ? err.message : err).slice(0, 60));
+                runStage(i + 1);
+              });
             })(0);
             return;
           }
@@ -17614,7 +17871,8 @@
             nav.offRoute = true;
             nav.offSince = Date.now();
             nav.offFixes = 0;
-            showNavAlert(alertHtml, true);
+            recordFail("騎乘中重新規劃失敗", alertHtml);
+            showNavAlert(alertHtml + failCopyBtnHtml(), true);
             var atStart = scanBlockedNames && scanBlockedNames.length
               ? replanBlockedAtStart() : null;
             if (atStart &&
