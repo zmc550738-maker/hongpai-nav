@@ -9368,8 +9368,13 @@
            shortest 距離為主，品質罰分換算公尺（每秒罰分＝8 公尺）：
                     省道錨點候選常在錨點迴轉十幾次，距離只短一點
                     卻很難騎，罰分讓它輸給乾淨的稍長路線。 */
+        /* 比較用時間：含迴轉罰分（每個 60 秒），只影響挑選與
+           時間差，不改卡片顯示的預估時間 route.duration */
+        function cmpDuration(r) {
+          return (r.duration || 0) + (r.uturnPenaltySec || 0);
+        }
         function expressScore(r) {
-          return r.duration + (r.qualitySec || 0) - expressKm(r) * 30;
+          return cmpDuration(r) + (r.qualitySec || 0) - expressKm(r) * 30;
         }
         function pickModeCandidate(mode, pool) {
           var safe = pool.filter(function (r) { return !r.blocked.length; });
@@ -9380,36 +9385,36 @@
             return safe.slice().sort(function (a, b) {
               var d = freewayKmOf(b) - freewayKmOf(a);
               if (Math.abs(d) > 1) return d;
-              return a.duration - b.duration || a.distance - b.distance;
+              return cmpDuration(a) - cmpDuration(b) || a.distance - b.distance;
             })[0];
           }
           if (mode === "express") {
             var minDur = Math.min.apply(null, safe.map(function (r) {
-              return r.duration;
+              return cmpDuration(r);
             }));
             var eligible = safe.filter(function (r) {
-              return r.duration <= minDur * 1.35 + 1800;
+              return cmpDuration(r) <= minDur * 1.35 + 1800;
             });
             return eligible.slice().sort(function (a, b) {
               return expressScore(a) - expressScore(b) ||
-                     a.duration - b.duration;
+                     cmpDuration(a) - cmpDuration(b);
             })[0];
           }
           if (mode === "best") {
             function score(r) {
-              return r.duration + 0.015 * r.distance +
+              return cmpDuration(r) + 0.015 * r.distance +
                      (r.qualitySec || 0);
             }
             /* 保證接近最快：只在比最快慢 5 分鐘/3% 內的候選中評分，
                明顯更快的其他模式路線不會被距離/品質權重埋掉。 */
             var minDurB = Math.min.apply(null, safe.map(function (r) {
-              return r.duration;
+              return cmpDuration(r);
             }));
             var nearFast = safe.filter(function (r) {
-              return r.duration <= minDurB + Math.max(300, minDurB * 0.03);
+              return cmpDuration(r) <= minDurB + Math.max(300, minDurB * 0.03);
             });
             return nearFast.slice().sort(function (a, b) {
-              return score(a) - score(b) || a.duration - b.duration;
+              return score(a) - score(b) || cmpDuration(a) - cmpDuration(b);
             })[0];
           }
           /* 最短路線＝距離真正最短，不加品質罰分（舊版罰分換算公尺，
@@ -9419,7 +9424,7 @@
             if (Math.abs(a.distance - b.distance) > 1000)
               return a.distance - b.distance;
             return (a.qualitySec || 0) - (b.qualitySec || 0) ||
-                   a.distance - b.distance || a.duration - b.duration;
+                   a.distance - b.distance || cmpDuration(a) - cmpDuration(b);
           })[0];
         }
 
@@ -10686,7 +10691,7 @@
               route.lkKm = plan.lkKm; route.lkMin = plan.lkMin;
               route.lkUturnRounds = round;
               route.uturnPenaltySec = uturnCount * 60;
-              if (uturnCount) route.duration += uturnCount * 60;
+              /* 罰分只進 cmpDuration 比較，不加進顯示預估時間 */
               return [route];
             }).catch(function () { return []; });
           }
@@ -10851,7 +10856,7 @@
         function altTimeDiffNote(alt, ref, refName) {
           if (!alt || !ref) return "";
           refName = refName || "最短";
-          var diffMin = Math.round((alt.duration - ref.duration) / 60);
+          var diffMin = Math.round((cmpDuration(alt) - cmpDuration(ref)) / 60);
           if (diffMin === 0) return "與" + refName + "時間相同";
           var absMin = Math.abs(diffMin);
           var span = absMin < 60 ? absMin + " 分"
@@ -11049,10 +11054,10 @@
                 var minDist = Math.min.apply(null, carMain.map(
                   function (r) { return r.distance; }));
                 var minDur = Math.min.apply(null, carMain.map(
-                  function (r) { return r.duration; }));
+                  function (r) { return cmpDuration(r); }));
                 var saneMain = carMain.filter(function (r) {
                   return r.distance <= minDist * 1.6 + 20000 &&
-                         r.duration <= minDur * 1.6 + 1800;
+                         cmpDuration(r) <= minDur * 1.6 + 1800;
                 });
                 if (saneMain.length) carMain = saneMain;
               } else if (candidates._carGuo3Pool.some(
@@ -11086,7 +11091,7 @@
             if (onlyMode && onlyMode !== "mountain" && !isCarMode()) {
               var lkSafe = safeAll.filter(function (r) {
                 return r.source === "lk";
-              }).sort(function (a, b) { return a.duration - b.duration; });
+              }).sort(function (a, b) { return cmpDuration(a) - cmpDuration(b); });
               if (lkSafe.length) candidates[onlyMode] = lkSafe[0];
             }
             var ownBest = candidates.best, ownShortest = candidates.shortest;
@@ -11110,7 +11115,7 @@
             ["ccw", "cw"].forEach(function (dir) {
               var inDir = safeAll.filter(function (r) {
                 return r.direction === dir;
-              }).sort(function (a, b) { return a.duration - b.duration; });
+              }).sort(function (a, b) { return cmpDuration(a) - cmpDuration(b); });
               if (inDir.length) {
                 candidates.directionSummary.push({
                   direction: dir,
@@ -11167,7 +11172,7 @@
               var b0 = candidates.best;
               var sane = safeAll.filter(function (r) {
                 return r.distance <= b0.distance * 1.3 + 3000 &&
-                       r.duration <= b0.duration * 1.3 + 900;
+                       cmpDuration(r) <= cmpDuration(b0) * 1.3 + 900;
               });
               var distinctFrom = function (list) {
                 return function (r) {
@@ -11194,8 +11199,8 @@
                   expressSameNote = "與最佳相同";
                 } else if (Math.abs(candidates.express.distance -
                              b0.distance) <= 500 &&
-                           Math.abs(candidates.express.duration -
-                                    b0.duration) <= 60 &&
+                           Math.abs(cmpDuration(candidates.express) -
+                                    cmpDuration(b0)) <= 60 &&
                            routeOverlapRatio(candidates.express,
                                              b0) >= 0.9) {
                   /* 顯示上幾乎相同（嘉義→台北快速 279.3／
@@ -11216,7 +11221,7 @@
                 candidates.bestNote = "最佳即最短";
                 var altPool = safeAll.filter(function (r) {
                   return r.distance <= b0.distance * 1.15 &&
-                         r.duration <= b0.duration * 1.2 &&
+                         cmpDuration(r) <= cmpDuration(b0) * 1.2 &&
                          routeOverlapRatio(r, trueShortest) < 0.7;
                 }).filter(distinctFrom(
                     [trueShortest, candidates.express]));
@@ -11233,7 +11238,7 @@
                   var corridorPool = safeAll.filter(function (r) {
                     var m = mainRefOf(r);
                     return r.distance <= b0.distance * 1.30 &&
-                           r.duration <= b0.duration * 1.70 &&
+                           cmpDuration(r) <= cmpDuration(b0) * 1.70 &&
                            m.km >= 40 &&
                            m.ref !== shortMain.ref &&
                            m.ref !== expressMain.ref &&
@@ -11355,7 +11360,7 @@
                   var fw = freewayKmOf(r);
                   return g3 >= 25 && fw > 0 &&
                     r.distance <= bBest.distance * 1.35 + 10000 &&
-                    r.duration <= bBest.duration * 1.5 + 1800 &&
+                    cmpDuration(r) <= cmpDuration(bBest) * 1.5 + 1800 &&
                     g3 / fw >= 0.60;
                 });
                 var guo3Strong = guo3Qual.filter(function (r) {
@@ -11369,11 +11374,11 @@
                    選到明顯繞路的候選 */
                 guo3Qual.sort(function (a, b) {
                   function gScore(r) {
-                    return r.duration + (r.qualitySec || 0) -
+                    return cmpDuration(r) + (r.qualitySec || 0) -
                            freewayKmByNumber(r, 3) * 25;
                   }
                   return gScore(a) - gScore(b) ||
-                         a.duration - b.duration;
+                         cmpDuration(a) - cmpDuration(b);
                 });
                 if (guo3Qual.length) {
                   var guo3Pick = guo3Qual[0];
@@ -11463,7 +11468,7 @@
                 var shorter = trueShortest &&
                   mPick.distance <= trueShortest.distance * 0.95;
                 var faster = candidates.best &&
-                  mPick.duration <= candidates.best.duration * 0.95;
+                  cmpDuration(mPick) <= cmpDuration(candidates.best) * 0.95;
                 var noOriginal = !candidates.best &&
                   !candidates.express && !candidates.shortest;
                 if (!shorter && !faster && !noOriginal) mPick = null;
