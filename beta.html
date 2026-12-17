@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.66";
+      window.__APP_VERSION = "2026-12-14.67";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -963,6 +963,7 @@
       /* 14.65：重機圖示，白色細光暈＋陰影，淺色、深色地圖都看得清楚 */
       .pos-marker.bike,
       :root[data-theme="night"] .pos-marker.bike {
+        width: 50px; height: 50px;
         background: transparent; border: 0; border-radius: 0; box-shadow: none;
       }
       .pos-marker.bike .pos-bike {
@@ -2426,7 +2427,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.66"></script>
+    <script src="lkroute.js?v=2026-12-14.67"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -6384,9 +6385,9 @@
               nav.fuelWaypoint = stn;
               setFuelListOpen(false);
               closeRideMenu();
-              showNavAlert("已加入途經點：" + escapeHtml(stn.name || "加油站") +
+              showNavAlert("已加入加油站：" + escapeHtml(stn.name || "加油站") +
                 "，重新規劃中…", false);
-              autoReplan(true);
+              fuelReplanWhenFree(stn);
             });
           });
         }
@@ -9439,7 +9440,9 @@
                 badIdx[b.viaIndex] = true;
               });
             });
-            var idxs = Object.keys(badIdx).map(Number);
+            var idxs = Object.keys(badIdx).map(Number).filter(function (i) {
+              return !(set.points[i] && set.points[i].kind === "fuel");
+            });
             if (!idxs.length || depth >= 2 ||
                 set.points.length - idxs.length < 2) {
               return { routes: routes, points: set.points };
@@ -10672,6 +10675,43 @@
               return c;
             });
         }
+        function fetchCarFuelCandidates(origin, dest, vias, onlyMode) {
+          vias = vias.slice(0, 10);
+          var points = [origin].concat(vias).concat([dest]);
+          var set = {
+            plan: { direction: "car-direct", directionLabel: "汽車直達",
+                    viaLabel: "經加油站", zones: [], nodes: points },
+            points: points, viaLabel: "經加油站"
+          };
+          function finish(routes, google) {
+            if (!routes || !routes.length)
+              return Promise.reject(new Error("加油站路線規劃失敗"));
+            var c = buildCandidatesFromPools([routes, [], [], []], onlyMode);
+            c.vhState = "car";
+            c._vhDone = true;
+            c.googleTraffic = !!google;
+            c.googleFallback = !google;
+            return c;
+          }
+          function osrm() {
+            return fetchSetsPool([set]).then(function (routes) {
+              routes.forEach(function (r) { r.source = "osrm"; });
+              return finish(routes, false);
+            });
+          }
+          if (!gmaps.key ||
+              Date.now() - googleLastReplanAt < GOOGLE_REPLAN_MIN_MS) {
+            return osrm();
+          }
+          var countBefore = googleRouteCountToday();
+          return fetchGoogleRoutes("car-direct", origin, dest, vias, false)
+            .then(function (routes) {
+              if (googleRouteCountToday() > countBefore)
+                googleLastReplanAt = Date.now();
+              routes = tagCarRoutes(routes || [], set);
+              return routes.length ? finish(routes, true) : osrm();
+            }, osrm);
+        }
         function fetchCarCandidates(origin, dest, onlyMode, forceGuo3) {
           /* 無金鑰：直接 OSRM，卡片註明路況無法取得 */
           if (!gmaps.key) {
@@ -10774,13 +10814,21 @@
            這裡產生的路線（source "lk"），不放其他引擎的路線。 */
         function lkPlanDirect(origin, dest, avoidMountain) {
           if (!LK_GRAPH || !window.LK || isCarMode()) return null;
-          if (avoidMountain && nav.fuelWaypoint && nav.navigating &&
+          if (nav.fuelWaypoint && nav.navigating &&
               haversineKm(dest, nav.fuelWaypoint) > 0.01) {
             var fw = nav.fuelWaypoint;
-            var p1 = lkPlanDirect(origin, fw, true);
             var savedFw = nav.fuelWaypoint;
             nav.fuelWaypoint = null;
-            var p2 = lkPlanDirect(fw, dest, true);
+            /* 加油站就在目前位置旁（100 公尺內）：直接從這裡算到終點 */
+            if (haversineKm(origin, fw) < 0.1) {
+              var pd = lkPlanDirect(origin, dest, avoidMountain);
+              nav.fuelWaypoint = savedFw;
+              if (pd) pd.fuelWaypoint = { lat: fw.lat, lng: fw.lng,
+                                          name: fw.name || "" };
+              return pd;
+            }
+            var p1 = lkPlanDirect(origin, fw, avoidMountain);
+            var p2 = lkPlanDirect(fw, dest, avoidMountain);
             nav.fuelWaypoint = savedFw;
             if (p1 && p2 && p1.geometry && p2.geometry) {
               var off = p1.geometry.length - 1;
@@ -10799,7 +10847,8 @@
                        lkMin: p1.lkMin + p2.lkMin,
                        snapFromM: p1.snapFromM, snapToM: p2.snapToM,
                        snapFrom: p1.snapFrom, snapTo: p2.snapTo,
-                       fuelWaypoint: { lat: fw.lat, lng: fw.lng } };
+                       fuelWaypoint: { lat: fw.lat, lng: fw.lng,
+                                       name: fw.name || "" } };
             }
             return null;
           }
@@ -10953,7 +11002,8 @@
             planZones: avoidMountain ? [] : ["山路段"],
             planNodes: [origin, dest],
             viaPoints: plan.fuelWaypoint
-              ? [{ label: "加油站", lat: plan.fuelWaypoint.lat,
+              ? [{ label: plan.fuelWaypoint.name || "加油站",
+                   lat: plan.fuelWaypoint.lat,
                    lng: plan.fuelWaypoint.lng, kind: "fuel" }] : [],
             lkKm: plan.lkKm, lkMin: plan.lkMin,
             lkSnapFromM: plan.snapFromM, lkSnapToM: plan.snapToM,
@@ -11008,6 +11058,13 @@
             var forceGuo3 = onlyMode === "shortest" &&
               nav.candidates &&
               nav.candidates.shortestLabel === "國3優先";
+            /* .67：騎乘中加入加油站：經加油站（＋原路線剩下的
+               走廊點）規劃，舊版只拿起訖，加油站被丟掉 */
+            if (directPts.slice(1, -1).some(function (p) {
+                  return p.kind === "fuel"; })) {
+              return fetchCarFuelCandidates(carOrigin, carDest,
+                directPts.slice(1, -1), onlyMode);
+            }
             /* .25：汽車改用 Google 路況路線（無金鑰／失敗／
                重新規劃間隔未滿 60 秒時自動退回 OSRM，
                見 fetchCarCandidates）；重機不進此分支 */
@@ -12857,7 +12914,7 @@
         /* 14.65：目前位置改成俯視的重機圖示（原創通用跑車造型，車頭朝行進方向），
            外層 .pos-marker 照舊負責旋轉與定位 */
         var POS_MARKER_HTML = '<div class="pos-marker bike">' +
-          '<svg class="pos-bike" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 46" width="27" height="44" aria-hidden="true"><rect x="11.6" y="0.8" width="4.8" height="10" rx="2.4" fill="#1b1f24" stroke="#0b1118" stroke-width="1"/><rect x="11.2" y="34.4" width="5.6" height="11" rx="2.8" fill="#1b1f24" stroke="#0b1118" stroke-width="1"/><path d="M5.2 14.4H22.8" stroke="#0b1118" stroke-width="2.4" stroke-linecap="round"/><ellipse cx="5.6" cy="12.4" rx="1.9" ry="1.1" fill="#0b1118"/><ellipse cx="22.4" cy="12.4" rx="1.9" ry="1.1" fill="#0b1118"/><path d="M14 4.4C16.8 5.4 19.2 8.4 20 12.4L20.5 17C20.5 19 19 20.6 18.6 23L18.2 31C18 34.5 16.4 38.4 14 39.4C11.6 38.4 10 34.5 9.8 31L9.4 23C9 20.6 7.5 19 7.5 17L8 12.4C8.8 8.4 11.2 5.4 14 4.4Z" fill="#1a73e8" stroke="#0b1118" stroke-width="1.2" stroke-linejoin="round"/><path d="M14 6.4C15.8 7.2 17.2 9.1 17.6 11.5H10.4C10.8 9.1 12.2 7.2 14 6.4Z" fill="#d6e8ff"/><path d="M11.6 28H16.4L16 33.2C15.7 35 14.9 36.1 14 36.3C13.1 36.1 12.3 35 12 33.2Z" fill="#20262e"/><rect x="12.5" y="37.3" width="3" height="1.3" rx="0.6" fill="#ff4d5e"/><path d="M10.6 22.6L7.4 15.6M17.4 22.6L20.6 15.6" stroke="#2b3440" stroke-width="2.3" stroke-linecap="round"/><ellipse cx="14" cy="25.6" rx="4.1" ry="4.4" fill="#2b3440" stroke="#0b1118" stroke-width="0.8"/><circle cx="14" cy="20.4" r="3.5" fill="#39444f" stroke="#fff" stroke-width="1"/><path d="M11.8 19.2C12.6 18 15.4 18 16.2 19.2" stroke="#9fd0ff" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg>' +
+          '<svg class="pos-bike" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 46" width="39" height="64" aria-hidden="true"><rect x="11.6" y="0.8" width="4.8" height="10" rx="2.4" fill="#1b1f24" stroke="#0b1118" stroke-width="1"/><rect x="11.2" y="34.4" width="5.6" height="11" rx="2.8" fill="#1b1f24" stroke="#0b1118" stroke-width="1"/><path d="M5.2 14.4H22.8" stroke="#0b1118" stroke-width="2.4" stroke-linecap="round"/><ellipse cx="5.6" cy="12.4" rx="1.9" ry="1.1" fill="#0b1118"/><ellipse cx="22.4" cy="12.4" rx="1.9" ry="1.1" fill="#0b1118"/><path d="M14 4.4C16.8 5.4 19.2 8.4 20 12.4L20.5 17C20.5 19 19 20.6 18.6 23L18.2 31C18 34.5 16.4 38.4 14 39.4C11.6 38.4 10 34.5 9.8 31L9.4 23C9 20.6 7.5 19 7.5 17L8 12.4C8.8 8.4 11.2 5.4 14 4.4Z" fill="#e3242b" stroke="#0b1118" stroke-width="1.2" stroke-linejoin="round"/><path d="M14 6.4C15.8 7.2 17.2 9.1 17.6 11.5H10.4C10.8 9.1 12.2 7.2 14 6.4Z" fill="#e6ecf2"/><path d="M11.6 28H16.4L16 33.2C15.7 35 14.9 36.1 14 36.3C13.1 36.1 12.3 35 12 33.2Z" fill="#20262e"/><rect x="12.5" y="37.3" width="3" height="1.3" rx="0.6" fill="#ffe1e3" stroke="#0b1118" stroke-width="0.4"/><path d="M10.6 22.6L7.4 15.6M17.4 22.6L20.6 15.6" stroke="#2b3440" stroke-width="2.3" stroke-linecap="round"/><ellipse cx="14" cy="25.6" rx="4.1" ry="4.4" fill="#2b3440" stroke="#0b1118" stroke-width="0.8"/><circle cx="14" cy="20.4" r="3.5" fill="#39444f" stroke="#fff" stroke-width="1"/><path d="M11.8 19.2C12.6 18 15.4 18 16.2 19.2" stroke="#9fd0ff" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg>' +
           '</div>';
         /* 位置標記：向量地圖用貼地的標記，箭頭角度＝行進方向減地圖
            旋轉角（車頭朝上時箭頭固定朝上） */
@@ -12865,8 +12922,8 @@
           if (nav.gmap) return gmPosMarker(pos);
           if (nav.gl) {
             var el = document.createElement("div");
-            el.style.width = "34px";
-            el.style.height = "34px";
+            el.style.width = "50px";
+            el.style.height = "50px";
             el.innerHTML = POS_MARKER_HTML;
             var mk = new maplibregl.Marker({ element: el, rotationAlignment: "map",
                                              pitchAlignment: "map" })
@@ -12880,7 +12937,7 @@
           return L.marker([pos.lat, pos.lng], {
             icon: L.divIcon({ className: "",
                               html: POS_MARKER_HTML,
-                              iconSize: [34, 34], iconAnchor: [17, 17] })
+                              iconSize: [50, 50], iconAnchor: [25, 25] })
           }).addTo(nav.map);
         }
         /* 精度圈：向量地圖不畫（騎乘中本來就不畫），留空物件 */
@@ -13241,10 +13298,10 @@
         }
         function gmPosMarker(pos) {
           var wrap = document.createElement("div");
-          wrap.style.cssText = "width:34px;height:34px;transform-origin:50% 50%;";
+          wrap.style.cssText = "width:50px;height:50px;transform-origin:50% 50%;";
           var el = document.createElement("div");
-          el.style.width = "34px";
-          el.style.height = "34px";
+          el.style.width = "50px";
+          el.style.height = "50px";
           el.innerHTML = POS_MARKER_HTML;
           wrap.appendChild(el);
           var outer = document.createElement("div");
@@ -14130,6 +14187,10 @@
               '">' + html + "</div>" : "";
         }
         /* 14.60 畫面簡潔：騎乘中換新路線的短確認 */
+        function fuelAddedHtml(fw) {
+          return "<strong>⛽ 已加入加油站：" +
+            escapeHtml(fw.name || "加油站") + "</strong>";
+        }
         function replanDoneHtml(route) {
           if (isCarMode()) return "<strong>✅ 已換新路線</strong>";
           return "<strong>✅ 已換新路線，全程無國道</strong>" +
@@ -17093,7 +17154,8 @@
           return attempt(0);
         }
         function tryLkReplan(ctx) {
-          if (ctx.fuelWp) return Promise.resolve(null);
+          /* .67：有加油站時 lkPlanDirect 分兩段算
+             （目前位置→加油站→終點） */
           return lkCandidateRoutes(ctx.currentPos, ctx.destCoord,
                                    nav.routeMode !== "mountain")
             .then(function (routes) {
@@ -17238,20 +17300,25 @@
           return scanRouteComplete(route);
         }
         function tryValhallaReplan(ctx) {
-          if (ctx.fuelWp) return Promise.resolve(null);
           var from = { lat: ctx.currentPos.lat, lon: ctx.currentPos.lng,
                        type: "break" };
           if (nav.heading != null) from.heading = Math.round(nav.heading);
+          var vhLocs = [from];
+          if (ctx.fuelWp) vhLocs.push({ lat: ctx.fuelWp.lat,
+            lon: ctx.fuelWp.lng, type: "through" });
+          vhLocs.push({ lat: ctx.destCoord.lat, lon: ctx.destCoord.lng,
+                        type: "break" });
           return vhPost("/route", {
-            locations: [from,
-              { lat: ctx.destCoord.lat, lon: ctx.destCoord.lng,
-                type: "break" }],
+            locations: vhLocs,
             costing: "motorcycle",
             costing_options: { motorcycle: { use_highways: 0 } },
             directions_options: { language: "zh-TW", units: "kilometers" }
           }, 20000).then(function (j) {
-            return verifyReplanCandidate(parseValhallaRoute(j),
-                                         "Valhalla機車模式");
+            var vr = parseValhallaRoute(j);
+            if (vr && ctx.fuelWp) vr.viaPoints = [{
+              label: ctx.fuelWp.name || "加油站", lat: ctx.fuelWp.lat,
+              lng: ctx.fuelWp.lng, kind: "fuel" }];
+            return verifyReplanCandidate(vr, "Valhalla機車模式");
           }).catch(function () { return null; });
         }
 
@@ -17265,6 +17332,20 @@
           return (nav.speedKmh == null || nav.speedKmh < 6) && (nav.lastS || 0) < 500 &&
             !!nav.originCoord && !!nav.currentPos &&
             haversineKm(nav.currentPos, nav.originCoord) < 0.4;
+        }
+        /* .67：點加油站時若正在重新規劃，等那次結束再以加油站
+           重算（舊版直接被忽略，途經點又被那次結果清掉） */
+        function fuelReplanWhenFree(stn) {
+          var tries = 0;
+          (function go() {
+            if (nav.fuelWaypoint !== stn || !nav.navigating) return;
+            if (nav.replanBusy && tries++ < 50) {
+              setTimeout(go, 500);
+              return;
+            }
+            nav.replanBusy = false;
+            autoReplan(true);
+          })();
         }
         function autoReplan(force) {
           if (!nav.route || !nav.currentPos || !nav.destCoord || nav.replanBusy) return;
@@ -17306,6 +17387,19 @@
           });
           nav.lastSeg = savedSeg;
           var fuelWp = nav.fuelWaypoint;
+          var fuelRestored = false;
+          /* .67：已加進路線的加油站還沒到，之後偏離重算照樣經過 */
+          if (!fuelWp && nav.route && nav.route.viaPoints) {
+            nav.route.viaPoints.forEach(function (vp) {
+              if (fuelWp || !vp || vp.kind !== "fuel") return;
+              var pr = projectOnRoute(vp);
+              if (pr && pr.dist < 300 && pr.s > s + 150)
+                fuelWp = { lat: vp.lat, lng: vp.lng,
+                           name: vp.label || "加油站", s: pr.s };
+            });
+            nav.lastSeg = savedSeg;
+            if (fuelWp) { nav.fuelWaypoint = fuelWp; fuelRestored = true; }
+          }
           var points;
           if (fuelWp) {
             var afterFuel = remainingNodes.filter(function (n) {
@@ -17351,7 +17445,9 @@
             var lkCardMode = nav.routeMode === "lk";
             var stages = [
               ["接回原路線", function () {
-                return (fuelWp || (lkCardMode && !isLkCardRoute(origRoute)))
+                /* 新點的加油站要重算；已在路線上的加油站可接回原路線 */
+                return ((fuelWp && !fuelRestored) ||
+                        (lkCardMode && !isLkCardRoute(origRoute)))
                   ? Promise.resolve(null) : tryRejoinRoute(ctx);
               }],
               ["導航王路網", function () { return tryLkReplan(ctx); }],
@@ -17380,7 +17476,7 @@
                 }
               }
               if (nav.candidates) nav.candidates[nav.routeMode] = route;
-              nav.fuelWaypoint = null;
+              if (nav.fuelWaypoint === fuelWp) nav.fuelWaypoint = null;
               enrichRouteLkNames(route);
               nav.route = route;
               if (route.planNodes) nav.nodes = route.planNodes;
@@ -17398,7 +17494,9 @@
               nav.offSince = 0; nav.offFixes = 0;
               showNavAlert((lkSwitched
                   ? "<strong>" + lkSwitchText + "。</strong>" : "") +
-                replanDoneHtml(route), "ok");
+                (fuelWp && !fuelRestored ? fuelAddedHtml(fuelWp)
+                                         : replanDoneHtml(route)),
+                "ok");
               if (nav.danger.alertClearTimer)
                 clearTimeout(nav.danger.alertClearTimer);
               nav.danger.alertClearTimer = setTimeout(function () {
@@ -17416,12 +17514,14 @@
                 "</strong>，已通過禁行路段掃描，一次導航到終點。";
               rideEvent("replan", "偏離後重新規劃（" + stageName + "）" +
                 (lkSwitched ? "：" + lkSwitchText : ""), true);
-              speak(lkSwitched ? lkSwitchText : "已重新規劃路線", true);
+              speak(lkSwitched ? lkSwitchText
+                    : fuelWp && !fuelRestored ? "已加入加油站"
+                    : "已重新規劃路線", true);
               saveNavState();
               vhBackgroundRecheck(route);
             }
             function allFailed() {
-              nav.fuelWaypoint = null;
+              if (nav.fuelWaypoint === fuelWp) nav.fuelWaypoint = null;
               nav.replanBusy = false;
               navReplanBtn.disabled = false;
               navReplanBtn.textContent = "手動重新規劃路線";
@@ -17467,7 +17567,7 @@
           }
           var pickedRef = {};
           function replanFailed(alertHtml, voiceText, scanBlockedNames) {
-            nav.fuelWaypoint = null;
+            if (nav.fuelWaypoint === fuelWp) nav.fuelWaypoint = null;
             nav.replanBusy = false;
             navReplanBtn.disabled = false;
             navReplanBtn.textContent = "手動重新規劃路線";
@@ -17544,7 +17644,7 @@
             nav.excludedAlt = picked.excluded;
             if (picked.expressLabel) nav.expressLabel = picked.expressLabel;
             nav.expressCardLabel = picked.expressCardLabel || "";
-            nav.fuelWaypoint = null;
+            if (nav.fuelWaypoint === fuelWp) nav.fuelWaypoint = null;
             enrichRouteLkNames(route);
             nav.route = route;
             if (fuelWp) {
@@ -17558,7 +17658,8 @@
             nav.offRoute = false; nav.offCount = 0; nav.offAnnounced = false;
             nav.offSince = 0; nav.offFixes = 0;
             navReplanBtn.hidden = true;
-            showNavAlert(replanDoneHtml(route), "ok");
+            showNavAlert(fuelWp && !fuelRestored ? fuelAddedHtml(fuelWp)
+                                : replanDoneHtml(route), "ok");
             if (nav.danger.alertClearTimer) {
               clearTimeout(nav.danger.alertClearTimer);
             }
@@ -17577,7 +17678,8 @@
               "</strong>" + (isCarMode() ? "，一次導航到終點。"
                 : "，已通過禁行路段掃描，一次導航到終點。");
             rideEvent("replan", "偏離後重新規劃（" + routeModeLabel() + "）");
-            speak("已重新規劃路線" +
+            speak((fuelWp && !fuelRestored ? "已加入加油站"
+                   : "已重新規劃路線") +
                   (route.steps[0] ? "。" + route.steps[0].instruction.replace(/^出發，?/, "") : ""), true);
             /* 新路線也要保存，切背景回來接續的是替代道路 */
             saveNavState();
