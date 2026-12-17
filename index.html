@@ -2229,6 +2229,42 @@
     </div>
     </div>
 
+    <script>
+      /* .44 提前綁定：版號與檢查更新不依賴主程式 init，
+         主程式若因 CDN/地圖庫失敗中斷，按鈕仍可用。 */
+      (function () {
+        var V = "2026-12-14.44";
+        var vt = document.getElementById("appVersionText");
+        if (vt) vt.textContent = "版本 " + V;
+        var btn = document.getElementById("checkUpdateBtn");
+        var st = document.getElementById("updateCheckStatus");
+        if (btn && !btn.dataset.earlyBound) {
+          btn.dataset.earlyBound = "1";
+          btn.addEventListener("click", function () {
+            if (st) st.textContent = "檢查更新中…";
+            fetch("version.json?t=" + Date.now(), { cache: "no-store" })
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                var v = d && d.v ? String(d.v) : "";
+                if (!v) { if (st) st.textContent = "檢查更新失敗，請稍後再試"; return; }
+                if (v === V) { if (st) st.textContent = "已是最新版"; return; }
+                if (st) st.textContent = "有新版 " + v + "，正在更新…";
+                var base = location.pathname.replace(/[^\/]*$/, "");
+                location.replace(base + "?v=" + encodeURIComponent(v));
+              })
+              .catch(function () { if (st) st.textContent = "檢查更新失敗，請稍後再試"; });
+          });
+        }
+        setTimeout(function () {
+          if (window.__hongpaiInitDone) return;
+          var ib = document.getElementById("personalBundleImport");
+          var file = document.getElementById("personalBundleFile");
+          var ps = document.getElementById("personalBundleStatus");
+          if (ps) ps.textContent = "程式載入未完成，請重新整理頁面；若仍不行，檢查網路後再開。";
+          if (ib && file && !ib._wired) ib.addEventListener("click", function () { file.click(); });
+        }, 4000);
+      })();
+    </script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
       integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
     <!-- 新版向量地圖（車頭朝上、3D）：MapLibre GL＋OpenFreeMap 圖磚。
@@ -16631,7 +16667,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.43";
+        var APP_VERSION = "2026-12-14.44";
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now(), manual: false };
         function goLatestVersion(v) {
@@ -16693,7 +16729,7 @@
           });
         }
         var checkUpdateBtnEl = document.getElementById("checkUpdateBtn");
-        if (checkUpdateBtnEl) {
+        if (checkUpdateBtnEl && !checkUpdateBtnEl.dataset.earlyBound) {
           checkUpdateBtnEl.addEventListener("click", function () {
             updateState.manual = true;
             if (updateCheckStatusEl) updateCheckStatusEl.textContent = "檢查更新中…";
@@ -16711,6 +16747,7 @@
 
         refresh();
         renderWakeLockStatus();
+        window.__hongpaiInitDone = true;
         /* 上次導航中切背景後頁面被回收：自動接續原路線與進度 */
         tryRestoreSavedNavigation();
       })();
