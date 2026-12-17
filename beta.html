@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.47";
+      window.__APP_VERSION = "2026-12-14.48";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -830,9 +830,10 @@
       .current-road[hidden] { display: none !important; }
       .fuel-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
       .fuel-list[hidden] { display: none !important; }
+      body.ride-mode:not(.ride-menu-open) #fuelList { display: none !important; }
       .fuel-item { appearance: none; font: inherit; cursor: pointer; text-align: left;
         border: 1.5px solid var(--line, #335); border-radius: 12px; padding: 10px 12px;
-        background: var(--card, #fff); color: var(--ink, #111); font-weight: 800; }
+        background: var(--surface-2); color: var(--ink); font-weight: 800; }
       .fuel-item small { display: block; font-weight: 600; color: var(--muted); margin-top: 2px; }
       .fuel-km-input { width: 92px; font: inherit; padding: 8px 10px; border-radius: 10px; }
       .nav-lanes { display: flex; gap: 6px; margin-top: 8px; }
@@ -14973,6 +14974,7 @@
 
         function closeRideMenu() {
           document.body.classList.remove("ride-menu-open");
+          var fl = document.getElementById("fuelList"); if (fl) fl.hidden = true;
           rideMenuBtn.setAttribute("aria-expanded", "false");
           rideMenuBtn.textContent = "☰ 選單・結束";
         }
