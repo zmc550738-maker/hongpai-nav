@@ -6109,8 +6109,12 @@
             names = names.filter(function (n) { return !!n; }).slice(0, 2);
             if (!names.length) return;
             st.junctionNames = names;
-            st.junctionLabel = names.length === 1
-              ? names[0] + "路口" : names.join("／") + "路口";
+            var cleanNames = names.map(function (n) {
+              return String(n).replace(/[一二三四五六七八九十0-9]+段$/, "");
+            });
+            var lastName = cleanNames[cleanNames.length - 1];
+            st.junctionLabel = cleanNames.join("／") +
+              (/[路街道橋]$/.test(lastName) ? "口" : "路口");
             var base = String(st.instruction || instructionFor(st))
               .replace(/^路口/, "");
             st.instruction = st.junctionLabel + base;
@@ -10647,10 +10651,12 @@
                 return a.duration - b.duration;
               })[0] || routes[0];
               if (!route) return [];
-              var uturnLegs = {};
+              var uturnLegs = {}, uturnCount = 0;
               route.steps.forEach(function (st) {
-                if (st.modifier === "uturn" && st.leg != null)
-                  uturnLegs[st.leg] = true;
+                if (st.modifier !== "uturn" || st.leg == null) return;
+                /* leg0 起點 300 公尺內迴轉是起點在路對側，不算 */
+                if (st.leg === 0 && (st.cum || 0) <= 300) return;
+                uturnLegs[st.leg] = true; uturnCount++;
               });
               var legs = Object.keys(uturnLegs).map(Number);
               if (legs.length && round < 3 && points.length > 2) {
@@ -10679,6 +10685,8 @@
               });
               route.lkKm = plan.lkKm; route.lkMin = plan.lkMin;
               route.lkUturnRounds = round;
+              route.uturnPenaltySec = uturnCount * 60;
+              if (uturnCount) route.duration += uturnCount * 60;
               return [route];
             }).catch(function () { return []; });
           }
