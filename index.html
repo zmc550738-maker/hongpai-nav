@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.46";
+      window.__APP_VERSION = "2026-12-14.47";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2192,6 +2192,10 @@
               </div>
               <span class="setting-note" id="personalBundleStatus" role="status">個人資料包：未載入。只存在這支手機（IndexedDB），不會上傳。</span>
             </div>
+            <div class="orient-row" id="storagePersistRow">
+              <span class="orient-label">持久儲存</span>
+              <span class="setting-note" id="storagePersistStatus" role="status">持久儲存：確認中…</span>
+            </div>
             <div class="orient-row" id="fuelReminderRow">
               <span class="orient-label">加油提醒</span>
               <div class="segmented theme-toggle" role="group" aria-label="加油提醒開關">
@@ -4335,6 +4339,28 @@
             voiceTimer: 0, alertClearTimer: 0
           }
         };
+        /* .47：啟動要求持久儲存，降低個人資料包／騎乘紀錄被瀏覽器清掉的機會；
+           設定「資料」區顯示結果（不支援或被拒就照實顯示）。 */
+        (function initStoragePersist() {
+          var el = document.getElementById("storagePersistStatus");
+          function show(text) { if (el) el.textContent = text; }
+          if (!navigator.storage || !navigator.storage.persist) {
+            show("持久儲存：此瀏覽器不支援（資料仍只存這支手機）");
+            return;
+          }
+          var already = navigator.storage.persisted
+            ? navigator.storage.persisted() : Promise.resolve(false);
+          already.then(function (isPersisted) {
+            if (isPersisted) { show("持久儲存：已啟用 ✓"); return null; }
+            return navigator.storage.persist();
+          }).then(function (granted) {
+            if (granted == null) return;
+            show(granted ? "持久儲存：已啟用 ✓"
+                         : "持久儲存：未啟用（瀏覽器未核准，資料仍只存這支手機）");
+          }).catch(function () {
+            show("持久儲存：確認失敗（資料仍只存這支手機）");
+          });
+        })();
         var geocodeCache = {};
         /* 導航接續快照：只存本次工作階段（sessionStorage），
            結束導航／抵達即清除，超過 6 小時視為過期不接續 */
@@ -7228,7 +7254,9 @@
             route._vhRechecking = false;
             if (res.bad && res.bad.length &&
                 nav.navigating && nav.route === route) {
-              showDangerOverlay("vhbad", "", res.bad);
+              /* .47：前方路線被複查擋下只寫騎乘紀錄，不跳全螢幕 */
+              rideEvent("replan-blocked",
+                "道路等級複查：" + res.bad.join("、"), true);
             }
             if (res.ok) {
               if (!nav.navigating && nav.route === route) showVhState("ok");
@@ -8733,6 +8761,7 @@
           var cacheKey = vehicleMode + "|" + coords + "|" + bearingsKey +
             "|" + (opts.radiuses || "") + "|" +
             (opts.continueStraight ? "cs" : "") + "|" +
+            (opts.endpointBearings ? "eb" : "") + "|" +
             (opts.alternatives != null ? opts.alternatives : 3);
           if (osrmCache[cacheKey]) {
             /* 回傳複本，避免三模式互相覆寫 viaPoints 等標記 */
@@ -8743,7 +8772,10 @@
             });
           }
           var bearings = points.map(function (p, i) {
-            if (i === 0 || i === points.length - 1) return "";
+            if ((i === 0 || i === points.length - 1) &&
+                !opts.endpointBearings) return "";
+            if ((i === 0 || i === points.length - 1) &&
+                p.bearing == null) return "";
             /* LK 導引點帶原路網方位：bearings 用「方位,45」 */
             if (p.bearing != null)
               return ((Math.round(p.bearing) % 360) + 360) % 360 + ",45";
@@ -14050,7 +14082,8 @@
                 if (nav.key !== key || nav.candidates !== candidates) return;
                 if (nav.navigating) {
                   if (!isCarMode() && nav.route && nav.route._vh && nav.route._vh.bad.length) {
-                    showDangerOverlay("vhbad", "", nav.route._vh.bad);
+                    rideEvent("replan-blocked",
+                      "道路等級複查：" + nav.route._vh.bad.join("、"), true);
                   } else if (nav.route) {
                     /* 還沒查完的段，背景補查 */
                     vhBackgroundRecheck(nav.route);
@@ -14568,20 +14601,11 @@
           voiceSay(text, VP.DANGER, { urgent: true, force: true, tag: "danger", ttl: 15000 });
         }
         function dangerVoiceText() {
-          if (nav.danger.kind === "vhbad") {
-            return "警告，前方路線含禁行路段，不要繼續跟隨。請靠邊停車確認，若已誤上國道，靠右由最近交流道駛離，切勿停車在車道上或逆向。";
-          }
-          if (nav.danger.kind === "replan") {
-            return "警告，新路線含禁行路段，不要跟隨，請回到原路線。";
-          }
           if (nav.danger.roadType === "bike") {
             return "警告，您已誤入自行車道，紅牌重機禁行。請立即減速，留意自行車與行人，靠邊慢行，由最近路口或缺口駛離，切勿逆向。";
           }
           if (nav.danger.roadType === "bus") {
             return "警告，您已誤入大客車專用道，紅牌重機禁行。保持冷靜，確認後方安全後，盡快切回一般車道，切勿逆向或急煞。";
-          }
-          if (nav.danger.roadType === "expressway") {
-            return "警告，您已進入紅牌禁行道路。靠右行駛，由最近出口駛離，切勿停車或逆向。";
           }
           return "警告，您已誤上國道。靠右行駛，由最近交流道駛離，切勿停車或逆向。";
         }
@@ -14611,37 +14635,22 @@
         }
         function showDangerOverlay(kind, roadLabel, blockedNames) {
           if (isCarMode()) return;
-          if (kind !== "replan") rideEvent("danger", "誤上國道／禁行路段警告" + (roadLabel ? "：" + roadLabel : ""));
+          /* .47：全螢幕紅色警告只給目前位置真的在國道／自行車道／
+             大客車專用道；新路線被擋、複查命中、一般禁行高架只寫紀錄 */
+          if (kind !== "freeway" ||
+              ["freeway", "bike", "bus"].indexOf(nav.danger.roadType) === -1) {
+            rideEvent("replan-blocked",
+              (roadLabel || "禁行路段") +
+              (blockedNames && blockedNames.length
+                ? "：" + blockedNames.join("、") : ""), true);
+            return;
+          }
+          rideEvent("danger", "誤上國道／禁行路段警告" + (roadLabel ? "：" + roadLabel : ""));
           nav.danger.active = true;
           nav.danger.kind = kind;
           nav.danger.road = roadLabel || "";
           closeRideMenu();
-          if (kind === "vhbad") {
-            /* 背景補查（道路等級複查）抓到目前路線含禁行路段 */
-            dangerTitleEl.innerHTML =
-              "前方路線含<br />禁行路段！<br />不要繼續跟隨";
-            dangerRoadEl.textContent = "道路等級複查命中：" +
-              (blockedNames && blockedNames.length
-                ? blockedNames.join("、") : (roadLabel || "禁行路段"));
-            dangerGuideEl.innerHTML =
-              "<li>不要進入該路段</li>" +
-              "<li>靠邊停車確認後再操作手機重新規劃</li>" +
-              "<li>若已誤上國道，靠右由最近交流道駛離</li>" +
-              "<li>切勿逆向</li>";
-            dangerDismissBtn.textContent = "知道了（靠邊停車確認）";
-          } else if (kind === "replan") {
-            dangerTitleEl.innerHTML =
-              "新路線含禁行路段<br />不要跟隨！";
-            dangerRoadEl.textContent = "掃描命中：" +
-              (blockedNames && blockedNames.length
-                ? blockedNames.join("、") : "禁行路段");
-            dangerGuideEl.innerHTML =
-              "<li>已保留原路線</li>" +
-              "<li>請回到原路線</li>" +
-              "<li>若已誤上國道，靠右由最近交流道駛離</li>" +
-              "<li>靠邊停車確認再操作</li>";
-            dangerDismissBtn.textContent = "知道了，回到原路線";
-          } else if (nav.danger.roadType === "bike" ||
+          if (nav.danger.roadType === "bike" ||
                      nav.danger.roadType === "bus") {
             var isBike = nav.danger.roadType === "bike";
             dangerTitleEl.innerHTML = isBike
@@ -14657,15 +14666,6 @@
             dangerDismissBtn.textContent = isBike
               ? "我不在自行車道上（誤報，關閉警告）"
               : "我不在大客車專用道上（誤報，關閉警告）";
-          } else if (nav.danger.roadType === "expressway") {
-            dangerTitleEl.innerHTML =
-              "您已進入<br />紅牌禁行道路！<br />請盡快駛離";
-            dangerRoadEl.textContent = "目前所在道路：" +
-              (roadLabel || "禁行快速道路");
-            dangerGuideEl.innerHTML =
-              "<li>保持冷靜</li><li>靠右行駛</li>" +
-              "<li>由最近出口駛離</li><li>切勿停車或逆向</li>";
-            dangerDismissBtn.textContent = "我不在禁行道路上（誤報，關閉警告）";
           } else {
             dangerTitleEl.innerHTML =
               "您已誤上國道！<br />請立即駛離國道<br />以免發生危險";
@@ -14749,8 +14749,9 @@
                  lkStackedPointHit(pos, nav.heading))) {
               lkRideHitCount++;
               if (lkRideHitCount >= 3 && !d.active) {
-                d.roadType = "expressway";
-                showDangerOverlay("freeway", "導航王資料：禁行路段");
+                /* .47：導航王禁行命中不跳全螢幕（非國道／自行車道／
+                   大客車道確認），只寫騎乘紀錄 */
+                rideEvent("replan-blocked", "導航王資料：禁行路段", true);
               }
             } else {
               lkRideHitCount = 0;
@@ -14788,10 +14789,6 @@
           }).then(function (cls) {
             d.inFlight = false;
             if (!nav.navigating) return;
-            if (lkRideHitCount >= 3) {
-              cls = { state: "forbidden", label: "導航王資料：禁行路段",
-                      roadType: "expressway", distance: 0 };
-            }
             setDetectFailed(false);
             var next = nextDangerState(
               { active: d.active && d.kind === "freeway",
@@ -15649,18 +15646,23 @@
             if (notStartedYet()) {
               showNavAlert("<strong>定位離路線約 " + fmtDist(proj.dist) +
                 "（還沒出發，可能是室內 GPS 飄移）</strong>：騎上路線後會自動校正，真的偏離才會重新規劃。", false);
-            } else
-            showNavAlert("<strong>⚠ 已偏離規劃路線約 " + fmtDist(proj.dist) +
-              "，正在自動重新規劃替代道路…</strong>不用操作手機，繼續依語音與畫面指示騎乘；若覺得指示不對，先靠邊停車確認。", false);
-            if (!nav.offAnnounced && !notStartedYet()) {
-              nav.offAnnounced = true;
-              speak("已偏離路線，重新規劃中", true, VP.TURN, "turn");
+            } else if (isCarMode()) {
+              /* 汽車模式維持現狀；重機偏離不跳警告、不播已偏離，
+                 直接自動換新路線（.47） */
+              showNavAlert("<strong>⚠ 已偏離規劃路線約 " + fmtDist(proj.dist) +
+                "，正在自動重新規劃替代道路…</strong>不用操作手機，繼續依語音與畫面指示騎乘；若覺得指示不對，先靠邊停車確認。", false);
+              if (!nav.offAnnounced && !notStartedYet()) {
+                nav.offAnnounced = true;
+                speak("已偏離路線，重新規劃中", true, VP.TURN, "turn");
+              }
             }
             autoReplan(false);
           } else if (nav.offRoute && !nav.replanBusy && nav.offSince &&
                      offForMs >= 3000 && nav.offFixes >= 2 &&
-                     nowMs - nav.lastAutoReplanAt >= 20000) {
-            /* 上次自動重規劃失敗或新路線又偏離：20 秒後再自動試一次 */
+                     nowMs - nav.lastAutoReplanAt >=
+                       (isCarMode() ? 20000 : 60000)) {
+            /* 上次自動重規劃失敗或新路線又偏離：汽車 20 秒、
+               重機 60 秒後再自動試一次（.47） */
             autoReplan(false);
           }
 
@@ -16370,6 +16372,390 @@
           refresh();
         });
 
+        /* ===== .47 重機偏離自動換新路線 =====
+           依序：接回原路線 → 導航王路網整條 → OSRM 整條 →
+           Valhalla 機車模式。任一通過完整禁行掃描（含 banned／
+           bannedStacked 與道路等級複查）就直接換上；被擋清單
+           只寫騎乘紀錄，不跳全螢幕。汽車模式不走這裡。 */
+        function logReplanBlocked(stage, names) {
+          var list = (names || []).filter(function (x) { return !!x; });
+          if (list.length)
+            rideEvent("replan-blocked", stage + "：" + list.join("、"), true);
+        }
+        /* 完整禁行掃描：路名／指示牌、谷關～德基、motorway 類別、
+           導航王 banned／bannedStacked（lkScanRoute）、aux 窄巷。
+           OSRM 路線 parse 時已掃過，合併／Valhalla 路線用這支重掃。 */
+        function scanRouteComplete(route) {
+          route.blocked = [];
+          route.warn9ding = 0; route.note3jia = 0;
+          route.freewayKm = 0; route.refKm = {};
+          route.scannedSteps = (route.steps || []).length;
+          (route.steps || []).forEach(function (st, i) {
+            (st.ref || "").split(";").forEach(function (r) {
+              r = r.trim();
+              if (r) route.refKm[r] =
+                (route.refKm[r] || 0) + (st.distance || 0) / 1000;
+            });
+            if (!(st.distance > 0)) return;
+            if (isFreewayStepName(st.name, st.ref))
+              route.freewayKm += st.distance / 1000;
+            var pts = stepGeometryPoints(route.latlngs, route.cum,
+                                         st.cum || 0,
+                                         (st.cum || 0) + st.distance) ||
+                      stepPos(st);
+            var gg = guguanDejiHit(st.name, st.ref, pts);
+            if (gg) {
+              var gl = gg + "（" + fmtDist(st.distance) + "）";
+              if (route.blocked.indexOf(gl) === -1) route.blocked.push(gl);
+            }
+            var cls = classifyForbiddenRoad(st.name, st.ref,
+              st.destinations, st.exits, st.type, pts);
+            if (cls.blocked) {
+              var label = cls.blocked + "（" + fmtDist(st.distance) + "）";
+              if (route.blocked.indexOf(label) === -1)
+                route.blocked.push(label);
+            }
+            if (cls.guo3jia) route.note3jia += st.distance;
+            if ((st.ref || "").indexOf("9丁") !== -1)
+              route.warn9ding += st.distance;
+            var mw = motorwayBlock(route.steps, i);
+            if (mw) {
+              var ml = mw + "（" + fmtDist(st.distance) + "）";
+              if (route.blocked.indexOf(ml) === -1) route.blocked.push(ml);
+            }
+          });
+          route.mountainControl = mountainControlSegments(route);
+          enrichRouteLkNames(route);
+          lkScanRoute(route);
+          lkAuxScanRoute(route);
+          /* 接回合併步：轉彎點已過就沿原路線直行，不被路名補齊改掉 */
+          (route.steps || []).forEach(function (st) {
+            if (st._rejoinStraight) st.instruction = "沿原路線直行";
+          });
+          return route;
+        }
+        function verifyReplanCandidate(route, stage) {
+          if (!route) return Promise.resolve(null);
+          if (route.blocked && route.blocked.length) {
+            logReplanBlocked(stage, route.blocked);
+            return Promise.resolve(null);
+          }
+          return vhVerifyRoute(route, { deadlineMs: 12000 })
+            .then(function (res) {
+              if (res && res.bad && res.bad.length) {
+                logReplanBlocked(stage + "道路等級複查", res.bad);
+                return null;
+              }
+              return route;
+            }).catch(function () { return route; });
+        }
+        function routeBearingAt(route, sVal) {
+          var total = route.cum[route.cum.length - 1];
+          var a = routePointAtCum(route, Math.max(0, sVal - 60));
+          var b = routePointAtCum(route, Math.min(total, sVal + 60));
+          return (a && b) ? bearingDeg(a, b) : 0;
+        }
+        function connectorHasUturn(route) {
+          return (route.steps || []).some(function (st) {
+            return st.modifier === "uturn";
+          });
+        }
+        /* 接回段跟原路線往回重疊：取樣點貼著原路線（25 公尺內）
+           且投影位置在接回點前方 150 公尺以前，累計超過 100 公尺 */
+        function connectorBackOverlap(connector, orig, rejoinS) {
+          var overlap = 0;
+          var pts = connector.latlngs || [], cum = connector.cum || [];
+          for (var s2 = 25; s2 < (cum[cum.length - 1] || 0); s2 += 50) {
+            var pt = routePointAtCum(connector, s2);
+            if (!pt) continue;
+            var best = null;
+            for (var i = 0; i < orig.latlngs.length - 1; i++) {
+              if (orig.cum[i + 1] < rejoinS - 3000) continue;
+              if (orig.cum[i] > rejoinS - 150) break;
+              var d = segDistM(pt, orig.latlngs[i], orig.latlngs[i + 1]);
+              if (!best || d < best.d)
+                best = { d: d, s: orig.cum[i] };
+            }
+            if (best && best.d <= 25 && best.s < rejoinS - 150) {
+              /* 同向貼著原路線騎是提早接回，不算往回重疊；
+                 方向相反（夾角 >120°）才算 */
+              var pa = routePointAtCum(connector, Math.max(0, s2 - 25));
+              var pb = routePointAtCum(connector,
+                Math.min(cum[cum.length - 1], s2 + 25));
+              var diff = Math.abs(bearingDeg(pa, pb) -
+                                  routeBearingAt(orig, best.s)) % 360;
+              if (diff > 180) diff = 360 - diff;
+              if (diff > 120) overlap += 50;
+            }
+            if (overlap > 100) return true;
+          }
+          return false;
+        }
+        /* 接回段＋原路線剩餘合併：接回步距離／時間按剩比例縮減，
+           轉彎點已過 50 公尺以上改沿原路線直行 */
+        function mergeRejoinRoute(connector, orig, rejoinS) {
+          var latlngs = (connector.latlngs || []).slice();
+          var joinPt = routePointAtCum(orig, rejoinS);
+          if (joinPt) latlngs.push(joinPt);
+          orig.latlngs.forEach(function (pt, i) {
+            if (orig.cum[i] > rejoinS + 1) latlngs.push(pt);
+          });
+          var cum = [0];
+          for (var i = 1; i < latlngs.length; i++)
+            cum.push(cum[i - 1] +
+              haversineKm(latlngs[i - 1], latlngs[i]) * 1000);
+          var steps = [], acc = 0;
+          (connector.steps || []).forEach(function (st) {
+            if (st.type === "arrive") return;
+            var c = Object.assign({}, st);
+            c.cum = acc; acc += c.distance || 0;
+            steps.push(c);
+          });
+          var connDist = acc;
+          (orig.steps || []).forEach(function (st) {
+            var end = (st.cum || 0) + (st.distance || 0);
+            if (end <= rejoinS) return;
+            var c = Object.assign({}, st);
+            if ((st.cum || 0) < rejoinS && st.distance > 0) {
+              var remainRatio = (end - rejoinS) / st.distance;
+              c.distance = st.distance * remainRatio;
+              c.duration = (st.duration || 0) * remainRatio;
+              if (rejoinS - (st.cum || 0) > 50) {
+                c.type = "continue"; c.modifier = "straight";
+                c.maneuver = { type: "continue", modifier: "straight" };
+                delete c.junctionLabel; delete c.junctionNames;
+                c._rejoinStraight = true;
+                c.instruction = "沿原路線直行";
+                c.arrow = "straight";
+              }
+              if (joinPt) { c.lat = joinPt.lat; c.lng = joinPt.lng; }
+            }
+            c.cum = acc; acc += c.distance || 0;
+            steps.push(c);
+          });
+          var duration = steps.reduce(function (sum, st) {
+            return sum + (st.duration || 0);
+          }, 0);
+          var route = {
+            distance: cum[cum.length - 1], duration: duration,
+            rawDuration: duration, latlngs: latlngs, cum: cum,
+            steps: steps, blocked: [], vehicleMode: "motorcycle",
+            direction: orig.direction,
+            directionLabel: orig.directionLabel,
+            viaLabel: orig.viaLabel, planZones: orig.planZones,
+            planNodes: orig.planNodes, source: "rejoin",
+            rejoinConnectorM: Math.round(connDist),
+            alleyKm: orig.alleyKm || 0, uturns: 0,
+            rampCount: orig.rampCount || 0,
+            noRefKm: orig.noRefKm || 0, qualitySec: 0
+          };
+          return scanRouteComplete(route);
+        }
+        function tryRejoinRoute(ctx) {
+          var orig = ctx.origRoute;
+          var total = orig.cum[orig.cum.length - 1];
+          var pref = ctx.devDist > 500 ? 3000
+                   : ctx.devDist > 200 ? 2000 : 1000;
+          var offsets = [1000, 2000, 3000].sort(function (a, b) {
+            return Math.abs(a - pref) - Math.abs(b - pref);
+          });
+          function attempt(idx) {
+            if (idx >= offsets.length) return Promise.resolve(null);
+            var rejoinS = ctx.s + offsets[idx];
+            if (rejoinS >= total - 200) return attempt(idx + 1);
+            var joinPt = routePointAtCum(orig, rejoinS);
+            if (!joinPt) return attempt(idx + 1);
+            joinPt = { lat: joinPt.lat, lng: joinPt.lng,
+                       bearing: routeBearingAt(orig, rejoinS),
+                       label: "接回原路線", kind: "rejoin" };
+            var from = { lat: ctx.currentPos.lat, lng: ctx.currentPos.lng };
+            if (nav.heading != null) from.bearing = nav.heading;
+            return fetchOsrmRoutes([from, joinPt], {
+              alternatives: 2, radiuses: ";80",
+              endpointBearings: true, continueStraight: true
+            }).then(function (routes) {
+              var sorted = routes.slice().sort(function (a, b) {
+                return a.duration - b.duration;
+              });
+              function pick(j) {
+                if (j >= sorted.length) return attempt(idx + 1);
+                var conn = sorted[j];
+                if (connectorHasUturn(conn) ||
+                    connectorBackOverlap(conn, orig, rejoinS))
+                  return pick(j + 1);
+                var merged = mergeRejoinRoute(conn, orig, rejoinS);
+                return verifyReplanCandidate(merged, "接回原路線")
+                  .then(function (ok) {
+                    return ok || pick(j + 1);
+                  });
+              }
+              return pick(0);
+            }).catch(function () { return attempt(idx + 1); });
+          }
+          return attempt(0);
+        }
+        function tryLkReplan(ctx) {
+          if (ctx.fuelWp) return Promise.resolve(null);
+          return lkCandidateRoutes(ctx.currentPos, ctx.destCoord,
+                                   nav.routeMode !== "mountain")
+            .then(function (routes) {
+              var sorted = (routes || []).slice().sort(function (a, b) {
+                return cmpDuration(a) - cmpDuration(b);
+              });
+              function pick(j) {
+                if (j >= sorted.length) return null;
+                return verifyReplanCandidate(sorted[j], "導航王路網")
+                  .then(function (ok) { return ok || pick(j + 1); });
+              }
+              return pick(0);
+            }).catch(function () { return null; });
+        }
+        function tryOsrmReplan(ctx) {
+          var points = ctx.points.slice();
+          if (!ctx.fuelWp && ctx.remainingNodes.length < 2) {
+            var orig = ctx.origRoute;
+            var total = orig.cum[orig.cum.length - 1];
+            var extra = [];
+            [5000, 15000, 30000].forEach(function (off) {
+              var s2 = ctx.s + off;
+              if (s2 < total - 500) {
+                var pt = routePointAtCum(orig, s2);
+                if (pt) extra.push({ lat: pt.lat, lng: pt.lng,
+                  bearing: routeBearingAt(orig, s2),
+                  label: "原路線前方", kind: "rejoin" });
+              }
+            });
+            points = [ctx.currentPos].concat(extra)
+              .concat(ctx.remainingNodes).concat([ctx.destCoord]);
+          }
+          var mode = nav.routeMode === "mountain"
+            ? "shortest" : nav.routeMode;
+          return fetchSetsPool(modePointSets(mode,
+            [{ plan: ctx.replanPlan, points: points }]))
+            .then(function (pool) {
+              var sorted = pool.slice().sort(function (a, b) {
+                return (cmpDuration(a) + (a.qualitySec || 0)) -
+                       (cmpDuration(b) + (b.qualitySec || 0));
+              });
+              function pick(j) {
+                if (j >= sorted.length) return null;
+                return verifyReplanCandidate(sorted[j], "OSRM整條")
+                  .then(function (ok) { return ok || pick(j + 1); });
+              }
+              return pick(0);
+            }).catch(function () { return null; });
+        }
+        /* Valhalla maneuver type → OSRM 式 type／modifier */
+        function vhManeuverKind(t) {
+          var map = {
+            1: ["depart", ""], 2: ["depart", "slight right"],
+            3: ["depart", "slight left"], 4: ["arrive", ""],
+            5: ["arrive", "right"], 6: ["arrive", "left"],
+            7: ["new name", "straight"], 8: ["continue", "straight"],
+            9: ["turn", "slight right"], 10: ["turn", "right"],
+            11: ["turn", "sharp right"], 12: ["turn", "uturn"],
+            13: ["turn", "uturn"], 14: ["turn", "sharp left"],
+            15: ["turn", "left"], 16: ["turn", "slight left"],
+            17: ["on ramp", "straight"], 18: ["on ramp", "slight right"],
+            19: ["on ramp", "slight left"],
+            20: ["off ramp", "slight right"],
+            21: ["off ramp", "slight left"],
+            22: ["fork", "straight"], 23: ["fork", "slight right"],
+            24: ["fork", "slight left"], 25: ["merge", ""],
+            26: ["roundabout", ""], 27: ["exit roundabout", ""],
+            37: ["merge", "slight right"], 38: ["merge", "slight left"]
+          };
+          return map[t] || ["continue", "straight"];
+        }
+        function parseValhallaRoute(j) {
+          var trip = j && j.trip;
+          if (!trip || !trip.legs || !trip.legs.length) return null;
+          var leg = trip.legs[0];
+          var latlngs = leg.shape ? decodePolyline6(leg.shape) : [];
+          if (latlngs.length < 2) return null;
+          var cum = [0];
+          for (var i = 1; i < latlngs.length; i++)
+            cum.push(cum[i - 1] +
+              haversineKm(latlngs[i - 1], latlngs[i]) * 1000);
+          var steps = [], acc = 0;
+          (leg.maneuvers || []).forEach(function (m) {
+            var kind = vhManeuverKind(m.type);
+            var names = (m.street_names || []).slice();
+            var ref = "";
+            names = names.filter(function (n) {
+              var mm = String(n).match(/^(?:台|縣道)?(\d{1,3}(?:甲|乙|丙|丁)?)$/);
+              if (mm && !ref) { ref = mm[1]; return false; }
+              return true;
+            });
+            var sign = m.sign || {};
+            var dests = [].concat(sign.exit_branch_elements || [],
+                                  sign.exit_toward_elements || [])
+              .map(function (e) { return e.text || ""; })
+              .filter(Boolean).join(" ");
+            var pt = latlngs[Math.min(m.begin_shape_index || 0,
+                                      latlngs.length - 1)];
+            var dist = (m.length || 0) * 1000;
+            var st = {
+              type: kind[0], modifier: kind[1],
+              name: names.join(" "), ref: ref,
+              destinations: dests, exits: "",
+              lanes: null, distance: dist,
+              duration: (m.time || 0) * durationFactorForRef(ref),
+              cum: acc, leg: 0,
+              maneuver: { type: kind[0], modifier: kind[1],
+                          exit: m.roundabout_exit_count || undefined },
+              classes: [], lat: pt ? pt.lat : null,
+              lng: pt ? pt.lng : null
+            };
+            st.instruction = instructionFor(st);
+            st.arrow = arrowFor(st);
+            steps.push(st);
+            acc += dist;
+          });
+          if (!steps.length ||
+              steps[steps.length - 1].type !== "arrive") {
+            var last = latlngs[latlngs.length - 1];
+            steps.push({ type: "arrive", modifier: "", name: "", ref: "",
+              destinations: "", exits: "", lanes: null, distance: 0,
+              duration: 0, cum: acc, leg: 0,
+              maneuver: { type: "arrive", modifier: "" }, classes: [],
+              lat: last.lat, lng: last.lng,
+              instruction: "抵達目的地", arrow: "arrive" });
+          }
+          var duration = steps.reduce(function (sum, st) {
+            return sum + (st.duration || 0);
+          }, 0);
+          var route = {
+            distance: cum[cum.length - 1], duration: duration,
+            rawDuration: (leg.summary && leg.summary.time) || duration,
+            latlngs: latlngs, cum: cum, steps: steps, blocked: [],
+            vehicleMode: "motorcycle", source: "valhalla",
+            viaLabel: "Valhalla機車模式",
+            direction: nav.route ? nav.route.direction : "",
+            directionLabel: nav.route ? nav.route.directionLabel : "",
+            planZones: [], alleyKm: 0, uturns: 0, rampCount: 0,
+            noRefKm: 0, qualitySec: 0
+          };
+          return scanRouteComplete(route);
+        }
+        function tryValhallaReplan(ctx) {
+          if (ctx.fuelWp) return Promise.resolve(null);
+          var from = { lat: ctx.currentPos.lat, lon: ctx.currentPos.lng,
+                       type: "break" };
+          if (nav.heading != null) from.heading = Math.round(nav.heading);
+          return vhPost("/route", {
+            locations: [from,
+              { lat: ctx.destCoord.lat, lon: ctx.destCoord.lng,
+                type: "break" }],
+            costing: "motorcycle",
+            costing_options: { motorcycle: { use_highways: 0 } },
+            directions_options: { language: "zh-TW", units: "kilometers" }
+          }, 20000).then(function (j) {
+            return verifyReplanCandidate(parseValhallaRoute(j),
+                                         "Valhalla機車模式");
+          }).catch(function () { return null; });
+        }
+
         /* 偏離後自動替代道路：以目前位置為新起點，依目前選的模式
            （最佳／快速道路／最短）用該模式的經由點產生方式重新規劃
            （三種模式候選一併更新，騎乘中不切換、結束後可比較）；
@@ -16449,6 +16835,101 @@
             zones: nav.route.planZones || [],
             nodes: nav.nodes
           };
+          /* .47 重機：四段式自動換線；汽車維持下方原流程 */
+          if (!isCarMode()) {
+            var origRoute = nav.route;
+            var projNow = projectOnRoute(nav.currentPos);
+            nav.lastSeg = savedSeg;
+            var ctx = {
+              origRoute: origRoute, s: s,
+              devDist: projNow ? projNow.dist : 0,
+              currentPos: nav.currentPos, destCoord: nav.destCoord,
+              remainingNodes: remainingNodes, points: points,
+              replanPlan: replanPlan, fuelWp: fuelWp
+            };
+            var stages = [
+              ["接回原路線", function () {
+                return fuelWp ? Promise.resolve(null)
+                              : tryRejoinRoute(ctx);
+              }],
+              ["導航王路網", function () { return tryLkReplan(ctx); }],
+              ["OSRM整條", function () { return tryOsrmReplan(ctx); }],
+              ["Valhalla機車模式", function () {
+                return tryValhallaReplan(ctx);
+              }]
+            ];
+            function applyNewRoute(route, stageName) {
+              nav.replanBusy = false;
+              navReplanBtn.disabled = false;
+              navReplanBtn.textContent = "手動重新規劃路線";
+              navReplanBtn.hidden = true;
+              if (nav.candidates) nav.candidates[nav.routeMode] = route;
+              nav.fuelWaypoint = null;
+              enrichRouteLkNames(route);
+              nav.route = route;
+              if (route.planNodes) nav.nodes = route.planNodes;
+              else if (stageName === "OSRM整條") nav.nodes = points;
+              else if (stageName === "Valhalla機車模式")
+                nav.nodes = [nav.currentPos, nav.destCoord];
+              else if (nav.nodes && nav.nodes.length >= 2)
+                nav.nodes = [nav.nodes[0]].concat(remainingNodes)
+                  .concat([nav.nodes[nav.nodes.length - 1]]);
+              nav.lastSeg = 0; nav.lastS = 0; nav.fixOn = false;
+              nav.predS = null; nav.announced = {};
+              nav.camAnnounced = {}; hideCamBanner();
+              nav.offRoute = false; nav.offCount = 0;
+              nav.offAnnounced = false;
+              nav.offSince = 0; nav.offFixes = 0;
+              showNavAlert(safeConfirmHtml(route) +
+                (route.warn9ding > 0
+                  ? "提醒：新路線含約 " + fmtDist(route.warn9ding) +
+                    " 的台9丁舊蘇花路段（紅牌合法可走，彎道多、路幅較窄）。"
+                  : ""), "ok");
+              if (nav.danger.alertClearTimer)
+                clearTimeout(nav.danger.alertClearTimer);
+              nav.danger.alertClearTimer = setTimeout(function () {
+                if (nav.navigating && !nav.danger.active && !nav.offRoute)
+                  showNavAlert("");
+              }, 12000);
+              drawRoute();
+              renderCamSummary(route);
+              renderStepsList();
+              renderRouteModeInfo();
+              navStatusEl.innerHTML = "<strong>已重新規劃路線（" +
+                vehicleModeLabel() + "・" + routeModeLabel() +
+                "）：剩餘 " + fmtDist(route.distance) + "，約 " +
+                fmtDuration(route.duration) +
+                "</strong>，已通過禁行路段掃描，一次導航到終點。";
+              rideEvent("replan", "偏離後重新規劃（" + stageName + "）", true);
+              speak("已重新規劃路線", true);
+              saveNavState();
+              vhBackgroundRecheck(route);
+            }
+            function allFailed() {
+              nav.fuelWaypoint = null;
+              nav.replanBusy = false;
+              navReplanBtn.disabled = false;
+              navReplanBtn.textContent = "手動重新規劃路線";
+              navReplanBtn.hidden = false;
+              nav.offRoute = true;
+              nav.offSince = Date.now();
+              nav.offFixes = 0;
+              nav.lastAutoReplanAt = Date.now();
+              showNavAlert("暫時找不到合法新路線，請照原路線騎", false);
+              speak("暫時找不到合法新路線，請照原路線騎", true,
+                    VP.TURN, "turn");
+              rideEvent("replan", "四種重規劃都失敗，保留原路線", true);
+            }
+            (function runStage(i) {
+              if (i >= stages.length) { allFailed(); return; }
+              stages[i][1]().then(function (route) {
+                if (route && nav.navigating) applyNewRoute(route, stages[i][0]);
+                else if (route) { nav.replanBusy = false; }
+                else runStage(i + 1);
+              }).catch(function () { runStage(i + 1); });
+            })(0);
+            return;
+          }
           function replanBlockedAtStart() {
             /* 新路線第一段就是禁行國道＝目前位置就在國道上，
                直接當誤上國道，不要先跳「不要跟隨」等偵測 */
@@ -16483,15 +16964,17 @@
             showNavAlert(alertHtml, true);
             var atStart = scanBlockedNames && scanBlockedNames.length
               ? replanBlockedAtStart() : null;
-            if (atStart && atStart.kind === "freeway" &&
+            if (atStart &&
+                ["freeway", "bike", "bus"].indexOf(atStart.kind) !== -1 &&
                 !(nav.danger.active && nav.danger.kind === "freeway")) {
-              nav.danger.roadType = "freeway";
+              nav.danger.roadType = atStart.kind;
               nav.danger.hits = 99;
               showDangerOverlay("freeway", atStart.label);
             } else if (scanBlockedNames && scanBlockedNames.length &&
                 !(nav.danger.active && nav.danger.kind === "freeway")) {
-              /* 新路線掃描不過：全螢幕大字警告不要跟隨（語音重複） */
-              showDangerOverlay("replan", "", scanBlockedNames);
+              /* .47：被擋清單只寫騎乘紀錄，不跳全螢幕 */
+              logReplanBlocked("重新規劃", scanBlockedNames);
+              speak(voiceText, true);
             } else {
               speak(voiceText, true);
             }
@@ -16526,7 +17009,7 @@
               if (altMode) {
                 nav.routeMode = altMode;
               } else if (picked.blockedNames && picked.blockedNames.length) {
-                replanFailed("<strong>✕ 重新規劃的替代路線含禁行路段，不要跟隨：</strong>" +
+                replanFailed("<strong>✕ 重新規劃的替代路線含禁行路段，已擋下：</strong>" +
                   picked.blockedNames.map(escapeHtml).join("、") +
                   "，已擋下，保留原路線。請回到原路線，或先靠邊停車確認自己不在國道或禁行高架上；若已誤入，靠右由最近交流道駛離。",
                   "新路線含禁行路段，請回到原路線",
@@ -16591,7 +17074,7 @@
             if (picked._vhPromise) picked._vhPromise.then(function () {
               if (!isCarMode() && nav.navigating && nav.route === route &&
                   route._vh && route._vh.bad.length) {
-                showDangerOverlay("vhbad", "", route._vh.bad);
+                logReplanBlocked("道路等級複查", route._vh.bad);
               }
             });
           }).catch(function (err) {
@@ -17183,15 +17666,17 @@
           rd.end = now;
           if (!nav.rideSavedAt || now - nav.rideSavedAt > 30000) rideSaveCurrent();
         }
-        function rideEvent(type, text) {
+        function rideEvent(type, text, force) {
           var rd = nav.ride;
           if (!rd || !nav.navigating || !nav.currentPos) return;
           var now = Date.now();
           nav.rideEvAt = nav.rideEvAt || {};
-          if (nav.rideEvAt[type] && now - nav.rideEvAt[type] < 20000) return;
+          if (!force && nav.rideEvAt[type] &&
+              now - nav.rideEvAt[type] < 20000) return;
           nav.rideEvAt[type] = now;
           rd.ev.push([type, +nav.currentPos.lat.toFixed(5), +nav.currentPos.lng.toFixed(5),
-                      Math.round((now - rd.start) / 1000), String(text || "").slice(0, 60),
+                      Math.round((now - rd.start) / 1000),
+                      String(text || "").slice(0, force ? 500 : 60),
                       nav.speedKmh == null ? -1 : Math.round(nav.speedKmh)]);
           rideSaveCurrent();
         }
