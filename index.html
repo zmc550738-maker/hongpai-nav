@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.50";
+      window.__APP_VERSION = "2026-12-14.51";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2358,7 +2358,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js"></script>
+    <script src="lkroute.js?v=2026-12-14.51"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -10640,191 +10640,230 @@
           });
         }
 
-        /* ===== 導航王路網候選（.46，重機模式）=====
-           有匯入 v4 路網（LK_GRAPH）時，先用 LK.plan 在導航王
-           路網上算最快合法路線，沿途每 6 公里挑導引點（附方位）
-           送 OSRM 產生 steps；長途 spacing 調成總公里數÷80 以上，
-           OSRM 座標不超過 100。bearings「方位,45」、radiuses 80、
-           continue_straight=true。任一 leg 有迴轉就移除該段前後
-           導引點重查（最多 3 輪）。結果照舊 parseOsrmRoute 完整
-           禁行掃描（含 banned／bannedStacked）＋Valhalla 複查，
-           通過才當候選，卡片標「導航王路網」。谷關～德基
-           （旗標 8）lkroute 一律不走，兩種模式皆然。 */
-        function lkPlanVias(origin, dest, avoidMountain, spacingM) {
+        /* ===== 導航王路網候選（.51，重機模式）=====
+           有匯入 v4 路網（LK_GRAPH）時，用 LK.plan 在導航王路網
+           上算最快合法路線，直接用回傳的完整 geometry 與每邊
+           路名／距離／時間產生 steps，完全不送 OSRM（.50 以前
+           導引點送 OSRM 會被抄國道捷徑或連線失敗）。轉彎依
+           進出方位差與路名變化判定，路口名由 enrichRouteLkNames
+           補。結果做完整禁行掃描（含 banned／bannedStacked）
+           ＋Valhalla 複查，通過才當候選，卡片標「導航王路網」。
+           谷關～德基（旗標 8）lkroute 一律不走，兩種模式皆然。 */
+        function lkPlanDirect(origin, dest, avoidMountain) {
           if (!LK_GRAPH || !window.LK || isCarMode()) return null;
           if (avoidMountain && nav.fuelWaypoint && nav.navigating &&
               haversineKm(dest, nav.fuelWaypoint) > 0.01) {
             var fw = nav.fuelWaypoint;
-            var p1 = lkPlanVias(origin, fw, true, spacingM);
+            var p1 = lkPlanDirect(origin, fw, true);
             var savedFw = nav.fuelWaypoint;
             nav.fuelWaypoint = null;
-            var p2 = lkPlanVias(fw, dest, true, spacingM);
+            var p2 = lkPlanDirect(fw, dest, true);
             nav.fuelWaypoint = savedFw;
-            if (p1 && p2) {
-              return { vias: p1.vias.concat([{
-                         lat: fw.lat, lng: fw.lng,
-                         bearing: p2.vias.length ? p2.vias[0].bearing
-                           : Math.round(bearingDeg(fw, dest)) }])
-                       .concat(p2.vias),
+            if (p1 && p2 && p1.geometry && p2.geometry) {
+              var off = p1.geometry.length - 1;
+              return { vias: (p1.vias || []).concat(p2.vias || []),
+                       geometry: p1.geometry.concat(
+                         p2.geometry.slice(1)),
+                       edges: p1.edges.concat(p2.edges.map(
+                         function (e) {
+                           return Object.assign({}, e, {
+                             startIdx: e.startIdx + off,
+                             endIdx: e.endIdx + off });
+                         })),
+                       distance: p1.distance + p2.distance,
+                       duration: p1.duration + p2.duration,
                        lkKm: p1.lkKm + p2.lkKm,
-                       lkMin: p1.lkMin + p2.lkMin };
+                       lkMin: p1.lkMin + p2.lkMin,
+                       snapFromM: p1.snapFromM, snapToM: p2.snapToM,
+                       snapFrom: p1.snapFrom, snapTo: p2.snapTo,
+                       fuelWaypoint: { lat: fw.lat, lng: fw.lng } };
             }
+            return null;
           }
           var plan = null;
           try {
             plan = LK.plan(LK_GRAPH, origin, dest,
-                           { avoidMountain: avoidMountain,
-                             spacing: spacingM || 1750 });
+                           { avoidMountain: avoidMountain });
           } catch (e) { return null; }
-          if (!plan) return null;
-          /* .50：導引點加密約 1.75km，長程 vias 可超過 98，
-             由 lkCandidateRoutes 分段請求（每段座標 <=100）合併，
-             不再抽稀，免 OSRM 在疏導引點間抄國道捷徑。 */
+          if (!plan || !plan.geometry || plan.geometry.length < 2 ||
+              !plan.edges || !plan.edges.length) return null;
           return plan;
         }
+        function lkRefOfName(name) {
+          var m = String(name || "").match(
+            /^(?:台|省道)(\d{1,2}(?:甲|乙|丙|丁)?)(?:線|號)?(?:\b|$|[^0-9])/);
+          if (m) return m[1];
+          m = String(name || "").match(
+            /^(?:縣道|市道)(\d{3}(?:甲|乙|丙|丁)?)/);
+          return m ? m[1] : "";
+        }
+        function lkTurnModifier(delta) {
+          var a = Math.abs(delta), side = delta > 0 ? "right" : "left";
+          if (a < 15) return "straight";
+          if (a < 45) return "slight " + side;
+          if (a < 120) return side;
+          if (a < 165) return "sharp " + side;
+          return "uturn";
+        }
+        /* LK plan → 與 parseOsrmRoute 相同格式的 route 物件 */
+        function lkRouteFromPlan(plan, origin, dest, avoidMountain) {
+          var geo = plan.geometry;
+          var latlngs = [{ lat: origin.lat, lng: origin.lng }]
+            .concat(geo)
+            .concat([{ lat: dest.lat, lng: dest.lng }]);
+          /* 去除重複／過近點（snap 點與起訖重合時），但保留
+             geometry index 對照：idxMap[geometryIdx] = latlngsIdx */
+          var pts = [], idxMap = [];
+          latlngs.forEach(function (p, i) {
+            if (pts.length &&
+                haversineKm(pts[pts.length - 1], p) * 1000 < 1) {
+              if (i >= 1 && i <= geo.length)
+                idxMap[i - 1] = pts.length - 1;
+              return;
+            }
+            pts.push(p);
+            if (i >= 1 && i <= geo.length) idxMap[i - 1] = pts.length - 1;
+          });
+          if (pts.length < 2) return null;
+          latlngs = pts;
+          var cum = [0];
+          for (var i = 1; i < latlngs.length; i++)
+            cum.push(cum[i - 1] +
+              haversineKm(latlngs[i - 1], latlngs[i]) * 1000);
+          /* 合併連續邊成 step：同路名、方位差小、匝道／高度層
+             不變就併；轉彎、換路名、上下匝道就開新 step */
+          var groups = [], cur = null;
+          plan.edges.forEach(function (e, ei) {
+            var prev = ei > 0 ? plan.edges[ei - 1] : null;
+            var delta = prev
+              ? ((e.bearingIn - prev.bearingOut + 540) % 360) - 180
+              : 0;
+            var nameChange = prev && (e.name || "") !== (prev.name || "");
+            var rampChange = prev && !!e.ramp !== !!prev.ramp;
+            var levelChange = prev && e.level !== prev.level;
+            var breakHere = !cur || Math.abs(delta) >= 30 ||
+              nameChange || rampChange ||
+              (levelChange && Math.abs(delta) >= 15);
+            if (!breakHere) {
+              cur.edges.push(e);
+              cur.duration += e.duration;
+              cur.endGeoIdx = e.endIdx;
+              return;
+            }
+            cur = { edges: [e], name: e.name || "",
+                    ref: lkRefOfName(e.name),
+                    duration: e.duration, delta: delta,
+                    ramp: !!e.ramp, prevRamp: prev ? !!prev.ramp : false,
+                    level: e.level,
+                    startGeoIdx: e.startIdx, endGeoIdx: e.endIdx,
+                    first: ei === 0 };
+            groups.push(cur);
+          });
+          var steps = [], acc = 0;
+          var alleyKm = 0, uturns = 0, rampCount = 0, noRefKm = 0;
+          groups.forEach(function (g, gi) {
+            var startIdx = gi === 0 ? 0 : idxMap[g.startGeoIdx];
+            var endIdx = gi === groups.length - 1
+              ? latlngs.length - 1 : idxMap[g.endGeoIdx];
+            var dist = Math.max(0, cum[endIdx] - cum[startIdx]);
+            var type, modifier;
+            if (g.first) { type = "depart"; modifier = ""; }
+            else if (g.ramp && !g.prevRamp) {
+              type = "on ramp";
+              modifier = Math.abs(g.delta) >= 15
+                ? lkTurnModifier(g.delta) : "straight";
+            } else if (!g.ramp && g.prevRamp) {
+              type = "off ramp";
+              modifier = Math.abs(g.delta) >= 15
+                ? lkTurnModifier(g.delta) : "straight";
+            } else if (Math.abs(g.delta) < 15) {
+              type = "new name"; modifier = "straight";
+            } else {
+              type = "turn"; modifier = lkTurnModifier(g.delta);
+            }
+            /* snap 段時間：起訖直線段以 30 km/h 估，併入首尾 step */
+            var dur = g.duration;
+            if (gi === 0 && plan.snapFromM)
+              dur += plan.snapFromM / (30 / 3.6);
+            if (gi === groups.length - 1 && plan.snapToM)
+              dur += plan.snapToM / (30 / 3.6);
+            var pt = latlngs[startIdx];
+            var st = {
+              type: type, modifier: modifier,
+              name: g.name, ref: g.ref,
+              destinations: "", exits: "", lanes: null,
+              distance: dist, duration: dur, cum: acc, leg: 0,
+              maneuver: { type: type, modifier: modifier,
+                          location: [pt.lng, pt.lat] },
+              classes: [], lat: pt.lat, lng: pt.lng,
+              lkLevel: g.level, lkRamp: g.ramp
+            };
+            st.instruction = instructionFor(st);
+            st.arrow = arrowFor(st);
+            steps.push(st);
+            acc += dist;
+            if (/巷|弄/.test(st.name)) alleyKm += dist / 1000;
+            if (modifier === "uturn") uturns++;
+            if (type === "on ramp" || type === "off ramp") rampCount++;
+            if (!st.ref) noRefKm += dist / 1000;
+          });
+          var lastPt = latlngs[latlngs.length - 1];
+          steps.push({ type: "arrive", modifier: "", name: "", ref: "",
+            destinations: "", exits: "", lanes: null, distance: 0,
+            duration: 0, cum: acc, leg: 0,
+            maneuver: { type: "arrive", modifier: "",
+                        location: [lastPt.lng, lastPt.lat] },
+            classes: [], lat: lastPt.lat, lng: lastPt.lng,
+            instruction: "抵達目的地", arrow: "arrive" });
+          var duration = steps.reduce(function (sum, st) {
+            return sum + (st.duration || 0);
+          }, 0);
+          var route = {
+            distance: cum[cum.length - 1], duration: duration,
+            rawDuration: duration,
+            latlngs: latlngs, cum: cum, steps: steps, blocked: [],
+            vehicleMode: "motorcycle", source: "lk",
+            viaLabel: "導航王路網",
+            direction: avoidMountain ? "lk" : "mountain",
+            directionLabel: avoidMountain
+              ? "導航王路網" : "⛰ 山路（導航王路網）",
+            planZones: avoidMountain ? [] : ["山路段"],
+            planNodes: [origin, dest],
+            viaPoints: plan.fuelWaypoint
+              ? [{ label: "加油站", lat: plan.fuelWaypoint.lat,
+                   lng: plan.fuelWaypoint.lng, kind: "fuel" }] : [],
+            lkKm: plan.lkKm, lkMin: plan.lkMin,
+            lkSnapFromM: plan.snapFromM, lkSnapToM: plan.snapToM,
+            alleyKm: alleyKm, uturns: uturns, rampCount: rampCount,
+            noRefKm: noRefKm,
+            qualitySec: alleyKm * 300 + uturns * 240 +
+                        rampCount * 40 + noRefKm * 6,
+            uturnPenaltySec: uturns * 60
+          };
+          /* 完整禁行掃描：路名／谷關～德基／motorway／
+             banned／bannedStacked／aux，含路口名補齊 */
+          return scanRouteComplete(route);
+        }
         function lkCandidateRoutes(origin, dest, avoidMountain) {
-          function runWithSpacing(spacingM, isDenseRetry) {
-          var plan = lkPlanVias(origin, dest, avoidMountain, spacingM);
+          var plan = lkPlanDirect(origin, dest, avoidMountain);
           if (!plan) {
-            if (avoidMountain && LK_GRAPH && !isCarMode() && !isDenseRetry)
+            if (avoidMountain && LK_GRAPH && !isCarMode())
               nav.lkDiagMain =
                 "導航王路網算不出路線（起訖點可能不在路網涵蓋範圍）";
             return Promise.resolve([]);
           }
-          var vias = plan.vias.map(function (v) {
-            return { label: "導航王路網", kind: "lk",
-                     lat: v.lat, lng: v.lng, bearing: v.bearing };
-          });
-          /* 分段請求：每段座標 <=100，段界共用導引點；
-             radius 30、bearings 方位,30，吸附更嚴格 */
-          function fetchChunked(points) {
-            var chunks = [];
-            for (var i = 0; i < points.length - 1; i += 99)
-              chunks.push({ start: i,
-                pts: points.slice(i, Math.min(i + 100, points.length)) });
-            return Promise.all(chunks.map(function (ch) {
-              var radiuses = ch.pts.map(function (_, j) {
-                return (j === 0 || j === ch.pts.length - 1)
-                  ? "" : "30";
-              }).join(";");
-              return fetchOsrmRoutes(ch.pts, {
-                radiuses: radiuses, continueStraight: true,
-                alternatives: 0, bearingRange: 30
-              }).then(function (routes) {
-                var route = routes.filter(function (r) {
-                  return !r.blocked.length;
-                }).sort(function (a, b) {
-                  return a.duration - b.duration;
-                })[0] || routes[0] || null;
-                if (route) route.steps.forEach(function (st) {
-                  if (st.leg != null) st.leg += ch.start;
-                });
-                return route;
-              });
-            })).then(function (parts) {
-              if (parts.some(function (r) { return !r; })) return null;
-              if (parts.length === 1) return parts[0];
-              var merged = parts[0];
-              parts.slice(1).forEach(function (r) {
-                var offDist = merged.distance;
-                r.steps.forEach(function (st) {
-                  st.cum = (st.cum || 0) + offDist;
-                  merged.steps.push(st);
-                });
-                merged.latlngs = merged.latlngs.concat(
-                  r.latlngs.slice(1));
-                merged.distance += r.distance;
-                merged.duration += r.duration;
-                merged.rawDuration += r.rawDuration || 0;
-                (r.blocked || []).forEach(function (b) {
-                  if (merged.blocked.indexOf(b) === -1)
-                    merged.blocked.push(b);
-                });
-                merged.freewayKm += r.freewayKm || 0;
-                merged.alleyKm += r.alleyKm || 0;
-                merged.uturns += r.uturns || 0;
-                merged.rampCount += r.rampCount || 0;
-                merged.noRefKm += r.noRefKm || 0;
-                merged.warn9ding += r.warn9ding || 0;
-                merged.note3jia += r.note3jia || 0;
-                merged.scannedSteps += r.scannedSteps || 0;
-                Object.keys(r.refKm || {}).forEach(function (k) {
-                  merged.refKm[k] = (merged.refKm[k] || 0) + r.refKm[k];
-                });
-              });
-              merged.cum = [0];
-              for (var i = 1; i < merged.latlngs.length; i++)
-                merged.cum.push(merged.cum[i - 1] +
-                  haversineKm(merged.latlngs[i - 1],
-                              merged.latlngs[i]) * 1000);
-              merged.qualitySec = merged.alleyKm * 300 +
-                merged.uturns * 240 + merged.rampCount * 40 +
-                merged.noRefKm * 6;
-              merged.mountainControl =
-                mountainControlSegments(merged);
-              return merged;
-            });
+          var route = null;
+          try {
+            route = lkRouteFromPlan(plan, origin, dest, avoidMountain);
+          } catch (e) { route = null; }
+          if (!route) {
+            if (avoidMountain && !isCarMode())
+              nav.lkDiagMain = "導航王路網路線產生失敗";
+            return Promise.resolve([]);
           }
-          function attempt(points, round) {
-            return fetchChunked(points).then(function (route) {
-              if (!route) {
-                if (avoidMountain && !isDenseRetry)
-                  nav.lkDiagMain = "導航王導引點送 OSRM 後無路線回應";
-                return [];
-              }
-              var uturnLegs = {}, uturnCount = 0;
-              route.steps.forEach(function (st) {
-                if (st.modifier !== "uturn" || st.leg == null) return;
-                if (st.leg === 0 && (st.cum || 0) <= 300) return;
-                uturnLegs[st.leg] = true; uturnCount++;
-              });
-              var legs = Object.keys(uturnLegs).map(Number);
-              if (legs.length && round < 3 && points.length > 2) {
-                var drop = {};
-                legs.forEach(function (leg) {
-                  if (leg > 0) drop[leg] = true;
-                  if (leg + 1 < points.length - 1) drop[leg + 1] = true;
-                });
-                var next = points.filter(function (_, i) {
-                  return !drop[i];
-                });
-                if (next.length >= 2 && next.length < points.length)
-                  return attempt(next, round + 1);
-              }
-              route.source = "lk";
-              route.viaLabel = "導航王路網";
-              route.direction = avoidMountain ? "lk" : "mountain";
-              route.directionLabel = avoidMountain
-                ? "導航王路網" : "⛰ 山路（導航王路網）";
-              route.planZones = avoidMountain ? [] : ["山路段"];
-              route.planNodes = points;
-              route.viaPoints = points.slice(1, -1).map(function (pt) {
-                return { label: pt.label || "", lat: pt.lat,
-                         lng: pt.lng, kind: pt.kind || "" };
-              });
-              route.lkKm = plan.lkKm; route.lkMin = plan.lkMin;
-              route.lkUturnRounds = round;
-              route.uturnPenaltySec = uturnCount * 60;
-              if (avoidMountain && !route.blocked.length)
-                nav.lkDiagMain = "";
-              return [route];
-            }).catch(function () {
-              if (avoidMountain && !isDenseRetry)
-                nav.lkDiagMain = "導航王導引點送 OSRM 連線失敗";
-              return [];
-            });
-          }
-          return attempt([origin].concat(vias).concat([dest]), 0);
-          }
-          return runWithSpacing(1750, false).then(function (routes) {
-            var r = routes[0];
-            /* 被禁行擋下（OSRM 抄捷徑）：加密到 900m 自動重試一次 */
-            if (!r || !r.blocked.length) return routes;
-            return runWithSpacing(900, true).then(function (dense) {
-              return (dense[0] && !dense[0].blocked.length)
-                ? dense : routes;
-            }).catch(function () { return routes; });
-          });
+          if (avoidMountain && !route.blocked.length)
+            nav.lkDiagMain = "";
+          return Promise.resolve([route]);
         }
         /* 三種模式分別產生、分別挑選（每種都比較順／逆時針兩方向）。
            某模式自己的候選全含禁行路段時：best／shortest 退回其他模式

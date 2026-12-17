@@ -2,6 +2,8 @@
    - 路網資料只來自使用者手機上的個人資料包（IndexedDB），不得放進 repo；本檔只有程式
    - LK.loadGraph(arrayBuffer)：解析已解壓的 LKG4，自建 CSR 與 1 公里格網
    - LK.plan(G, from, to, opts)：A* 算最快路線，回傳導引點 [{lat,lng,bearing}]
+       與完整 geometry [{lat,lng}]、edges [{name,distance,duration,
+       level,ramp,startIdx,endIdx,bearingIn,bearingOut}]（.51 直接導航用）
        opts.avoidMountain（預設 true）：山區管制框內路段權重 ×8（山路卡設 false）
        opts.spacing：導引點間距（公尺，預設 6000）
        谷關～德基（旗標 8）一律不走
@@ -209,6 +211,65 @@
     }
     return { vias: out, km: acc / 1000 };
   }
+  /* 完整幾何：沿 A* arcs 串接每邊 shape（反向弧倒轉），
+     每邊記路名／形狀長度／時間（W/10 秒，不含避山權重膨脹）／
+     高度層／匝道旗標／在 geometry 的起訖 index／進出方位。
+     App 直接用這份 geometry 產生 steps，不再送 OSRM。 */
+  function bearingXY(ax, ay, bx, by) {
+    return (Math.atan2(bx - ax, by - ay) / R + 360) % 360;
+  }
+  function edgeBearing(pts, fromStart) {
+    /* 取頭／尾約 50 公尺的方位，避免短形狀段抖動 */
+    var i, acc = 0;
+    if (fromStart) {
+      for (i = 1; i < pts.length; i++) {
+        acc += Math.hypot(pts[i][0] - pts[i - 1][0],
+                          pts[i][1] - pts[i - 1][1]);
+        if (acc >= 50 || i === pts.length - 1)
+          return bearingXY(pts[0][0], pts[0][1], pts[i][0], pts[i][1]);
+      }
+    } else {
+      for (i = pts.length - 2; i >= 0; i--) {
+        acc += Math.hypot(pts[i + 1][0] - pts[i][0],
+                          pts[i + 1][1] - pts[i][1]);
+        if (acc >= 50 || i === 0)
+          return bearingXY(pts[i][0], pts[i][1],
+                           pts[pts.length - 1][0],
+                           pts[pts.length - 1][1]);
+      }
+    }
+    return 0;
+  }
+  function planGeometry(G, path) {
+    var geometry = [], edges = [], totalM = 0, totalSec = 0;
+    for (var i = 0; i < path.arcs.length; i++) {
+      /* path.arcs 是 CSR arc index，要經 G.ARC 換成邊號＋反向位元 */
+      var arc = G.ARC[path.arcs[i]], e = arc & 0x7fffffff;
+      var pts = edgeShape(G, e);
+      if (arc & 0x80000000) pts = pts.slice().reverse();
+      var dist = 0;
+      for (var j = 1; j < pts.length; j++)
+        dist += Math.hypot(pts[j][0] - pts[j - 1][0],
+                           pts[j][1] - pts[j - 1][1]);
+      var startIdx = geometry.length ? geometry.length - 1 : 0;
+      for (var k = geometry.length ? 1 : 0; k < pts.length; k++) {
+        var ll = tm2Inv(pts[k][0], pts[k][1]);
+        geometry.push({ lat: ll.lat, lng: ll.lng });
+      }
+      var dur = G.W[e] / 10;
+      edges.push({ name: G.names[G.NM[e]] || "",
+                   distance: dist, duration: dur,
+                   level: (G.F[e] >> 5) & 3,
+                   ramp: !!(G.F[e] & 4),
+                   mountain: !!(G.F[e] & 1),
+                   startIdx: startIdx, endIdx: geometry.length - 1,
+                   bearingIn: edgeBearing(pts, true),
+                   bearingOut: edgeBearing(pts, false) });
+      totalM += dist; totalSec += dur;
+    }
+    return { geometry: geometry, edges: edges,
+             distance: totalM, duration: totalSec };
+  }
   function plan(G, from, to, opts) {
     opts = opts || {};
     var a = nearest(G, from.lat, from.lng), b = nearest(G, to.lat, to.lng);
@@ -217,7 +278,17 @@
     if (!p) return null;
     var sp = opts.spacing || 6000, v = vias(G, p, sp);
     if (v.vias.length > 90) v = vias(G, p, Math.ceil(v.km * 1000 / 90));
-    return { vias: v.vias, lkKm: v.km, lkMin: p.sec / 60, snapFromM: a.distM, snapToM: b.distM };
+    var geo = planGeometry(G, p);
+    function nodeLL(n) {
+      var ll = tm2Inv(G.XY[2 * n], G.XY[2 * n + 1]);
+      return { lat: ll.lat, lng: ll.lng };
+    }
+    return { vias: v.vias, lkKm: geo.distance / 1000,
+             lkMin: geo.duration / 60,
+             geometry: geo.geometry, edges: geo.edges,
+             distance: geo.distance, duration: geo.duration,
+             snapFromM: a.distM, snapToM: b.distM,
+             snapFrom: nodeLL(a.node), snapTo: nodeLL(b.node) };
   }
   /* 路口名稱：轉彎點 25 公尺內最近的路網節點，列出交會的其他路名（排除目前路名、空白、巷弄）
      回傳例：["中山路", "民族路"] → App 組成「中山路口」或「中山路／民族路口」 */
