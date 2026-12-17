@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.70";
+      window.__APP_VERSION = "2026-12-14.71";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2435,7 +2435,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.70"></script>
+    <script src="lkroute.js?v=2026-12-14.71"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -4528,8 +4528,19 @@
            只看路名本身，不看指示牌 destinations（匝道指向國道
            不算已在國道上）；省道 ref 與國道重號（台1／台3），
            不能單看 ref。國3甲也算國道里程。 */
+        /* 14.71：國道類字樣（國道、高速公路、蔣渭水、雪山隧道、雪隧、
+           水沙連）後面直接接路／街／巷／弄／大道，是一般道路的路名
+           （三重國道路、頭城雪隧路、埔里水沙連街），不是國道：比對
+           前先把這種寫法拿掉。「國道1號」「水沙連高速公路」
+           「高速公路聯絡道」這類照樣是國道；只影響國道字樣，
+           快速道路、高架、自行車道等其他規則不受影響 */
+        var STREET_FREEWAY_WORD_RE =
+          /(國道|高速公路|蔣渭水|雪山隧道|雪隧|水沙連)(?=路|街|巷|弄|大道)/g;
+        function stripStreetFreewayWords(text) {
+          return String(text || "").replace(STREET_FREEWAY_WORD_RE, "");
+        }
         function isFreewayStepName(name, ref) {
-          var nameN = normalizeRoadText(name);
+          var nameN = stripStreetFreewayWords(normalizeRoadText(name));
           if (!nameN) return false;
           if (/高速公路|國道|蔣渭水|雪山隧道|雪隧|高雄支線|台南支線|機場支線|桃園環線|台中環線|水湳支線|水沙連|台北聯絡線|台北聯絡道/.test(nameN)) return true;
           if (/國(1甲|3甲|10|2|4|6|8|1|3|5)(號|線|甲)?/.test(nameN)) return true;
@@ -4881,12 +4892,20 @@
            台一高架道路 25.0614～25.0616、121.4691～121.4865
            （三重台1中山高架同一走廊，框涵蓋新莊～台北橋）；
            安朔高架橋 22.2645～22.2925、120.8377～120.8703。
-           沒有座標時（只看路名的預篩）維持舊行為只看路名。 */
+           沒有座標時（只看路名的預篩）維持舊行為只看路名。
+           14.71：台1線中山高架是同一條（使用者確認）：起自三重
+           忠孝橋、止於泰山民生路口，約 7.1 公里，開放 250cc 以上
+           大型重機。導航王路網把它分成三個名字：中山路高架道路
+           （三重忠孝橋端 25.0536～25.0615、121.4838～121.4979）、
+           台一高架道路、台一線高架橋（新莊～泰山 25.0470～25.0615、
+           121.4347～121.4728），全部列入；框改成只框這條走廊
+           （各端外留約 1 公里），其他地方的台1高架照樣擋。 */
         var USER_ELEVATED_OK = [
           { names: ["林口高架橋"],
             s: 25.105, n: 25.140, w: 121.275, e: 121.320 },
-          { names: ["台一高架道路", "中山高架道路", "台1高架"],
-            s: 25.030, n: 25.085, w: 121.400, e: 121.515 },
+          { names: ["台一高架道路", "中山高架道路", "中山路高架道路",
+                    "台1高架", "台一線高架", "台1線高架"],
+            s: 25.038, n: 25.070, w: 121.425, e: 121.510 },
           { names: ["安朔高架橋"],
             s: 22.245, n: 22.310, w: 120.815, e: 120.890 }
         ];
@@ -5080,9 +5099,12 @@
           var segHit = forbiddenSegmentHit(name, refParts, pos);
           if (segHit) return hit(segHit.label);
           var i, p;
+          /* 14.71：一般道路名裡的國道字樣（國道路、雪隧路、水沙連街）
+             不算國道 */
+          var nameFw = stripStreetFreewayWords(nameStrip.text);
           for (i = 0; i < BAD_ROAD_PATTERNS.length; i++) {
             p = BAD_ROAD_PATTERNS[i];
-            if (nameStrip.text.indexOf(p) !== -1) {
+            if (nameFw.indexOf(p) !== -1) {
               return hit(name || p, forbiddenKindForPattern(p));
             }
           }
@@ -5099,7 +5121,7 @@
              新北台1三重中山高架（中山高架道路／台1高架）、
              台9南迴改安朔高架橋
              不套用「市區高架禁行機車」規則（使用者確認紅牌可行駛） */
-          var userElevOk = /林口高架橋|台一高架道路|中山高架道路|台1高架|安朔高架橋/.test(nameStrip.text) &&
+          var userElevOk = /林口高架橋|台一高架道路|中山高架道路|中山路高架道路|台1高架|台一線高架|台1線高架|安朔高架橋/.test(nameStrip.text) &&
             userElevatedOk(nameStrip.text, posOne);
           if (/高架/.test(nameStrip.text) && !refParts.length && !userElevOk &&
               !allowedElevated(name, posOne)) {
