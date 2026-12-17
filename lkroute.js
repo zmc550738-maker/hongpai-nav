@@ -72,18 +72,39 @@
       TGT[k] = v; ARC[k] = e;
       if (!(F[e] & 16)) { k = fill[v]++; TGT[k] = u; ARC[k] = (e | 0x80000000) >>> 0; }
     }
-    /* 1 公里格網：節點（找起訖）與邊（找目前路段） */
-    var cell = new Map(), ecell = new Map();
-    function key(x, y) { return ((x / 1000) | 0) * 100000 + ((y / 1000) | 0); }
-    for (i = 0; i < N; i++) { var kk = key(XY[2 * i], XY[2 * i + 1]); var l = cell.get(kk); if (!l) cell.set(kk, l = []); l.push(i); }
-    for (e = 0; e < K; e++) {
-      var s0 = EU[e], s1 = EV[e];
-      var k1 = key(XY[2 * s0], XY[2 * s0 + 1]), k2 = key(XY[2 * s1], XY[2 * s1 + 1]);
-      var l1 = ecell.get(k1); if (!l1) ecell.set(k1, l1 = []); l1.push(e);
-      if (k2 !== k1) { var l2 = ecell.get(k2); if (!l2) ecell.set(k2, l2 = []); l2.push(e); }
+    /* 1 公里格網（密集陣列＋計數排序，不用 Map，省記憶體）：節點找起訖、邊找目前路段 */
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (i = 0; i < N; i++) {
+      var gx0 = XY[2 * i], gy0 = XY[2 * i + 1];
+      if (gx0 < minX) minX = gx0; if (gx0 > maxX) maxX = gx0;
+      if (gy0 < minY) minY = gy0; if (gy0 > maxY) maxY = gy0;
+    }
+    var gx = Math.floor(minX / 1000), gy = Math.floor(minY / 1000);
+    var GW = Math.floor(maxX / 1000) - gx + 1, GH = Math.floor(maxY / 1000) - gy + 1;
+    function cellOf(x, y) { return (Math.floor(x / 1000) - gx) * GH + (Math.floor(y / 1000) - gy); }
+    function buildIndex(count, cellsOfItem) {
+      var start = new Uint32Array(GW * GH + 1), tmp = [0, 0], c, j, t;
+      for (j = 0; j < count; j++) { t = cellsOfItem(j, tmp); for (c = 0; c < t; c++) start[tmp[c] + 1]++; }
+      for (j = 0; j < GW * GH; j++) start[j + 1] += start[j];
+      var items = new Uint32Array(start[GW * GH]), pos = start.slice(0, GW * GH);
+      for (j = 0; j < count; j++) { t = cellsOfItem(j, tmp); for (c = 0; c < t; c++) items[pos[tmp[c]]++] = j; }
+      return { start: start, items: items };
+    }
+    var nodeIdx = buildIndex(N, function (n, out) { out[0] = cellOf(XY[2 * n], XY[2 * n + 1]); return 1; });
+    var edgeIdx = buildIndex(K, function (e2, out) {
+      var a = cellOf(XY[2 * EU[e2]], XY[2 * EU[e2] + 1]), b = cellOf(XY[2 * EV[e2]], XY[2 * EV[e2] + 1]);
+      out[0] = a; if (b !== a) { out[1] = b; return 2; } return 1;
+    });
+    function cellList(idx, cx, cy) {
+      var ix = cx - gx, iy = cy - gy;
+      if (ix < 0 || iy < 0 || ix >= GW || iy >= GH) return null;
+      var c = ix * GH + iy;
+      return { items: idx.items, from: idx.start[c], to: idx.start[c + 1] };
     }
     return { N: N, K: K, M: M, XY: XY, EU: EU, EV: EV, W: W, F: F, NM: NM, SOFF: SOFF, SP: SP,
-             names: names, OFF: OFF, TGT: TGT, ARC: ARC, cell: cell, ecell: ecell, key: key };
+             names: names, OFF: OFF, TGT: TGT, ARC: ARC,
+             nodeCell: function (cx, cy) { return cellList(nodeIdx, cx, cy); },
+             edgeCell: function (cx, cy) { return cellList(edgeIdx, cx, cy); } };
   }
 
   /* 邊的完整形狀（TM2 公尺），方向 u→v */
@@ -95,41 +116,46 @@
     return pts;
   }
   function nearest(G, lat, lng) {
-    var xy = tm2Fwd(lat, lng), cx = (xy[0] / 1000) | 0, cy = (xy[1] / 1000) | 0, best = -1, bd = Infinity;
+    var xy = tm2Fwd(lat, lng), cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000), best = -1, bd = Infinity;
     for (var r = 0; r <= 3 && best < 0; r++)
       for (var dx = -r; dx <= r; dx++) for (var dy = -r; dy <= r; dy++) {
-        var lst = G.cell.get((cx + dx) * 100000 + (cy + dy)); if (!lst) continue;
-        for (var j = 0; j < lst.length; j++) {
-          var n = lst[j], ex = G.XY[2 * n] - xy[0], ey = G.XY[2 * n + 1] - xy[1], d = ex * ex + ey * ey;
+        var lst = G.nodeCell(cx + dx, cy + dy); if (!lst) continue;
+        for (var j = lst.from; j < lst.to; j++) {
+          var n = lst.items[j], ex = G.XY[2 * n] - xy[0], ey = G.XY[2 * n + 1] - xy[1], d = ex * ex + ey * ey;
           if (d < bd) { bd = d; best = n; }
         }
       }
     return best < 0 ? null : { node: best, distM: Math.sqrt(bd) };
   }
-  /* 目前所在路段：最近的邊（30 公尺內），有行進方向時只取方向差 45 度內（雙向路兩個方向都算） */
+  /* 目前所在路段：最近的邊（30 公尺內），有行進方向時只取方向差 45 度內（雙向路兩個方向都算）。
+     高架與平面重疊時（另一高度層的邊距離只多 10 公尺內）level 回傳 -1（無法確定），
+     App 遇到 -1 不做高架／平面過濾，寧可多響不要漏響 */
   function roadAt(G, lat, lng, heading) {
-    var xy = tm2Fwd(lat, lng), cx = (xy[0] / 1000) | 0, cy = (xy[1] / 1000) | 0, best = null;
+    var xy = tm2Fwd(lat, lng), cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000);
+    var bestPer = {}, best = null;
     for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
-      var lst = G.ecell.get((cx + dx) * 100000 + (cy + dy)); if (!lst) continue;
-      for (var j = 0; j < lst.length; j++) {
-        var e = lst[j], pts = edgeShape(G, e);
+      var lst = G.edgeCell(cx + dx, cy + dy); if (!lst) continue;
+      for (var j = lst.from; j < lst.to; j++) {
+        var e = lst.items[j], pts = edgeShape(G, e), lv = (G.F[e] >> 5) & 3;
         for (var s = 0; s + 1 < pts.length; s++) {
           var ax = pts[s][0], ay = pts[s][1], bx = pts[s + 1][0], by = pts[s + 1][1];
           var vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy;
           var t = L2 ? Math.max(0, Math.min(1, ((xy[0] - ax) * vx + (xy[1] - ay) * vy) / L2)) : 0;
           var d = Math.hypot(xy[0] - ax - t * vx, xy[1] - ay - t * vy);
-          if (d > 30 || (best && d >= best.distM)) continue;
+          if (d > 30) continue;
           if (heading != null && L2) {
             var brg = (Math.atan2(vx, vy) / R + 360) % 360, diff = Math.abs(((heading - brg) % 360 + 540) % 360 - 180);
-            var ok = diff <= 45 || (!(G.F[e] & 16) && diff >= 135);
-            if (!ok) continue;
+            if (!(diff <= 45 || (!(G.F[e] & 16) && diff >= 135))) continue;
           }
-          best = { edge: e, distM: d };
+          if (!bestPer[lv] || d < bestPer[lv].distM) bestPer[lv] = { edge: e, distM: d };
+          if (!best || d < best.distM) best = { edge: e, distM: d, level: lv };
         }
       }
     }
     if (!best) return null;
-    return { name: G.names[G.NM[best.edge]] || "", level: (G.F[best.edge] >> 5) & 3, distM: best.distM };
+    var level = best.level;
+    for (var k in bestPer) if (+k !== best.level && bestPer[k].distM <= best.distM + 10) { level = -1; break; }
+    return { name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM };
   }
   function astar(G, s, t, avoidMountain) {
     var N = G.N, g = new Float64Array(N), prevNode = new Int32Array(N), prevArc = new Int32Array(N);
