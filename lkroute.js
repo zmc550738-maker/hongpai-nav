@@ -96,17 +96,42 @@
     var GW = Math.floor(maxX / 1000) - gx + 1, GH = Math.floor(maxY / 1000) - gy + 1;
     function cellOf(x, y) { return (Math.floor(x / 1000) - gx) * GH + (Math.floor(y / 1000) - gy); }
     function buildIndex(count, cellsOfItem) {
-      var start = new Uint32Array(GW * GH + 1), tmp = [0, 0], c, j, t;
-      for (j = 0; j < count; j++) { t = cellsOfItem(j, tmp); for (c = 0; c < t; c++) start[tmp[c] + 1]++; }
+      var start = new Uint32Array(GW * GH + 1), c, j, cells;
+      for (j = 0; j < count; j++) {
+        cells = cellsOfItem(j);
+        for (c = 0; c < cells.length; c++) start[cells[c] + 1]++;
+      }
       for (j = 0; j < GW * GH; j++) start[j + 1] += start[j];
       var items = new Uint32Array(start[GW * GH]), pos = start.slice(0, GW * GH);
-      for (j = 0; j < count; j++) { t = cellsOfItem(j, tmp); for (c = 0; c < t; c++) items[pos[tmp[c]]++] = j; }
+      for (j = 0; j < count; j++) {
+        cells = cellsOfItem(j);
+        for (c = 0; c < cells.length; c++) items[pos[cells[c]]++] = j;
+      }
       return { start: start, items: items };
     }
-    var nodeIdx = buildIndex(N, function (n, out) { out[0] = cellOf(XY[2 * n], XY[2 * n + 1]); return 1; });
-    var edgeIdx = buildIndex(K, function (e2, out) {
-      var a = cellOf(XY[2 * EU[e2]], XY[2 * EU[e2] + 1]), b = cellOf(XY[2 * EV[e2]], XY[2 * EV[e2] + 1]);
-      out[0] = a; if (b !== a) { out[1] = b; return 2; } return 1;
+    var nodeIdx = buildIndex(N, function (n) {
+      return [cellOf(XY[2 * n], XY[2 * n + 1])];
+    });
+    /* .73：邊索引登記整段形狀外框涵蓋的所有格子（舊版只登記
+       兩端點，長邊中段 roadAt 查不到、路名層級漏判）。 */
+    var edgeIdx = buildIndex(K, function (e2) {
+      var x = XY[2 * EU[e2]], y = XY[2 * EU[e2] + 1];
+      var minX2 = x, maxX2 = x, minY2 = y, maxY2 = y;
+      for (var s2 = SOFF[e2]; s2 < SOFF[e2 + 1]; s2++) {
+        x += SP[2 * s2]; y += SP[2 * s2 + 1];
+        if (x < minX2) minX2 = x; if (x > maxX2) maxX2 = x;
+        if (y < minY2) minY2 = y; if (y > maxY2) maxY2 = y;
+      }
+      x = XY[2 * EV[e2]]; y = XY[2 * EV[e2] + 1];
+      if (x < minX2) minX2 = x; if (x > maxX2) maxX2 = x;
+      if (y < minY2) minY2 = y; if (y > maxY2) maxY2 = y;
+      var cells = [];
+      for (var cx2 = Math.floor(minX2 / 1000);
+           cx2 <= Math.floor(maxX2 / 1000); cx2++)
+        for (var cy2 = Math.floor(minY2 / 1000);
+             cy2 <= Math.floor(maxY2 / 1000); cy2++)
+          cells.push(cellOf(cx2 * 1000, cy2 * 1000));
+      return cells;
     });
     function cellList(idx, cx, cy) {
       var ix = cx - gx, iy = cy - gy;
@@ -130,14 +155,19 @@
   }
   function nearest(G, lat, lng) {
     var xy = tm2Fwd(lat, lng), cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000), best = -1, bd = Infinity;
-    for (var r = 0; r <= 3 && best < 0; r++)
+    /* .73：逐圈擴大，直到已找到的距離小於下一圈的最小可能
+       距離才停，保證是真最近（舊版找到任一就停）。 */
+    for (var r = 0; r <= 20; r++) {
       for (var dx = -r; dx <= r; dx++) for (var dy = -r; dy <= r; dy++) {
+        if (r && Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
         var lst = G.nodeCell(cx + dx, cy + dy); if (!lst) continue;
         for (var j = lst.from; j < lst.to; j++) {
           var n = lst.items[j], ex = G.XY[2 * n] - xy[0], ey = G.XY[2 * n + 1] - xy[1], d = ex * ex + ey * ey;
           if (d < bd) { bd = d; best = n; }
         }
       }
+      if (best >= 0 && Math.sqrt(bd) < r * 1000) break;
+    }
     return best < 0 ? null : { node: best, distM: Math.sqrt(bd) };
   }
   /* 目前所在路段：最近的邊（30 公尺內），有行進方向時只取方向差 45 度內（雙向路兩個方向都算）。
@@ -145,11 +175,14 @@
      App 遇到 -1 不做高架／平面過濾，寧可多響不要漏響 */
   function roadAt(G, lat, lng, heading) {
     var xy = tm2Fwd(lat, lng), cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000);
-    var bestPer = {}, best = null;
+    var bestPer = {}, best = null, seenEdge = {};
     for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
       var lst = G.edgeCell(cx + dx, cy + dy); if (!lst) continue;
       for (var j = lst.from; j < lst.to; j++) {
-        var e = lst.items[j], pts = edgeShape(G, e), lv = (G.F[e] >> 5) & 3;
+        var e = lst.items[j];
+        if (seenEdge[e]) continue;
+        seenEdge[e] = 1;
+        var pts = edgeShape(G, e), lv = (G.F[e] >> 5) & 3;
         for (var s = 0; s + 1 < pts.length; s++) {
           var ax = pts[s][0], ay = pts[s][1], bx = pts[s + 1][0], by = pts[s + 1][1];
           var vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy;
