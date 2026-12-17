@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.60";
+      window.__APP_VERSION = "2026-12-14.61";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2093,7 +2093,7 @@
                 <button type="button" class="btn-replan" id="navReplanBtn" hidden>手動重新規劃路線</button>
                 <button type="button" class="btn-ghost" id="navRetryBtn" hidden>重新規劃整段路線</button>
                 <button type="button" class="btn-ghost btn-clear" id="navClearBtn">清除路線（結束導航）</button>
-                <button type="button" class="btn-ghost" id="fuelBtn">⛽ 附近加油站</button>
+                <button type="button" class="btn-ghost" id="fuelBtn" aria-expanded="false" aria-controls="fuelList">⛽ 附近加油站</button>
               </div>
               <div class="fuel-list" id="fuelList" hidden aria-live="polite"></div>
               <div class="orient-row" id="rideOrientRow">
@@ -2359,7 +2359,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.60"></script>
+    <script src="lkroute.js?v=2026-12-14.61"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -6259,6 +6259,28 @@
           out.sort(function (x, y) { return x.aheadM - y.aheadM; });
           return out;
         }
+        /* 14.61：附近加油站按鈕可開可收，收起時按鈕回到原文字 */
+        function setFuelListOpen(open) {
+          var box = document.getElementById("fuelList");
+          if (box && !open) box.hidden = true;
+          var btn = document.getElementById("fuelBtn");
+          if (btn) {
+            btn.textContent = open ? "⛽ 收起加油站" : "⛽ 附近加油站";
+            btn.setAttribute("aria-expanded", open ? "true" : "false");
+          }
+        }
+        function toggleFuelList() {
+          var box = document.getElementById("fuelList");
+          if (box && !box.hidden) { setFuelListOpen(false); return; }
+          renderFuelList();
+          setFuelListOpen(!!(box && !box.hidden));
+        }
+        /* 沿路線距離：投影點就在目前位置旁（或剛經過 100 公尺內）
+           不寫「還有 0.0 公里」，改寫「就在目前位置旁」 */
+        function fuelAheadText(stn) {
+          return stn.aheadM < 100 ? "就在目前位置旁"
+            : "前方 " + fmtDist(stn.aheadM);
+        }
         function renderFuelList() {
           var box = document.getElementById("fuelList");
           if (!box) return;
@@ -6280,8 +6302,8 @@
             return '<button type="button" class="fuel-item" data-fuel-idx="' + i + '">' +
               escapeHtml(stn.name || "加油站") +
               (stn.brand ? "（" + escapeHtml(stn.brand) + "）" : "") +
-              '<small>還有 ' + (stn.aheadM / 1000).toFixed(1) +
-              ' 公里・離路線 ' + Math.round(stn.off) + ' 公尺，點一下加成途經點</small></button>';
+              '<small>' + fuelAheadText(stn) +
+              '・離路線 ' + fmtDist(stn.off) + '，點一下加成途經點</small></button>';
           }).join("");
           box.hidden = false;
           box.querySelectorAll("[data-fuel-idx]").forEach(function (btn) {
@@ -6293,7 +6315,7 @@
                 return;
               }
               nav.fuelWaypoint = stn;
-              box.hidden = true;
+              setFuelListOpen(false);
               closeRideMenu();
               showNavAlert("已加入途經點：" + escapeHtml(stn.name || "加油站") +
                 "，重新規劃中…", false);
@@ -6315,7 +6337,7 @@
           var btn = document.getElementById("fuelBtn");
           if (btn && !btn._wired) {
             btn._wired = true;
-            btn.addEventListener("click", renderFuelList);
+            btn.addEventListener("click", toggleFuelList);
           }
           document.querySelectorAll(".fuel-reminder-btn").forEach(function (b) {
             if (b._wired) return; b._wired = true;
@@ -6351,8 +6373,9 @@
           if (!list.length) return;
           nav.fuelReminded = true;
           var stn = list[0];
-          speak("前方" + (stn.aheadM / 1000).toFixed(1) +
-            "公里有加油站，" + (stn.name || "") + "，記得加油",
+          speak((stn.aheadM < 100 ? "附近"
+                 : "前方" + fmtDist(stn.aheadM).replace(/ /g, "")) +
+            "有加油站，" + (stn.name || "") + "，記得加油",
             false, VP.INFO, "fuel");
         }
         initFuelUi();
@@ -12878,13 +12901,14 @@
               try { fn({ originalEvent: true }); } catch (e) { /* 單一處理失敗不影響其他 */ }
             });
           }
-          function physical(t) {
+          function physical(t, tiltOverride) {
             var dy = (t.padTop - t.padBottom) / 2;
             var lat = t.lat, lng = t.lng;
             if (dy) {
               var mpp = 156543.03392 * Math.cos(lat * Math.PI / 180) /
                         Math.pow(2, t.zoom + GM_ZOFF);
-              var ahead = dy * mpp / Math.max(0.4, Math.cos(t.pitch * Math.PI / 180));
+              var tiltUsed = tiltOverride != null ? tiltOverride : t.pitch;
+              var ahead = dy * mpp / Math.max(0.4, Math.cos(tiltUsed * Math.PI / 180));
               var b = t.bearing * Math.PI / 180;
               lat += ahead * Math.cos(b) / 111320;
               lng += ahead * Math.sin(b) / (111320 * Math.max(0.2, Math.cos(t.lat * Math.PI / 180)));
@@ -12897,6 +12921,16 @@
             try {
               gm.moveCamera({ center: c, zoom: t.zoom + GM_ZOFF,
                               heading: t.bearing, tilt: t.pitch });
+              /* 14.61：Google 會依縮放層級限制最大傾斜角，實際傾斜比
+                 要求的小時，前移量要用實際角度重算，否則一換縮放
+                 （例如按「自動」）位置箭頭就會在畫面上跳動 */
+              if (t.padTop !== t.padBottom) {
+                var realTilt = gm.getTilt();
+                if (typeof realTilt === "number" &&
+                    Math.abs(realTilt - t.pitch) > 1) {
+                  gm.moveCamera({ center: physical(t, realTilt) });
+                }
+              }
             } catch (e) { /* 地圖已移除 */ }
             inApply = false;
             if (s._posWrap) s._posWrap.style.transform = "rotate(" + (-t.bearing) + "deg)";
@@ -15181,9 +15215,16 @@
           nav.manualZoomUntil = 0;
           nav.lastZoomAt = Date.now();
           nav.glZoomTarget = null;
-          if (nav.follow && nav.currentPos) {
+          if (nav.gl && nav.follow && nav.navigating && nav.displayPos) {
+            /* 14.61：不再一次跳到新縮放；交給跟隨迴圈逐格平滑縮放，
+               每格都以同一個位置、同樣車頭朝上／3D 重新置中，
+               箭頭停在原本位置不會跳 */
+            nav.glZoomTarget = autoZoom(nav.speedKmh, nav.latestDistToNext);
+            nav.lastTickAt = 0;
+            scheduleSmooth(0);
+          } else if (nav.follow && nav.currentPos) {
             followView(nav.displayPos || nav.currentPos,
-                       autoZoom(nav.speedKmh, nav.latestDistToNext), false);
+                       autoZoom(nav.speedKmh, nav.latestDistToNext), true);
             nav.lastFollowAt = Date.now();
           } else {
             nav.programmaticView = true;
@@ -15287,6 +15328,11 @@
         function closeRideMenu() {
           document.body.classList.remove("ride-menu-open");
           var fl = document.getElementById("fuelList"); if (fl) fl.hidden = true;
+          var fb = document.getElementById("fuelBtn");
+          if (fb) {
+            fb.textContent = "⛽ 附近加油站";
+            fb.setAttribute("aria-expanded", "false");
+          }
           rideMenuBtn.setAttribute("aria-expanded", "false");
           rideMenuBtn.textContent = "☰ 選單・結束";
         }
@@ -16518,6 +16564,11 @@
         });
         rideZoomAutoBtn.addEventListener("click", function () {
           setZoomBias(0);
+          /* 14.61：地圖被拖開時按「自動」一併回到跟隨目前位置 */
+          if (nav.navigating && !nav.follow) {
+            setFollow(true, { auto: true });
+            return;
+          }
           applyZoomPreference(0);
         });
         rideMenuBtn.addEventListener("click", function () {
