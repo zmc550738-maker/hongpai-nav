@@ -1,0 +1,238 @@
+/* 導航王重機路網（LKG4）路線引擎參考實作
+   - 路網資料只來自使用者手機上的個人資料包（IndexedDB），不得放進 repo；本檔只有程式
+   - LK.loadGraph(arrayBuffer)：解析已解壓的 LKG4，自建 CSR 與 1 公里格網
+   - LK.plan(G, from, to, opts)：A* 算最快路線，回傳導引點 [{lat,lng,bearing}]
+       opts.avoidMountain（預設 true）：山區管制框內路段權重 ×8（山路卡設 false）
+       opts.spacing：導引點間距（公尺，預設 6000）
+       谷關～德基（旗標 8）一律不走
+   - LK.roadAt(G, lat, lng, heading)：目前所在路段 {name, level, distM}
+       level：0 地下／1 平面／2 高架／3 第二層高架
+   邊旗標 F：1 山區管制框、2 可放導引點、4 匝道、8 谷關德基、16 單行(u→v)、bit5-6 高度層 */
+(function (root) {
+  var R = Math.PI / 180;
+  function tm2Fwd(lat, lon) {
+    var a = 6378137, f = 1 / 298.257222101, e2 = f * (2 - f), ep2 = e2 / (1 - e2), k0 = 0.9999;
+    var phi = lat * R, lam = (lon - 121) * R;
+    var N = a / Math.sqrt(1 - e2 * Math.pow(Math.sin(phi), 2)), T = Math.pow(Math.tan(phi), 2);
+    var C = ep2 * Math.pow(Math.cos(phi), 2), A = lam * Math.cos(phi);
+    var M = a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256) * phi -
+      (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 * e2 * e2 / 1024) * Math.sin(2 * phi) +
+      (15 * e2 * e2 / 256 + 45 * e2 * e2 * e2 / 1024) * Math.sin(4 * phi) -
+      (35 * e2 * e2 * e2 / 3072) * Math.sin(6 * phi));
+    return [250000 + k0 * N * (A + (1 - T + C) * Math.pow(A, 3) / 6 +
+      (5 - 18 * T + T * T + 72 * C - 58 * ep2) * Math.pow(A, 5) / 120),
+      k0 * (M + N * Math.tan(phi) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4) / 24 +
+      (61 - 58 * T + T * T + 600 * C - 330 * ep2) * Math.pow(A, 6) / 720))];
+  }
+  function tm2Inv(E, Nn) {
+    var a = 6378137, f = 1 / 298.257222101, e2 = f * (2 - f), ep2 = e2 / (1 - e2), k0 = 0.9999;
+    var x = E - 250000, M = Nn / k0;
+    var mu = M / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256));
+    var e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+    var p1 = mu + (3 * e1 / 2 - 27 * Math.pow(e1, 3) / 32) * Math.sin(2 * mu) +
+      (21 * e1 * e1 / 16 - 55 * Math.pow(e1, 4) / 32) * Math.sin(4 * mu) +
+      (151 * Math.pow(e1, 3) / 96) * Math.sin(6 * mu);
+    var C1 = ep2 * Math.pow(Math.cos(p1), 2), T1 = Math.pow(Math.tan(p1), 2);
+    var N1 = a / Math.sqrt(1 - e2 * Math.pow(Math.sin(p1), 2));
+    var R1 = a * (1 - e2) / Math.pow(1 - e2 * Math.pow(Math.sin(p1), 2), 1.5);
+    var D = x / (N1 * k0);
+    var lat = p1 - (N1 * Math.tan(p1) / R1) * (D * D / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * Math.pow(D, 4) / 24 +
+      (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * Math.pow(D, 6) / 720);
+    var lon = (D - (1 + 2 * T1 + C1) * Math.pow(D, 3) / 6 +
+      (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * Math.pow(D, 5) / 120) / Math.cos(p1);
+    return { lat: lat / R, lng: 121 + lon / R };
+  }
+
+  function loadGraph(buf) {
+    var dv = new DataView(buf), p = 0;
+    var magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+    if (magic !== "LKG4") throw new Error("路網格式不對（需要 LKG4）");
+    var N = dv.getUint32(4, true), K = dv.getUint32(8, true), S = dv.getUint32(12, true), NB = dv.getUint32(16, true);
+    p = 20;
+    function take(Ctor, n, bytes) { var a = new Ctor(buf.slice(p, p + n * bytes)); p += n * bytes; return a; }
+    var XYd = take(Int32Array, 2 * N, 4), DEG = take(Uint8Array, N, 1), EVd = take(Int32Array, K, 4);
+    var W = take(Uint16Array, K, 2), F = take(Uint8Array, K, 1), NM = take(Uint32Array, K, 4);
+    var SC = take(Uint8Array, K, 1), SP = take(Int16Array, 2 * S, 2);
+    var names = new TextDecoder("utf-8").decode(new Uint8Array(buf, p, NB)).split("\n");
+    var i, e;
+    var XY = new Int32Array(2 * N), ax = 0, ay = 0;
+    for (i = 0; i < N; i++) { ax += XYd[2 * i]; ay += XYd[2 * i + 1]; XY[2 * i] = ax; XY[2 * i + 1] = ay; }
+    var EU = new Uint32Array(K), EV = new Uint32Array(K), SOFF = new Uint32Array(K + 1);
+    e = 0;
+    for (i = 0; i < N; i++) for (var d = 0; d < DEG[i]; d++, e++) { EU[e] = i; EV[e] = i + EVd[e]; }
+    for (e = 0; e < K; e++) SOFF[e + 1] = SOFF[e] + SC[e];
+    /* CSR：正向弧 u→v，非單行再加反向弧 v→u；ARC 記邊號，最高位元表示反向 */
+    var outDeg = new Uint32Array(N + 1);
+    for (e = 0; e < K; e++) { outDeg[EU[e]]++; if (!(F[e] & 16)) outDeg[EV[e]]++; }
+    var OFF = new Uint32Array(N + 1);
+    for (i = 0; i < N; i++) OFF[i + 1] = OFF[i] + outDeg[i];
+    var M = OFF[N], TGT = new Uint32Array(M), ARC = new Uint32Array(M), fill = OFF.slice(0, N);
+    for (e = 0; e < K; e++) {
+      var u = EU[e], v = EV[e], k = fill[u]++;
+      TGT[k] = v; ARC[k] = e;
+      if (!(F[e] & 16)) { k = fill[v]++; TGT[k] = u; ARC[k] = (e | 0x80000000) >>> 0; }
+    }
+    /* 1 公里格網（密集陣列＋計數排序，不用 Map，省記憶體）：節點找起訖、邊找目前路段 */
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (i = 0; i < N; i++) {
+      var gx0 = XY[2 * i], gy0 = XY[2 * i + 1];
+      if (gx0 < minX) minX = gx0; if (gx0 > maxX) maxX = gx0;
+      if (gy0 < minY) minY = gy0; if (gy0 > maxY) maxY = gy0;
+    }
+    var gx = Math.floor(minX / 1000), gy = Math.floor(minY / 1000);
+    var GW = Math.floor(maxX / 1000) - gx + 1, GH = Math.floor(maxY / 1000) - gy + 1;
+    function cellOf(x, y) { return (Math.floor(x / 1000) - gx) * GH + (Math.floor(y / 1000) - gy); }
+    function buildIndex(count, cellsOfItem) {
+      var start = new Uint32Array(GW * GH + 1), tmp = [0, 0], c, j, t;
+      for (j = 0; j < count; j++) { t = cellsOfItem(j, tmp); for (c = 0; c < t; c++) start[tmp[c] + 1]++; }
+      for (j = 0; j < GW * GH; j++) start[j + 1] += start[j];
+      var items = new Uint32Array(start[GW * GH]), pos = start.slice(0, GW * GH);
+      for (j = 0; j < count; j++) { t = cellsOfItem(j, tmp); for (c = 0; c < t; c++) items[pos[tmp[c]]++] = j; }
+      return { start: start, items: items };
+    }
+    var nodeIdx = buildIndex(N, function (n, out) { out[0] = cellOf(XY[2 * n], XY[2 * n + 1]); return 1; });
+    var edgeIdx = buildIndex(K, function (e2, out) {
+      var a = cellOf(XY[2 * EU[e2]], XY[2 * EU[e2] + 1]), b = cellOf(XY[2 * EV[e2]], XY[2 * EV[e2] + 1]);
+      out[0] = a; if (b !== a) { out[1] = b; return 2; } return 1;
+    });
+    function cellList(idx, cx, cy) {
+      var ix = cx - gx, iy = cy - gy;
+      if (ix < 0 || iy < 0 || ix >= GW || iy >= GH) return null;
+      var c = ix * GH + iy;
+      return { items: idx.items, from: idx.start[c], to: idx.start[c + 1] };
+    }
+    return { N: N, K: K, M: M, XY: XY, EU: EU, EV: EV, W: W, F: F, NM: NM, SOFF: SOFF, SP: SP,
+             names: names, OFF: OFF, TGT: TGT, ARC: ARC,
+             nodeCell: function (cx, cy) { return cellList(nodeIdx, cx, cy); },
+             edgeCell: function (cx, cy) { return cellList(edgeIdx, cx, cy); } };
+  }
+
+  /* 邊的完整形狀（TM2 公尺），方向 u→v */
+  function edgeShape(G, e) {
+    var pts = [[G.XY[2 * G.EU[e]], G.XY[2 * G.EU[e] + 1]]];
+    var x = pts[0][0], y = pts[0][1];
+    for (var s = G.SOFF[e]; s < G.SOFF[e + 1]; s++) { x += G.SP[2 * s]; y += G.SP[2 * s + 1]; pts.push([x, y]); }
+    pts.push([G.XY[2 * G.EV[e]], G.XY[2 * G.EV[e] + 1]]);
+    return pts;
+  }
+  function nearest(G, lat, lng) {
+    var xy = tm2Fwd(lat, lng), cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000), best = -1, bd = Infinity;
+    for (var r = 0; r <= 3 && best < 0; r++)
+      for (var dx = -r; dx <= r; dx++) for (var dy = -r; dy <= r; dy++) {
+        var lst = G.nodeCell(cx + dx, cy + dy); if (!lst) continue;
+        for (var j = lst.from; j < lst.to; j++) {
+          var n = lst.items[j], ex = G.XY[2 * n] - xy[0], ey = G.XY[2 * n + 1] - xy[1], d = ex * ex + ey * ey;
+          if (d < bd) { bd = d; best = n; }
+        }
+      }
+    return best < 0 ? null : { node: best, distM: Math.sqrt(bd) };
+  }
+  /* 目前所在路段：最近的邊（30 公尺內），有行進方向時只取方向差 45 度內（雙向路兩個方向都算）。
+     高架與平面重疊時（另一高度層的邊距離只多 10 公尺內）level 回傳 -1（無法確定），
+     App 遇到 -1 不做高架／平面過濾，寧可多響不要漏響 */
+  function roadAt(G, lat, lng, heading) {
+    var xy = tm2Fwd(lat, lng), cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000);
+    var bestPer = {}, best = null;
+    for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
+      var lst = G.edgeCell(cx + dx, cy + dy); if (!lst) continue;
+      for (var j = lst.from; j < lst.to; j++) {
+        var e = lst.items[j], pts = edgeShape(G, e), lv = (G.F[e] >> 5) & 3;
+        for (var s = 0; s + 1 < pts.length; s++) {
+          var ax = pts[s][0], ay = pts[s][1], bx = pts[s + 1][0], by = pts[s + 1][1];
+          var vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy;
+          var t = L2 ? Math.max(0, Math.min(1, ((xy[0] - ax) * vx + (xy[1] - ay) * vy) / L2)) : 0;
+          var d = Math.hypot(xy[0] - ax - t * vx, xy[1] - ay - t * vy);
+          if (d > 30) continue;
+          if (heading != null && L2) {
+            var brg = (Math.atan2(vx, vy) / R + 360) % 360, diff = Math.abs(((heading - brg) % 360 + 540) % 360 - 180);
+            if (!(diff <= 45 || (!(G.F[e] & 16) && diff >= 135))) continue;
+          }
+          if (!bestPer[lv] || d < bestPer[lv].distM) bestPer[lv] = { edge: e, distM: d };
+          if (!best || d < best.distM) best = { edge: e, distM: d, level: lv };
+        }
+      }
+    }
+    if (!best) return null;
+    var level = best.level;
+    for (var k in bestPer) if (+k !== best.level && bestPer[k].distM <= best.distM + 10) { level = -1; break; }
+    return { name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM };
+  }
+  function astar(G, s, t, avoidMountain) {
+    var N = G.N, g = new Float64Array(N), prevNode = new Int32Array(N), prevArc = new Int32Array(N);
+    g.fill(Infinity); prevNode.fill(-1);
+    var tx = G.XY[2 * t], ty = G.XY[2 * t + 1];
+    function H(i) { var a = G.XY[2 * i] - tx, b = G.XY[2 * i + 1] - ty; return Math.sqrt(a * a + b * b) / (110 / 3.6) * 10; }
+    var hk = new Float64Array(1 << 16), hv = new Int32Array(1 << 16), hn = 0;
+    function push(k, v) {
+      if (hn >= hk.length) { var a = new Float64Array(hk.length * 2); a.set(hk); hk = a; var c = new Int32Array(hv.length * 2); c.set(hv); hv = c; }
+      var i = hn++;
+      while (i > 0) { var pa = (i - 1) >> 1; if (hk[pa] <= k) break; hk[i] = hk[pa]; hv[i] = hv[pa]; i = pa; }
+      hk[i] = k; hv[i] = v;
+    }
+    function pop() {
+      var v = hv[0], k = hk[--hn], vv = hv[hn], i = 0;
+      for (;;) { var c = 2 * i + 1; if (c >= hn) break; if (c + 1 < hn && hk[c + 1] < hk[c]) c++; if (hk[c] >= k) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; }
+      hk[i] = k; hv[i] = vv; return v;
+    }
+    g[s] = 0; push(H(s), s);
+    while (hn) {
+      var u = pop(); if (u === t) break;
+      var gu = g[u];
+      for (var a = G.OFF[u]; a < G.OFF[u + 1]; a++) {
+        var e = G.ARC[a] & 0x7fffffff, f = G.F[e];
+        if (f & 8) continue;
+        var w = G.W[e]; if (avoidMountain && (f & 1)) w *= 8;
+        var v = G.TGT[a], ng = gu + w;
+        if (ng < g[v]) { g[v] = ng; prevNode[v] = u; prevArc[v] = a; push(ng + H(v), v); }
+      }
+    }
+    if (!isFinite(g[t])) return null;
+    var arcs = [], seq = [t];
+    for (var x = t; x !== s; x = prevNode[x]) { arcs.push(prevArc[x]); seq.push(prevNode[x]); }
+    arcs.reverse(); seq.reverse();
+    return { sec: g[t] / 10, arcs: arcs, nodes: seq };
+  }
+  /* 沿路線每 spacing 公尺挑一條可放導引點的邊（直路、非匝道），放在中點並附行進方位 */
+  function vias(G, path, spacing) {
+    spacing = spacing || 6000;
+    var out = [], acc = 0, next = spacing;
+    for (var i = 0; i < path.arcs.length; i++) {
+      var a = path.nodes[i], b = path.nodes[i + 1], e = G.ARC[path.arcs[i]] & 0x7fffffff;
+      var ax = G.XY[2 * a], ay = G.XY[2 * a + 1], bx = G.XY[2 * b], by = G.XY[2 * b + 1];
+      acc += Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+      if (acc >= next && (G.F[e] & 2)) {
+        var m = tm2Inv((ax + bx) / 2, (ay + by) / 2);
+        out.push({ lat: +m.lat.toFixed(6), lng: +m.lng.toFixed(6),
+                   bearing: Math.round((Math.atan2(bx - ax, by - ay) / R + 360) % 360) });
+        next = acc + spacing;
+      }
+    }
+    return { vias: out, km: acc / 1000 };
+  }
+  function plan(G, from, to, opts) {
+    opts = opts || {};
+    var a = nearest(G, from.lat, from.lng), b = nearest(G, to.lat, to.lng);
+    if (!a || !b) return null;
+    var p = astar(G, a.node, b.node, opts.avoidMountain !== false);
+    if (!p) return null;
+    var sp = opts.spacing || 6000, v = vias(G, p, sp);
+    if (v.vias.length > 90) v = vias(G, p, Math.ceil(v.km * 1000 / 90));
+    return { vias: v.vias, lkKm: v.km, lkMin: p.sec / 60, snapFromM: a.distM, snapToM: b.distM };
+  }
+  /* 路口名稱：轉彎點 25 公尺內最近的路網節點，列出交會的其他路名（排除目前路名、空白、巷弄）
+     回傳例：["中山路", "民族路"] → App 組成「中山路口」或「中山路／民族路口」 */
+  function junctionNames(G, lat, lng, currentName) {
+    var n = nearest(G, lat, lng);
+    if (!n || n.distM > 25) return [];
+    var seen = {}, out = [];
+    for (var a = G.OFF[n.node]; a < G.OFF[n.node + 1]; a++) {
+      var e = G.ARC[a] & 0x7fffffff, nm = G.names[G.NM[e]] || "";
+      if (!nm || nm === currentName || seen[nm]) continue;
+      if (/[巷弄]$/.test(nm) || (G.F[e] & 4)) continue;
+      seen[nm] = 1; out.push(nm);
+    }
+    return out;
+  }
+  root.LK = { loadGraph: loadGraph, plan: plan, nearest: nearest, roadAt: roadAt, junctionNames: junctionNames,
+              edgeShape: edgeShape, tm2Fwd: tm2Fwd, tm2Inv: tm2Inv };
+})(typeof window !== "undefined" ? window : globalThis);
