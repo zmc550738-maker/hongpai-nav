@@ -13,6 +13,48 @@
     <link rel="manifest" href="manifest.json" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <script>
+      /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
+         改版時只改這一行（version.json 另同步）。 */
+      window.__APP_VERSION = "2026-12-14.46";
+      /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
+         錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
+      (function () {
+        function showError(text) {
+          try {
+            var show = function () {
+              var el = document.getElementById("earlyErrorBar");
+              if (!el) {
+                el = document.createElement("div");
+                el.id = "earlyErrorBar";
+                el.setAttribute("role", "alert");
+                el.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99999;" +
+                  "background:#b00020;color:#fff;font-size:13px;line-height:1.5;" +
+                  "padding:calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px;" +
+                  "white-space:pre-wrap;word-break:break-word;";
+                document.body.appendChild(el);
+              }
+              el.textContent = text;
+            };
+            if (document.body) show();
+            else document.addEventListener("DOMContentLoaded", show);
+          } catch (e) { /* 顯示失敗也不能再丟錯 */ }
+        }
+        window.onerror = function (message, source, lineno, colno) {
+          showError("程式錯誤：" + message + "\n" +
+            (source || "（未知檔名）") + ":" + (lineno || "?") +
+            (colno ? ":" + colno : ""));
+          return false;
+        };
+        window.addEventListener("unhandledrejection", function (event) {
+          var r = event && event.reason;
+          var msg = r && r.message ? r.message : String(r);
+          var stack = r && r.stack ? String(r.stack).split("\n")[1] || "" : "";
+          showError("程式錯誤（未處理的 Promise）：" + msg +
+            (stack ? "\n" + stack.trim() : ""));
+        });
+      })();
+    </script>
+    <script>
       /* 日間／黑夜主題：先在畫面繪製前決定，避免閃一下。
          選擇存 localStorage（auto／day／night）；auto 依當地時間
          06:00–18:00 日間、其餘黑夜。主程式會再同步按鈕與圖磚。 */
@@ -36,10 +78,10 @@
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css"
-      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="" />
+    <!-- 地圖庫改載自己網站 vendor/（leaflet 1.9.4、maplibre-gl 5.24.1），
+         不再依賴外部 CDN；檔案與原 CDN 版 SRI 雜湊一致。 -->
+    <link rel="stylesheet" href="vendor/leaflet.css" />
+    <link rel="stylesheet" href="vendor/maplibre-gl.css" />
     <style>
       /* 配色原則（戶外強光可讀）：
          --red／--blue／--ok 是「文字色」，日間用深色、黑夜用亮色，
@@ -782,6 +824,17 @@
         font-size: clamp(20px, 5.4vw, 25px); font-weight: 700; line-height: 1.3; margin-top: 3px;
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
+      .current-road { font-size: clamp(16px, 4.4vw, 20px); font-weight: 800;
+        line-height: 1.25; margin-top: 2px; color: #bfe8df;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .current-road[hidden] { display: none !important; }
+      .fuel-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+      .fuel-list[hidden] { display: none !important; }
+      .fuel-item { appearance: none; font: inherit; cursor: pointer; text-align: left;
+        border: 1.5px solid var(--line, #335); border-radius: 12px; padding: 10px 12px;
+        background: var(--card, #fff); color: var(--ink, #111); font-weight: 800; }
+      .fuel-item small { display: block; font-weight: 600; color: var(--muted); margin-top: 2px; }
+      .fuel-km-input { width: 92px; font: inherit; padding: 8px 10px; border-radius: 10px; }
       .nav-lanes { display: flex; gap: 6px; margin-top: 8px; }
       .ramp-diagram { margin-top: 8px; background: rgba(255,255,255,0.08);
         border: 1px solid rgba(255,255,255,0.22); border-radius: 12px;
@@ -1985,6 +2038,7 @@
             <div class="nav-banner" id="navBanner" hidden>
               <div class="nav-arrow" id="navArrow" aria-hidden="true"></div>
               <div class="nav-banner-main">
+                <div class="current-road" id="currentRoad" hidden></div>
                 <div class="nav-instruction" id="navInstruction">—</div>
                 <div class="nav-lanes" id="navLanes" hidden aria-hidden="true"></div>
                 <div class="ramp-diagram" id="rampDiagram" hidden aria-hidden="true"></div>
@@ -2019,7 +2073,9 @@
                 <button type="button" class="btn-replan" id="navReplanBtn" hidden>手動重新規劃路線</button>
                 <button type="button" class="btn-ghost" id="navRetryBtn" hidden>重新規劃整段路線</button>
                 <button type="button" class="btn-ghost btn-clear" id="navClearBtn">清除路線（結束導航）</button>
+                <button type="button" class="btn-ghost" id="fuelBtn">⛽ 附近加油站</button>
               </div>
+              <div class="fuel-list" id="fuelList" hidden aria-live="polite"></div>
               <div class="orient-row" id="rideOrientRow">
                 <span class="orient-label">螢幕方向</span>
                 <div class="segmented orient-toggle" role="group" aria-label="切換螢幕方向">
@@ -2136,6 +2192,15 @@
               </div>
               <span class="setting-note" id="personalBundleStatus" role="status">個人資料包：未載入。只存在這支手機（IndexedDB），不會上傳。</span>
             </div>
+            <div class="orient-row" id="fuelReminderRow">
+              <span class="orient-label">加油提醒</span>
+              <div class="segmented theme-toggle" role="group" aria-label="加油提醒開關">
+                <button type="button" class="fuel-reminder-btn" data-fuel-reminder="off" aria-pressed="true">關</button>
+                <button type="button" class="fuel-reminder-btn" data-fuel-reminder="on" aria-pressed="false">開</button>
+              </div>
+              <label>騎超過 <input class="fuel-km-input" id="fuelReminderKm" type="number" min="10" max="1000" step="10" value="150" inputmode="numeric"> 公里提醒</label>
+              <span class="setting-note">預設關閉；開啟後前方 5 公里內有加油站時語音提醒一次。</span>
+            </div>
             <div class="orient-row" id="gmKeyRow">
               <span class="orient-label">Google 金鑰</span>
               <div class="gm-key-saved" id="gmKeySaved" hidden><span>已設定 ✓</span><button type="button" id="gmKeyEdit">更改</button></div>
@@ -2230,10 +2295,10 @@
     </div>
 
     <script>
-      /* .44 提前綁定：版號與檢查更新不依賴主程式 init，
-         主程式若因 CDN/地圖庫失敗中斷，按鈕仍可用。 */
+      /* 提前綁定：版號與檢查更新不依賴主程式 init，
+         主程式若載入失敗中斷，按鈕仍可用。版號讀最前面 script 的單一定義。 */
       (function () {
-        var V = "2026-12-14.44";
+        var V = window.__APP_VERSION;
         var vt = document.getElementById("appVersionText");
         if (vt) vt.textContent = "版本 " + V;
         var btn = document.getElementById("checkUpdateBtn");
@@ -2255,24 +2320,22 @@
               .catch(function () { if (st) st.textContent = "檢查更新失敗，請稍後再試"; });
           });
         }
+        /* 主程式 15 秒還沒載入完成：只顯示提示，不接選檔
+           （選了也沒人處理，網路慢時還會和主程式重複綁定）。 */
         setTimeout(function () {
           if (window.__hongpaiInitDone) return;
-          var ib = document.getElementById("personalBundleImport");
-          var file = document.getElementById("personalBundleFile");
           var ps = document.getElementById("personalBundleStatus");
-          if (ps) ps.textContent = "程式載入未完成，請重新整理頁面；若仍不行，檢查網路後再開。";
-          if (ib && file && !ib._wired) ib.addEventListener("click", function () { file.click(); });
-        }, 4000);
+          if (ps) ps.textContent = "程式載入未完成，請檢查網路後重新開啟";
+        }, 15000);
       })();
     </script>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="vendor/leaflet.js"></script>
     <!-- 新版向量地圖（車頭朝上、3D）：MapLibre GL＋OpenFreeMap 圖磚。
          載入失敗或手機不支援 WebGL 時自動改用經典圖磚地圖。 -->
-    <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"
-      integrity="sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL" crossorigin=""></script>
-    <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/dist/leaflet-maplibre-gl.js"
-      integrity="sha384-tXYNKOHx4T02jMP7YYCtBxPIv1B5gaA5mcVPBzqMp6d7VzWzxJgI2aWF/nJLrQdS" crossorigin=""></script>
+    <script src="vendor/maplibre-gl.js"></script>
+    <script src="vendor/leaflet-maplibre-gl.js"></script>
+    <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
+    <script src="lkroute.js"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -5022,9 +5085,14 @@
         function lkIdbOpen() {
           return new Promise(function (resolve, reject) {
             if (!window.indexedDB) { reject(new Error("no idb")); return; }
-            var req = indexedDB.open("hongpai-lk-roads", 1);
+            var req = indexedDB.open("hongpai-lk-roads", 2);
             req.onupgradeneeded = function () {
-              req.result.createObjectStore("kv");
+              var db = req.result;
+              if (!db.objectStoreNames.contains("kv"))
+                db.createObjectStore("kv");
+              /* 路網 gzip 原始資料獨立 store，不進 localStorage */
+              if (!db.objectStoreNames.contains("lkGraph"))
+                db.createObjectStore("lkGraph");
             };
             req.onsuccess = function () { resolve(req.result); };
             req.onerror = function () { reject(req.error); };
@@ -5046,6 +5114,27 @@
             return new Promise(function (resolve, reject) {
               var req = db.transaction("kv", "readonly")
                           .objectStore("kv").get(key || "roads");
+              req.onsuccess = function () { db.close(); resolve(req.result); };
+              req.onerror = function () { db.close(); reject(req.error); };
+            });
+          });
+        }
+        function lkGraphIdbSet(value) {
+          return lkIdbOpen().then(function (db) {
+            return new Promise(function (resolve, reject) {
+              var tx = db.transaction("lkGraph", "readwrite");
+              if (value == null) tx.objectStore("lkGraph").delete("graph");
+              else tx.objectStore("lkGraph").put(value, "graph");
+              tx.oncomplete = function () { db.close(); resolve(); };
+              tx.onerror = function () { db.close(); reject(tx.error); };
+            });
+          });
+        }
+        function lkGraphIdbGet() {
+          return lkIdbOpen().then(function (db) {
+            return new Promise(function (resolve, reject) {
+              var req = db.transaction("lkGraph", "readonly")
+                          .objectStore("lkGraph").get("graph");
               req.onsuccess = function () { db.close(); resolve(req.result); };
               req.onerror = function () { db.close(); reject(req.error); };
             });
@@ -5641,12 +5730,93 @@
 
 
         /* ===== 個人資料包（單一匯入，只存手機 IndexedDB）=====
-           外層 hongpai-personal-bundle v1/v2/v3，內含 cameras（測速）／
+           外層 hongpai-personal-bundle v1/v2/v3/v4，內含 cameras（測速）／
            roads（導航王重機道路檔 v3/v4）／aux（導航王輔助資料）
            三子項，各自驗 type 與版本；缺或錯只略過該項並在
            狀態列註明未載入，其餘照常載入。整包存 IndexedDB，
            不用 localStorage；移除全回內建。檔案不進網站程式碼。 */
         var personalBundleMeta = null;
+        /* 導航王路網（v4 lkGraph）：解壓後約 34MB，只存手機
+           IndexedDB 獨立 store；LK_GRAPH 載入後供 LK.plan 用。
+           不支援 DecompressionStream／crypto.subtle 時略過。 */
+        var LK_GRAPH = null, LK_GRAPH_META = null;
+        function lkGraphSupported() {
+          return typeof DecompressionStream !== "undefined" &&
+                 !!(window.crypto && crypto.subtle) &&
+                 !!(window.LK && LK.loadGraph && LK.plan);
+        }
+        function lkGraphValidate(g) {
+          if (!g) return null;
+          if (g.format !== "LKG4" || g.encoding !== "gzip+base64" ||
+              !/^[0-9a-f]{64}$/i.test(g.sha256 || "")) return null;
+          /* 存回 IndexedDB 的 bundle 只留中繼資料，gzip 本體在
+             獨立 store；無 data 視為已儲存參照，不算未載入 */
+          if (typeof g.data !== "string" || !g.data.length)
+            return { format: g.format, encoding: g.encoding,
+                     gzBytes: g.gzBytes || null,
+                     sha256: String(g.sha256).toLowerCase(),
+                     data: null, stored: true };
+          return { format: g.format, encoding: g.encoding,
+                   gzBytes: g.gzBytes || null,
+                   sha256: String(g.sha256).toLowerCase(),
+                   data: g.data };
+        }
+        function lkBase64ToBytes(b64) {
+          var bin = atob(b64), bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return bytes;
+        }
+        function lkSha256Hex(bytes) {
+          return crypto.subtle.digest("SHA-256", bytes).then(function (buf) {
+            return Array.prototype.map.call(new Uint8Array(buf),
+              function (b) { return ("0" + b.toString(16)).slice(-2); }
+            ).join("");
+          });
+        }
+        /* 驗 sha256 後回傳 gzip bytes；不符丟錯 */
+        function lkGraphVerifyBytes(g) {
+          var bytes = lkBase64ToBytes(g.data);
+          if (g.gzBytes && bytes.length !== g.gzBytes)
+            return Promise.reject(new Error("路網大小不符"));
+          return lkSha256Hex(bytes).then(function (hex) {
+            if (hex !== g.sha256) throw new Error("路網 sha256 不符");
+            return bytes;
+          });
+        }
+        function lkGraphDecompress(bytes) {
+          var stream = new Blob([bytes]).stream()
+            .pipeThrough(new DecompressionStream("gzip"));
+          return new Response(stream).arrayBuffer();
+        }
+        function lkGraphLoadFromGzip(bytes, meta) {
+          if (!lkGraphSupported()) return Promise.resolve(false);
+          return lkGraphDecompress(bytes).then(function (buf) {
+            LK_GRAPH = LK.loadGraph(buf);
+            LK_GRAPH_META = meta || { gzBytes: bytes.length };
+            if (typeof nav !== "undefined" && nav.route &&
+                typeof enrichRouteLkNames === "function") {
+              enrichRouteLkNames(nav.route);
+              if (typeof renderStepsList === "function") renderStepsList();
+            }
+            return true;
+          });
+        }
+        function lkGraphClear() {
+          LK_GRAPH = null; LK_GRAPH_META = null;
+          lkGraphIdbSet(null).catch(function () {});
+        }
+        /* 開機：從獨立 store 讀 gzip 解壓載入（不阻塞主程式） */
+        function lkGraphRestore() {
+          if (!lkGraphSupported()) return;
+          lkGraphIdbGet().then(function (saved) {
+            if (!saved || !saved.gz) return;
+            var bytes = saved.gz instanceof Uint8Array ? saved.gz
+              : new Uint8Array(saved.gz);
+            return lkGraphLoadFromGzip(bytes, saved.meta).then(function (ok) {
+              if (ok) personalBundleRenderStatus();
+            });
+          }).catch(function () {});
+        }
         function bundleDateStr(data) {
           if (data && /^\d{4}-\d{2}-\d{2}$/.test(data.generated || "")) {
             return data.generated;
@@ -5656,21 +5826,48 @@
             String(d.getMonth() + 1).padStart(2, "0") + "-" +
             String(d.getDate()).padStart(2, "0");
         }
+        var FUEL_STATIONS = [];
+        function validateFuel(data) {
+          if (data == null) return { ok: true, stations: [] };
+          if (!data || !Array.isArray(data.stations) ||
+              data.stations.length > 10000) {
+            return { ok: false, error: "fuel 格式不對" };
+          }
+          for (var i = 0; i < data.stations.length; i++) {
+            var st = data.stations[i];
+            if (!Array.isArray(st) || st.length !== 4 ||
+                typeof st[0] !== "number" || !(st[0] >= -90 && st[0] <= 90) ||
+                typeof st[1] !== "number" || !(st[1] >= -180 && st[1] <= 180) ||
+                typeof st[2] !== "string" || typeof st[3] !== "string") {
+              return { ok: false, error: "fuel 第 " + (i + 1) + " 筆格式不對" };
+            }
+          }
+          return { ok: true, stations: data.stations };
+        }
         function validatePersonalBundle(data) {
           if (!data || data.type !== "hongpai-personal-bundle" ||
-              (data.version !== 1 && data.version !== 2 && data.version !== 3)) {
+              (data.version !== 1 && data.version !== 2 &&
+               data.version !== 3 && data.version !== 4)) {
             return { ok: false,
-              error: "檔案格式不對（需要 hongpai-personal-bundle v1/v2/v3）" };
+              error: "檔案格式不對（需要 hongpai-personal-bundle v1/v2/v3/v4）" };
           }
           var out = { ok: true, date: bundleDateStr(data),
                       cameras: null, roads: null, aux: null,
-                      missing: [] };
+                      lkGraph: null, fuel: null, missing: [] };
           var vc = validatePersonalCameras(data.cameras);
           if (vc.ok) out.cameras = vc; else out.missing.push("測速");
           var vr = lkValidateRoads(data.roads);
           if (vr.ok) out.roads = vr; else out.missing.push("道路檔");
           var va = lkAuxValidate(data.aux);
           if (va.ok) out.aux = va; else out.missing.push("輔助資料");
+          /* v4 路網：格式驗證在此，sha256 非同步驗證在匯入時；
+             沒有 lkGraph 的 v3 照舊可用 */
+          var vf = validateFuel(data.fuel);
+          if (vf.ok) out.fuel = vf; else out.missing.push("加油站");
+          if (data.lkGraph) {
+            out.lkGraph = lkGraphValidate(data.lkGraph);
+            if (!out.lkGraph) out.missing.push("路網");
+          }
           return out;
         }
         function personalBundleStatusText() {
@@ -5685,7 +5882,9 @@
               : "禁行未載入") +
             "｜" + (m.aux ? "出入口" + m.aux.entries : "出入口未載入") +
             "｜" + (m.aux ? "窄巷" + m.aux.narrow : "窄巷未載入") +
-            (m.sections ? "｜區間" + m.sections + "段" : "");
+            (m.sections ? "｜區間" + m.sections + "段" : "") +
+            (m.fuel ? "｜加油站" + m.fuel + "站" : "") +
+            (LK_GRAPH ? "｜導航王路網已載入" : "");
           if (m.missing && m.missing.length) {
             text += "（未載入：" + m.missing.join("、") + "）";
           }
@@ -5700,10 +5899,11 @@
           if (v.cameras) {
             applyCameraData(v.cameras.cameras,
               { date: v.date, count: v.cameras.cameras.length },
-              v.cameras.sections);
+              v.cameras.sections, v.cameras.levels);
           } else {
             applyCameraData(BUILTIN_CAMERAS, null);
           }
+          FUEL_STATIONS = v.fuel ? v.fuel.stations : [];
           if (v.roads) lkApplyRoads(v.roads); else lkClearRoads();
           if (v.aux) lkAuxApply(v.aux); else lkAuxClear();
           personalBundleMeta = {
@@ -5717,12 +5917,16 @@
             aux: v.aux ? { entries: v.aux.entries.length +
                                      v.aux.exits.length,
                            narrow: v.aux.narrow.length } : null,
+            lkGraph: !!v.lkGraph,
+            fuel: v.fuel ? v.fuel.stations.length : 0,
             missing: v.missing.slice()
           };
           personalBundleRenderStatus();
         }
         function clearPersonalBundle() {
           personalBundleMeta = null;
+          FUEL_STATIONS = [];
+          lkGraphClear();
           applyCameraData(BUILTIN_CAMERAS, null);
           lkClearRoads();
           lkAuxClear();
@@ -5740,6 +5944,7 @@
             var v = validatePersonalBundle(saved);
             if (v.ok) applyPersonalBundle(v);
           }).catch(function () {});
+          lkGraphRestore();
           btn.addEventListener("click", function () { file.click(); });
           file.addEventListener("change", function () {
             var f = file.files && file.files[0];
@@ -5757,7 +5962,40 @@
                 personalBundleRenderStatus("匯入失敗：" + v.error + "。");
                 return;
               }
-              lkIdbSet(data, "bundle").then(function () {
+              /* v4 路網：先驗 sha256，gzip 存獨立 store 並解壓載入；
+                 bundle 本體不重複存 base64 大字串。驗證失敗只略過
+                 路網，其餘子項照常匯入。 */
+              var graphStep = Promise.resolve();
+              if (v.lkGraph && v.lkGraph.data && lkGraphSupported()) {
+                graphStep = lkGraphVerifyBytes(v.lkGraph).then(function (bytes) {
+                  return lkGraphIdbSet({ gz: bytes,
+                    meta: { gzBytes: bytes.length,
+                            sha256: v.lkGraph.sha256 } })
+                    .then(function () {
+                      return lkGraphLoadFromGzip(bytes,
+                        { gzBytes: bytes.length });
+                    });
+                }).catch(function () {
+                  v.missing.push("路網（驗證失敗）");
+                });
+              } else if (v.lkGraph && v.lkGraph.data) {
+                lkGraphClear();
+                v.missing.push("路網（瀏覽器不支援解壓）");
+              } else if (!v.lkGraph) {
+                /* 新包沒有路網（v3／格式錯）：清掉舊路網，避免
+                   資料包與實際載入的路網不一致 */
+                lkGraphClear();
+              }
+              var bundleToStore = data;
+              if (data.lkGraph) {
+                bundleToStore = Object.assign({}, data);
+                bundleToStore.lkGraph = { format: data.lkGraph.format,
+                  encoding: data.lkGraph.encoding,
+                  gzBytes: data.lkGraph.gzBytes,
+                  sha256: data.lkGraph.sha256 };
+              }
+              graphStep.then(function () {
+              return lkIdbSet(bundleToStore, "bundle").then(function () {
                 /* 舊版分開匯入的儲存一併清掉，只留資料包 */
                 lkIdbSet(null, "roads").catch(function () {});
                 lkIdbSet(null, "aux").catch(function () {});
@@ -5768,6 +6006,7 @@
                 personalBundleRenderStatus(
                   "匯入失敗：手機儲存空間不足，無法保存。");
               });
+              });
             }).catch(function () {
               personalBundleRenderStatus("匯入失敗：讀不到檔案。");
             });
@@ -5777,9 +6016,264 @@
             lkIdbSet(null, "roads").catch(function () {});
             lkIdbSet(null, "aux").catch(function () {});
             try { localStorage.removeItem(PERSONAL_CAM_KEY); } catch (e) {}
-            clearPersonalBundle();
+            clearPersonalBundle(); /* 含 lkGraphClear */
           });
         }
+
+
+        /* ===== v4 路名／路口／加油站（資料只在個人資料包）=====
+           無 LK_GRAPH／無 fuel 時全部略過，行為與舊版相同。 */
+        var FUEL_REMINDER_KEY = "hongpai-fuel-reminder-v1";
+        var FUEL_REMINDER_KM_KEY = "hongpai-fuel-reminder-km-v1";
+        nav.fuelReminder = readPref(FUEL_REMINDER_KEY, "off") === "on";
+        nav.fuelReminderKm = Math.max(10, Math.min(1000,
+          parseFloat(readPref(FUEL_REMINDER_KM_KEY, "150")) || 150));
+        nav.lkRoad = null; nav.lkRoadAtMs = 0;
+        nav.fuelReminded = false; nav.fuelCheckAtMs = 0;
+        nav.fuelWaypoint = null; nav.fuelList = [];
+        function lkRoadAt(lat, lng, heading) {
+          if (!LK_GRAPH || !window.LK || !LK.roadAt) return null;
+          try { return LK.roadAt(LK_GRAPH, lat, lng, heading); }
+          catch (e) { return null; }
+        }
+        function renderCurrentRoad() {
+          var el = document.getElementById("currentRoad");
+          if (!el) return;
+          var r = nav.lkRoad;
+          if (!r || !r.name) { el.hidden = true; el.textContent = ""; return; }
+          var lvl = r.level === 2 ? "（高架）" : r.level === 3 ? "（第二層高架）"
+            : r.level === 0 ? "（地下）" : "";
+          el.textContent = "目前道路：" + r.name + lvl;
+          el.hidden = false;
+        }
+        /* 目前路名：每 2 秒最多查一次 roadAt */
+        function updateLkCurrentRoad(pos, heading, force) {
+          var now = Date.now();
+          if (!force && now - (nav.lkRoadAtMs || 0) < 2000) return nav.lkRoad;
+          nav.lkRoadAtMs = now;
+          nav.lkRoad = (pos && LK_GRAPH)
+            ? lkRoadAt(pos.lat, pos.lng, heading) : null;
+          renderCurrentRoad();
+          return nav.lkRoad;
+        }
+        function cameraLevelMismatch(level) {
+          return !!(level != null && level !== -1 && nav.lkRoad &&
+            nav.lkRoad.level != null && nav.lkRoad.level !== -1 &&
+            level !== nav.lkRoad.level);
+        }
+        function routePointAtCum(route, sVal) {
+          var pts = route.latlngs, cum = route.cum;
+          if (!pts || !cum || pts.length < 2) return null;
+          var total = cum[cum.length - 1];
+          sVal = Math.max(0, Math.min(total, sVal));
+          var lo = 0, hi = cum.length - 1;
+          while (lo < hi - 1) {
+            var mid = (lo + hi) >> 1;
+            if (cum[mid] <= sVal) lo = mid; else hi = mid;
+          }
+          var seg = cum[lo + 1] - cum[lo];
+          var t = seg > 0 ? (sVal - cum[lo]) / seg : 0;
+          return { lat: pts[lo].lat + (pts[lo + 1].lat - pts[lo].lat) * t,
+                   lng: pts[lo].lng + (pts[lo + 1].lng - pts[lo].lng) * t };
+        }
+        /* OSRM 無路名時用轉彎點後方約 30 公尺 roadAt 補；
+           轉彎提示加路口名稱（一個「○○路口」、兩個「○○／△△路口」） */
+        function enrichRouteLkNames(route) {
+          if (!route || !route.steps || !LK_GRAPH || !window.LK) return route;
+          route.steps.forEach(function (st, idx) {
+            var prev = idx > 0 ? route.steps[idx - 1] : null;
+            if (!st.name && !st.ref && route.latlngs && route.cum) {
+              var pt = routePointAtCum(route, (st.cum || 0) + 30);
+              var p0 = routePointAtCum(route, (st.cum || 0) + 10);
+              var p1 = routePointAtCum(route, (st.cum || 0) + 50);
+              if (pt) {
+                var hd = (p0 && p1) ? bearingDeg(p0, p1) : null;
+                var hit = lkRoadAt(pt.lat, pt.lng, hd);
+                if (hit && hit.name) {
+                  st.name = hit.name; st.lkRoadName = hit.name;
+                  st.instruction = instructionFor(st);
+                }
+              }
+            }
+            var mod = st.modifier || "";
+            var isTurn = /^(left|right|sharp left|sharp right|uturn)$/.test(mod) &&
+              (st.type === "turn" || st.type === "end of road" ||
+               st.type === "continue");
+            if (!isTurn || st.junctionLabel || st.lat == null ||
+                !LK.junctionNames) return;
+            var curName = prev ? (prev.name || roadLabel(prev)) : "";
+            var names = [];
+            try {
+              names = LK.junctionNames(LK_GRAPH, st.lat, st.lng, curName) || [];
+            } catch (e) { names = []; }
+            names = names.filter(function (n) { return !!n; }).slice(0, 2);
+            if (!names.length) return;
+            st.junctionNames = names;
+            var cleanNames = names.map(function (n) {
+              return String(n).replace(/[一二三四五六七八九十0-9]+段$/, "");
+            });
+            var lastName = cleanNames[cleanNames.length - 1];
+            st.junctionLabel = cleanNames.join("／") +
+              (/[路街道橋]$/.test(lastName) ? "口" : "路口");
+            var base = String(st.instruction || instructionFor(st))
+              .replace(/^路口/, "");
+            st.instruction = st.junctionLabel + base;
+          });
+          return route;
+        }
+        /* 路線前方加油站：沿路距離排序，離路線 1 公里內 */
+        function fuelStationsAhead(maxAheadM, maxOffM, currentS) {
+          maxAheadM = maxAheadM == null ? 30000 : maxAheadM;
+          maxOffM = maxOffM == null ? 1000 : maxOffM;
+          var route = nav.route;
+          if (!route || !route.latlngs || !FUEL_STATIONS.length) return [];
+          var s0 = currentS == null ? (nav.lastS || 0) : currentS;
+          var pts = route.latlngs, cum = route.cum, cell = 0.01, grid = {};
+          function keyOf(lat, lng) {
+            return Math.floor(lat / cell) + ":" + Math.floor(lng / cell);
+          }
+          for (var i = 0; i < pts.length - 1; i++) {
+            if (cum[i + 1] < s0 - maxOffM || cum[i] > s0 + maxAheadM + maxOffM)
+              continue;
+            var a = pts[i], b = pts[i + 1];
+            var latLo = Math.min(a.lat, b.lat) - 0.01;
+            var latHi = Math.max(a.lat, b.lat) + 0.01;
+            var lngLo = Math.min(a.lng, b.lng) - 0.011;
+            var lngHi = Math.max(a.lng, b.lng) + 0.011;
+            for (var gx = Math.floor(latLo / cell);
+                 gx <= Math.floor(latHi / cell); gx++) {
+              for (var gy = Math.floor(lngLo / cell);
+                   gy <= Math.floor(lngHi / cell); gy++) {
+                var k = gx + ":" + gy;
+                (grid[k] = grid[k] || []).push(i);
+              }
+            }
+          }
+          var out = [];
+          FUEL_STATIONS.forEach(function (stn) {
+            var cand = grid[keyOf(stn[0], stn[1])];
+            if (!cand) return;
+            var kx = 111320 * Math.cos(stn[0] * Math.PI / 180), ky = 110540;
+            var best = null;
+            cand.forEach(function (si) {
+              var p1 = pts[si], p2 = pts[si + 1];
+              var ax = (p1.lng - stn[1]) * kx, ay = (p1.lat - stn[0]) * ky;
+              var bx = (p2.lng - stn[1]) * kx, by = (p2.lat - stn[0]) * ky;
+              var dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+              var t = len2 ? Math.max(0, Math.min(1,
+                -(ax * dx + ay * dy) / len2)) : 0;
+              var px = ax + dx * t, py = ay + dy * t;
+              var off = Math.sqrt(px * px + py * py);
+              var s = cum[si] + t * (cum[si + 1] - cum[si]);
+              if (!best || off < best.off) best = { off: off, s: s };
+            });
+            if (!best || best.off > maxOffM) return;
+            var ahead = best.s - s0;
+            if (ahead < -100 || ahead > maxAheadM) return;
+            out.push({ lat: stn[0], lng: stn[1], name: stn[2],
+                       brand: stn[3], s: best.s, off: best.off,
+                       aheadM: Math.max(0, ahead) });
+          });
+          out.sort(function (x, y) { return x.aheadM - y.aheadM; });
+          return out;
+        }
+        function renderFuelList() {
+          var box = document.getElementById("fuelList");
+          if (!box) return;
+          if (!FUEL_STATIONS.length) {
+            box.innerHTML = '<div class="fuel-item">尚未匯入加油站資料（個人資料包 v4）</div>';
+            box.hidden = false; return;
+          }
+          if (!nav.route) {
+            box.innerHTML = '<div class="fuel-item">先規劃路線，再看前方加油站</div>';
+            box.hidden = false; return;
+          }
+          var list = fuelStationsAhead(30000, 1000, nav.lastS || 0);
+          nav.fuelList = list;
+          if (!list.length) {
+            box.innerHTML = '<div class="fuel-item">前方 30 公里、離路線 1 公里內沒有加油站</div>';
+            box.hidden = false; return;
+          }
+          box.innerHTML = list.slice(0, 30).map(function (stn, i) {
+            return '<button type="button" class="fuel-item" data-fuel-idx="' + i + '">' +
+              escapeHtml(stn.name || "加油站") +
+              (stn.brand ? "（" + escapeHtml(stn.brand) + "）" : "") +
+              '<small>還有 ' + (stn.aheadM / 1000).toFixed(1) +
+              ' 公里・離路線 ' + Math.round(stn.off) + ' 公尺，點一下加成途經點</small></button>';
+          }).join("");
+          box.hidden = false;
+          box.querySelectorAll("[data-fuel-idx]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              var stn = nav.fuelList[Number(btn.getAttribute("data-fuel-idx"))];
+              if (!stn) return;
+              if (!nav.navigating || !nav.currentPos) {
+                showNavAlert("開始導航後再選加油站，會加成途經點並接回原路線。", true);
+                return;
+              }
+              nav.fuelWaypoint = stn;
+              box.hidden = true;
+              closeRideMenu();
+              showNavAlert("已加入途經點：" + escapeHtml(stn.name || "加油站") +
+                "，重新規劃中…", false);
+              autoReplan(true);
+            });
+          });
+        }
+        function syncFuelReminderUi() {
+          document.querySelectorAll(".fuel-reminder-btn").forEach(function (btn) {
+            btn.setAttribute("aria-pressed",
+              (btn.getAttribute("data-fuel-reminder") === "on") ===
+              nav.fuelReminder ? "true" : "false");
+          });
+          var inp = document.getElementById("fuelReminderKm");
+          if (inp && document.activeElement !== inp)
+            inp.value = String(Math.round(nav.fuelReminderKm));
+        }
+        function initFuelUi() {
+          var btn = document.getElementById("fuelBtn");
+          if (btn && !btn._wired) {
+            btn._wired = true;
+            btn.addEventListener("click", renderFuelList);
+          }
+          document.querySelectorAll(".fuel-reminder-btn").forEach(function (b) {
+            if (b._wired) return; b._wired = true;
+            b.addEventListener("click", function () {
+              nav.fuelReminder =
+                b.getAttribute("data-fuel-reminder") === "on";
+              writePref(FUEL_REMINDER_KEY, nav.fuelReminder ? "on" : "off");
+              syncFuelReminderUi();
+            });
+          });
+          var inp = document.getElementById("fuelReminderKm");
+          if (inp && !inp._wired) {
+            inp._wired = true;
+            inp.addEventListener("change", function () {
+              nav.fuelReminderKm = Math.max(10, Math.min(1000,
+                parseFloat(inp.value) || 150));
+              writePref(FUEL_REMINDER_KM_KEY, String(nav.fuelReminderKm));
+              syncFuelReminderUi();
+            });
+          }
+          syncFuelReminderUi();
+        }
+        /* 加油提醒：騎超過設定里程後，前方 5 公里內有站就語音一次 */
+        function updateFuelReminder(s) {
+          if (!nav.fuelReminder || nav.fuelReminded ||
+              !FUEL_STATIONS.length || !nav.navigating) return;
+          var distM = nav.ride ? (nav.ride.dist || 0) : 0;
+          if (distM < nav.fuelReminderKm * 1000) return;
+          var now = Date.now();
+          if (now - (nav.fuelCheckAtMs || 0) < 10000) return;
+          nav.fuelCheckAtMs = now;
+          var list = fuelStationsAhead(5000, 1000, s);
+          if (!list.length) return;
+          nav.fuelReminded = true;
+          var stn = list[0];
+          speak("前方" + (stn.aheadM / 1000).toFixed(1) +
+            "公里有加油站，" + (stn.name || "") + "，記得加油",
+            false, VP.INFO, "fuel");
+        }
+        initFuelUi();
 
         /* ================= 國道3甲（台北聯絡線）木柵交流道分段提醒 =================
            國3甲全線紅牌可走（高公局、國道警察局公告），但深坑端前的木柵交流道
@@ -7026,6 +7520,17 @@
               return { ok: false, error: "第 " + (i + 1) + " 筆格式不對" };
             }
           }
+          var levels = [];
+          if (data.levels != null) {
+            if (!Array.isArray(data.levels) ||
+                data.levels.length !== list.length ||
+                data.levels.some(function (x) {
+                  return !Number.isInteger(x) || x < -1 || x > 3;
+                })) {
+              return { ok: false, error: "levels 格式不對（需與 cameras 同順序，-1～3）" };
+            }
+            levels = data.levels;
+          }
           var sections = [];
           if (data.sections != null) {
             if (!Array.isArray(data.sections) || data.sections.length > 5000) {
@@ -7045,7 +7550,8 @@
             }
             sections = data.sections;
           }
-          return { ok: true, cameras: list, sections: sections };
+          return { ok: true, cameras: list, sections: sections,
+                   levels: levels };
         }
         function camDataSourceText() {
           if (personalCamMeta) {
@@ -7055,9 +7561,11 @@
           return "警政署固定式測速，下載日期2026-12-13，1,908支";
         }
         var PERSONAL_SECTIONS = [];
-        function applyCameraData(cameras, meta, sections) {
+        var PERSONAL_CAMERA_LEVELS = [];
+        function applyCameraData(cameras, meta, sections, levels) {
           CAMERAS = cameras;
           PERSONAL_SECTIONS = Array.isArray(sections) ? sections : [];
+          PERSONAL_CAMERA_LEVELS = Array.isArray(levels) ? levels : [];
           personalCamMeta = meta;
           camDataVersion++;
           camGrid = null;
@@ -7087,6 +7595,7 @@
             if (v.ok) {
               CAMERAS = v.cameras;
               PERSONAL_SECTIONS = v.sections || [];
+              PERSONAL_CAMERA_LEVELS = v.levels || [];
               personalCamMeta = { date: saved.importedDate || "",
                 count: v.cameras.length };
               camDataVersion++;
@@ -7101,7 +7610,7 @@
           if (!btn || !file || btn._wired) return;
           btn._wired = true;
           /* 還原已匯入狀態的說明文字 */
-          if (personalCamMeta) applyCameraData(CAMERAS, personalCamMeta, PERSONAL_SECTIONS);
+          if (personalCamMeta) applyCameraData(CAMERAS, personalCamMeta, PERSONAL_SECTIONS, PERSONAL_CAMERA_LEVELS);
           btn.addEventListener("click", function () { file.click(); });
           file.addEventListener("change", function () {
             var f = file.files && file.files[0];
@@ -7121,13 +7630,14 @@
                 localStorage.setItem(PERSONAL_CAM_KEY, JSON.stringify({
                   type: "hongpai-personal-cameras", version: 1,
                   importedDate: dateStr, cameras: v.cameras,
-                  sections: v.sections || [] }));
+                  sections: v.sections || [], levels: v.levels || [] }));
               } catch (e) {
                 if (st) st.textContent = "匯入失敗：手機儲存空間不足，無法保存。";
                 return;
               }
               applyCameraData(v.cameras,
-                { date: dateStr, count: v.cameras.length }, v.sections);
+                { date: dateStr, count: v.cameras.length }, v.sections,
+                v.levels);
             }).catch(function () {
               if (st) st.textContent = "匯入失敗：讀不到檔案。";
             });
@@ -7385,6 +7895,8 @@
             out.push({
               id: c, lat: cam[0], lng: cam[1], limit: cam[2],
               dir: cam[3], interval: !!cam[4], addr: cam[5],
+              level: PERSONAL_CAMERA_LEVELS[c] != null
+                ? PERSONAL_CAMERA_LEVELS[c] : -1,
               s: best.s, off: best.off, bearing: brg,
               roadClass: roadClassOfStep(stepAtS(best.s))
             });
@@ -7498,6 +8010,9 @@
                    2026-12-14.5 回退舊版 40m+8% 寫法，漏報優先） */
                 if (lateral > 40 + Math.max(0, along) * 0.08) continue;
                 if (!cameraDirectionOk(c[3], heading)) continue;
+                if (cameraLevelMismatch(
+                      PERSONAL_CAMERA_LEVELS[list[n]] != null
+                        ? PERSONAL_CAMERA_LEVELS[list[n]] : -1)) continue;
                 /* 偏離模式沒有路線 step 資訊，無法做橋上／橋下
                    立體配對，保守列入（寧可多報橋上測速，也不
                    漏報平面測速）；回到路線上後由沿線清單把關 */
@@ -7505,6 +8020,8 @@
                   best = { dist: along, cam: {
                     id: list[n], lat: c[0], lng: c[1], limit: c[2],
                     dir: c[3], interval: !!c[4], addr: c[5],
+                    level: PERSONAL_CAMERA_LEVELS[list[n]] != null
+                      ? PERSONAL_CAMERA_LEVELS[list[n]] : -1,
                     roadClass: cameraIsFreeway(c[5]) ? "freeway"
                       : /快速|高架/.test(c[5] || "") ? "express" : "surface"
                   } };
@@ -7698,6 +8215,8 @@
               /* 實際行進方向與拍攝方向明顯不符（例如騎反方向）就不提醒 */
               if (nav.heading != null && speedKmh != null && speedKmh > 20 &&
                   !cameraDirectionOk(cams[i].dir, nav.heading)) continue;
+              /* 高架／平面分層：相機與目前 level 都確定且不同就不提醒 */
+              if (cameraLevelMismatch(cams[i].level)) continue;
               cam = cams[i]; dist = d;
               break;
             }
@@ -8063,7 +8582,7 @@
              在錨點迴轉、鑽小巷，時間估計卻不一定反映騎乘感受，
              罰分讓同等時間的候選優先選乾淨的那條。 */
           var alleyKm = 0, uturns = 0, rampCount = 0, noRefKm = 0;
-          r0.legs.forEach(function (leg) {
+          r0.legs.forEach(function (leg, legIdx) {
             leg.steps.forEach(function (s) {
               /* 各道路編號的里程（公里）：挑選時算台61／台9走廊占比
                  與快速道路占比用；ref 可能含多個編號（"17甲; 17"） */
@@ -8081,6 +8600,7 @@
                 destinations: s.destinations || "", exits: s.exits || "",
                 lanes: stepLanes(s),
                 distance: s.distance, duration: stepDuration, cum: acc,
+                leg: legIdx,
                 maneuver: s.maneuver, classes: stepClasses(s),
                 lat: s.maneuver.location ? s.maneuver.location[1] : null,
                 lng: s.maneuver.location ? s.maneuver.location[0] : null
@@ -8152,6 +8672,7 @@
             qualitySec: alleyKm * 300 + uturns * 240 +
                         rampCount * 40 + noRefKm * 6
           };
+          enrichRouteLkNames(parsedRoute);
           if (!carMode) { lkScanRoute(parsedRoute); lkAuxScanRoute(parsedRoute); }
           return parsedRoute;
         }
@@ -8180,9 +8701,14 @@
             });
           }
         }
-        function osrmFetchOnce(host, coords, bearings, vehicleMode) {
+        function osrmFetchOnce(host, coords, bearings, vehicleMode, opts) {
+          opts = opts || {};
           var url = host + "/route/v1/driving/" + coords +
-                    "?overview=full&geometries=polyline6&steps=true&alternatives=3&bearings=" + bearings;
+                    "?overview=full&geometries=polyline6&steps=true&alternatives=" +
+                    (opts.alternatives != null ? opts.alternatives : 3) +
+                    "&bearings=" + bearings +
+                    (opts.radiuses ? "&radiuses=" + opts.radiuses : "") +
+                    (opts.continueStraight ? "&continue_straight=true" : "");
           return fetchWithTimeout(url, 20000).then(function (r) {
             if (!r.ok) throw new Error("OSRM HTTP " + r.status);
             return r.json();
@@ -8193,14 +8719,21 @@
             });
           });
         }
-        function fetchOsrmRoutes(points) {
+        function fetchOsrmRoutes(points, opts) {
+          opts = opts || {};
           /* 快取依車輛模式分開：汽車候選不掃描禁行、時間不校正，
              絕不能讓重機模式拿到同一批物件（或反過來） */
           var vehicleMode = nav.vehicleMode;
           var coords = points.map(function (p) {
             return p.lng.toFixed(5) + "," + p.lat.toFixed(5);
           }).join(";");
-          var cacheKey = vehicleMode + "|" + coords;
+          var bearingsKey = points.map(function (p) {
+            return p.bearing != null ? Math.round(p.bearing) : "";
+          }).join(";");
+          var cacheKey = vehicleMode + "|" + coords + "|" + bearingsKey +
+            "|" + (opts.radiuses || "") + "|" +
+            (opts.continueStraight ? "cs" : "") + "|" +
+            (opts.alternatives != null ? opts.alternatives : 3);
           if (osrmCache[cacheKey]) {
             /* 回傳複本，避免三模式互相覆寫 viaPoints 等標記 */
             return osrmCache[cacheKey].then(function (routes) {
@@ -8211,6 +8744,9 @@
           }
           var bearings = points.map(function (p, i) {
             if (i === 0 || i === points.length - 1) return "";
+            /* LK 導引點帶原路網方位：bearings 用「方位,45」 */
+            if (p.bearing != null)
+              return ((Math.round(p.bearing) % 360) + 360) % 360 + ",45";
             return Math.round(bearingDeg(points[i - 1], points[i + 1])) + ",60";
           }).join(";");
           var hosts = ["https://router.project-osrm.org",
@@ -8219,7 +8755,7 @@
           function tryOnce() {
             var host = hosts[Math.min(attempt, hosts.length - 1)];
             return osrmEnqueue(function () {
-              return osrmFetchOnce(host, coords, bearings, vehicleMode);
+              return osrmFetchOnce(host, coords, bearings, vehicleMode, opts);
             }).catch(function (err) {
               attempt++;
               if (attempt >= 3) throw err;
@@ -8832,8 +9368,13 @@
            shortest 距離為主，品質罰分換算公尺（每秒罰分＝8 公尺）：
                     省道錨點候選常在錨點迴轉十幾次，距離只短一點
                     卻很難騎，罰分讓它輸給乾淨的稍長路線。 */
+        /* 比較用時間：含迴轉罰分（每個 60 秒），只影響挑選與
+           時間差，不改卡片顯示的預估時間 route.duration */
+        function cmpDuration(r) {
+          return (r.duration || 0) + (r.uturnPenaltySec || 0);
+        }
         function expressScore(r) {
-          return r.duration + (r.qualitySec || 0) - expressKm(r) * 30;
+          return cmpDuration(r) + (r.qualitySec || 0) - expressKm(r) * 30;
         }
         function pickModeCandidate(mode, pool) {
           var safe = pool.filter(function (r) { return !r.blocked.length; });
@@ -8844,36 +9385,36 @@
             return safe.slice().sort(function (a, b) {
               var d = freewayKmOf(b) - freewayKmOf(a);
               if (Math.abs(d) > 1) return d;
-              return a.duration - b.duration || a.distance - b.distance;
+              return cmpDuration(a) - cmpDuration(b) || a.distance - b.distance;
             })[0];
           }
           if (mode === "express") {
             var minDur = Math.min.apply(null, safe.map(function (r) {
-              return r.duration;
+              return cmpDuration(r);
             }));
             var eligible = safe.filter(function (r) {
-              return r.duration <= minDur * 1.35 + 1800;
+              return cmpDuration(r) <= minDur * 1.35 + 1800;
             });
             return eligible.slice().sort(function (a, b) {
               return expressScore(a) - expressScore(b) ||
-                     a.duration - b.duration;
+                     cmpDuration(a) - cmpDuration(b);
             })[0];
           }
           if (mode === "best") {
             function score(r) {
-              return r.duration + 0.015 * r.distance +
+              return cmpDuration(r) + 0.015 * r.distance +
                      (r.qualitySec || 0);
             }
             /* 保證接近最快：只在比最快慢 5 分鐘/3% 內的候選中評分，
                明顯更快的其他模式路線不會被距離/品質權重埋掉。 */
             var minDurB = Math.min.apply(null, safe.map(function (r) {
-              return r.duration;
+              return cmpDuration(r);
             }));
             var nearFast = safe.filter(function (r) {
-              return r.duration <= minDurB + Math.max(300, minDurB * 0.03);
+              return cmpDuration(r) <= minDurB + Math.max(300, minDurB * 0.03);
             });
             return nearFast.slice().sort(function (a, b) {
-              return score(a) - score(b) || a.duration - b.duration;
+              return score(a) - score(b) || cmpDuration(a) - cmpDuration(b);
             })[0];
           }
           /* 最短路線＝距離真正最短，不加品質罰分（舊版罰分換算公尺，
@@ -8883,7 +9424,7 @@
             if (Math.abs(a.distance - b.distance) > 1000)
               return a.distance - b.distance;
             return (a.qualitySec || 0) - (b.qualitySec || 0) ||
-                   a.distance - b.distance || a.duration - b.duration;
+                   a.distance - b.distance || cmpDuration(a) - cmpDuration(b);
           })[0];
         }
 
@@ -10043,6 +10584,120 @@
           });
         }
 
+        /* ===== 導航王路網候選（.46，重機模式）=====
+           有匯入 v4 路網（LK_GRAPH）時，先用 LK.plan 在導航王
+           路網上算最快合法路線，沿途每 6 公里挑導引點（附方位）
+           送 OSRM 產生 steps；長途 spacing 調成總公里數÷80 以上，
+           OSRM 座標不超過 100。bearings「方位,45」、radiuses 80、
+           continue_straight=true。任一 leg 有迴轉就移除該段前後
+           導引點重查（最多 3 輪）。結果照舊 parseOsrmRoute 完整
+           禁行掃描（含 banned／bannedStacked）＋Valhalla 複查，
+           通過才當候選，卡片標「導航王路網」。谷關～德基
+           （旗標 8）lkroute 一律不走，兩種模式皆然。 */
+        function lkPlanVias(origin, dest, avoidMountain) {
+          if (!LK_GRAPH || !window.LK || isCarMode()) return null;
+          if (avoidMountain && nav.fuelWaypoint && nav.navigating &&
+              haversineKm(dest, nav.fuelWaypoint) > 0.01) {
+            var fw = nav.fuelWaypoint;
+            var p1 = lkPlanVias(origin, fw, true);
+            var savedFw = nav.fuelWaypoint;
+            nav.fuelWaypoint = null;
+            var p2 = lkPlanVias(fw, dest, true);
+            nav.fuelWaypoint = savedFw;
+            if (p1 && p2) {
+              return { vias: p1.vias.concat([{
+                         lat: fw.lat, lng: fw.lng,
+                         bearing: p2.vias.length ? p2.vias[0].bearing
+                           : Math.round(bearingDeg(fw, dest)) }])
+                       .concat(p2.vias),
+                       lkKm: p1.lkKm + p2.lkKm,
+                       lkMin: p1.lkMin + p2.lkMin };
+            }
+          }
+          var plan = null;
+          try {
+            plan = LK.plan(LK_GRAPH, origin, dest,
+                           { avoidMountain: avoidMountain,
+                             spacing: 6000 });
+          } catch (e) { return null; }
+          if (!plan) return null;
+          if (plan.vias.length > 98) {
+            var spacing = Math.max(6000, plan.lkKm * 1000 / 80);
+            try {
+              plan = LK.plan(LK_GRAPH, origin, dest,
+                             { avoidMountain: avoidMountain,
+                               spacing: spacing }) || plan;
+            } catch (e) { /* 用第一版 */ }
+            if (plan.vias.length > 98)
+              plan.vias = plan.vias.filter(function (_, i, a) {
+                return i % Math.ceil(a.length / 98) === 0;
+              }).slice(0, 98);
+          }
+          return plan;
+        }
+        function lkCandidateRoutes(origin, dest, avoidMountain) {
+          var plan = lkPlanVias(origin, dest, avoidMountain);
+          if (!plan) return Promise.resolve([]);
+          var vias = plan.vias.map(function (v) {
+            return { label: "導航王路網", kind: "lk",
+                     lat: v.lat, lng: v.lng, bearing: v.bearing };
+          });
+          function attempt(points, round) {
+            var radiuses = points.map(function (_, i) {
+              return (i === 0 || i === points.length - 1) ? "" : "80";
+            }).join(";");
+            return fetchOsrmRoutes(points, {
+              radiuses: radiuses, continueStraight: true,
+              alternatives: 0
+            }).then(function (routes) {
+              var route = routes.filter(function (r) {
+                return !r.blocked.length;
+              }).sort(function (a, b) {
+                return a.duration - b.duration;
+              })[0] || routes[0];
+              if (!route) return [];
+              var uturnLegs = {}, uturnCount = 0;
+              route.steps.forEach(function (st) {
+                if (st.modifier !== "uturn" || st.leg == null) return;
+                /* leg0 起點 300 公尺內迴轉是起點在路對側，不算 */
+                if (st.leg === 0 && (st.cum || 0) <= 300) return;
+                uturnLegs[st.leg] = true; uturnCount++;
+              });
+              var legs = Object.keys(uturnLegs).map(Number);
+              if (legs.length && round < 3 && points.length > 2) {
+                var drop = {};
+                legs.forEach(function (leg) {
+                  /* 移除該段前後導引點（起訖點不移除） */
+                  if (leg > 0) drop[leg] = true;
+                  if (leg + 1 < points.length - 1) drop[leg + 1] = true;
+                });
+                var next = points.filter(function (_, i) {
+                  return !drop[i];
+                });
+                if (next.length >= 2 && next.length < points.length)
+                  return attempt(next, round + 1);
+              }
+              route.source = "lk";
+              route.viaLabel = "導航王路網";
+              route.direction = avoidMountain ? "lk" : "mountain";
+              route.directionLabel = avoidMountain
+                ? "導航王路網" : "⛰ 山路（導航王路網）";
+              route.planZones = avoidMountain ? [] : ["山路段"];
+              route.planNodes = points;
+              route.viaPoints = points.slice(1, -1).map(function (pt) {
+                return { label: pt.label || "", lat: pt.lat,
+                         lng: pt.lng, kind: pt.kind || "" };
+              });
+              route.lkKm = plan.lkKm; route.lkMin = plan.lkMin;
+              route.lkUturnRounds = round;
+              route.uturnPenaltySec = uturnCount * 60;
+              /* 罰分只進 cmpDuration 比較，不加進顯示預估時間 */
+              return [route];
+            }).catch(function () { return []; });
+          }
+          return attempt([origin].concat(vias).concat([dest]), 0);
+        }
+
         /* 三種模式分別產生、分別挑選（每種都比較順／逆時針兩方向）。
            某模式自己的候選全含禁行路段時：best／shortest 退回其他模式
            的安全路線（fallback 標記，說明文字會註明）；express 不退回。
@@ -10079,14 +10734,31 @@
           var wantMountain = onlyMode
             ? onlyMode === "mountain"
             : !!mountainPassFor(mOrigin, mDest);
+          /* LK 候選：主卡 avoidMountain:true 進 best 池（騎乘中
+             重規劃進目前模式池、優先採用，見 buildCandidates）；
+             山路卡 avoidMountain:false 進山路池。無路網回空陣列，
+             行為與 .45 相同。 */
+          var lkMainMode = onlyMode && onlyMode !== "mountain"
+            ? onlyMode : "best";
           return Promise.all(modes.map(function (mode) {
             /* 騎乘中重新規劃只算目前模式，其餘給空池，快很多 */
             if (onlyMode && mode !== onlyMode) return Promise.resolve([]);
-            return fetchSetsPool(modePointSets(mode, planPoints))
+            var base = fetchSetsPool(modePointSets(mode, planPoints))
               .catch(function () { return []; });
+            if (mode !== lkMainMode) return base;
+            return Promise.all([base,
+              lkCandidateRoutes(mOrigin, mDest, true)])
+              .then(function (parts) {
+                return parts[0].concat(parts[1]);
+              });
           }).concat([wantMountain
-            ? fetchSetsPool(mountainPointSets(mOrigin, mDest))
-                .catch(function () { return []; })
+            ? Promise.all([
+                fetchSetsPool(mountainPointSets(mOrigin, mDest))
+                  .catch(function () { return []; }),
+                lkCandidateRoutes(mOrigin, mDest, false)])
+                .then(function (parts) {
+                  return parts[0].concat(parts[1]);
+                })
             : Promise.resolve([])])).then(function (pools) {
             nav.planStage = "道路等級複查";
             return vhVerifyCandidates(pools, onlyMode);
@@ -10184,7 +10856,7 @@
         function altTimeDiffNote(alt, ref, refName) {
           if (!alt || !ref) return "";
           refName = refName || "最短";
-          var diffMin = Math.round((alt.duration - ref.duration) / 60);
+          var diffMin = Math.round((cmpDuration(alt) - cmpDuration(ref)) / 60);
           if (diffMin === 0) return "與" + refName + "時間相同";
           var absMin = Math.abs(diffMin);
           var span = absMin < 60 ? absMin + " 分"
@@ -10382,10 +11054,10 @@
                 var minDist = Math.min.apply(null, carMain.map(
                   function (r) { return r.distance; }));
                 var minDur = Math.min.apply(null, carMain.map(
-                  function (r) { return r.duration; }));
+                  function (r) { return cmpDuration(r); }));
                 var saneMain = carMain.filter(function (r) {
                   return r.distance <= minDist * 1.6 + 20000 &&
-                         r.duration <= minDur * 1.6 + 1800;
+                         cmpDuration(r) <= minDur * 1.6 + 1800;
                 });
                 if (saneMain.length) carMain = saneMain;
               } else if (candidates._carGuo3Pool.some(
@@ -10414,10 +11086,23 @@
             /* 最佳／最短在全部安全候選中挑（兩方向、三種產生方式一起比），
                保證最佳不會比快速路線還慢、最短不會比其他模式還長；
                快速路線只從密集走廊候選挑，維持走廊鎖定。 */
+            /* 騎乘中重新規劃：LK 安全候選優先採用（接回原路線
+               失敗後整條重算優先用導航王路網） */
+            if (onlyMode && onlyMode !== "mountain" && !isCarMode()) {
+              var lkSafe = safeAll.filter(function (r) {
+                return r.source === "lk";
+              }).sort(function (a, b) { return cmpDuration(a) - cmpDuration(b); });
+              if (lkSafe.length) candidates[onlyMode] = lkSafe[0];
+            }
             var ownBest = candidates.best, ownShortest = candidates.shortest;
             if (safeAll.length) {
+              var lkPriority = onlyMode && onlyMode !== "mountain" &&
+                !isCarMode() && candidates[onlyMode] &&
+                candidates[onlyMode].source === "lk"
+                ? candidates[onlyMode] : null;
               candidates.best = pickModeCandidate("best", safeAll);
               candidates.shortest = pickModeCandidate("shortest", safeAll);
+              if (lkPriority) candidates[onlyMode] = lkPriority;
               if (isCarMode()) {
                 /* 汽車候選只有一批直達 alternatives，三卡都從同一批挑 */
                 candidates.express = pickModeCandidate("express", safeAll);
@@ -10430,7 +11115,7 @@
             ["ccw", "cw"].forEach(function (dir) {
               var inDir = safeAll.filter(function (r) {
                 return r.direction === dir;
-              }).sort(function (a, b) { return a.duration - b.duration; });
+              }).sort(function (a, b) { return cmpDuration(a) - cmpDuration(b); });
               if (inDir.length) {
                 candidates.directionSummary.push({
                   direction: dir,
@@ -10487,7 +11172,7 @@
               var b0 = candidates.best;
               var sane = safeAll.filter(function (r) {
                 return r.distance <= b0.distance * 1.3 + 3000 &&
-                       r.duration <= b0.duration * 1.3 + 900;
+                       cmpDuration(r) <= cmpDuration(b0) * 1.3 + 900;
               });
               var distinctFrom = function (list) {
                 return function (r) {
@@ -10514,8 +11199,8 @@
                   expressSameNote = "與最佳相同";
                 } else if (Math.abs(candidates.express.distance -
                              b0.distance) <= 500 &&
-                           Math.abs(candidates.express.duration -
-                                    b0.duration) <= 60 &&
+                           Math.abs(cmpDuration(candidates.express) -
+                                    cmpDuration(b0)) <= 60 &&
                            routeOverlapRatio(candidates.express,
                                              b0) >= 0.9) {
                   /* 顯示上幾乎相同（嘉義→台北快速 279.3／
@@ -10536,7 +11221,7 @@
                 candidates.bestNote = "最佳即最短";
                 var altPool = safeAll.filter(function (r) {
                   return r.distance <= b0.distance * 1.15 &&
-                         r.duration <= b0.duration * 1.2 &&
+                         cmpDuration(r) <= cmpDuration(b0) * 1.2 &&
                          routeOverlapRatio(r, trueShortest) < 0.7;
                 }).filter(distinctFrom(
                     [trueShortest, candidates.express]));
@@ -10553,7 +11238,7 @@
                   var corridorPool = safeAll.filter(function (r) {
                     var m = mainRefOf(r);
                     return r.distance <= b0.distance * 1.30 &&
-                           r.duration <= b0.duration * 1.70 &&
+                           cmpDuration(r) <= cmpDuration(b0) * 1.70 &&
                            m.km >= 40 &&
                            m.ref !== shortMain.ref &&
                            m.ref !== expressMain.ref &&
@@ -10675,7 +11360,7 @@
                   var fw = freewayKmOf(r);
                   return g3 >= 25 && fw > 0 &&
                     r.distance <= bBest.distance * 1.35 + 10000 &&
-                    r.duration <= bBest.duration * 1.5 + 1800 &&
+                    cmpDuration(r) <= cmpDuration(bBest) * 1.5 + 1800 &&
                     g3 / fw >= 0.60;
                 });
                 var guo3Strong = guo3Qual.filter(function (r) {
@@ -10689,11 +11374,11 @@
                    選到明顯繞路的候選 */
                 guo3Qual.sort(function (a, b) {
                   function gScore(r) {
-                    return r.duration + (r.qualitySec || 0) -
+                    return cmpDuration(r) + (r.qualitySec || 0) -
                            freewayKmByNumber(r, 3) * 25;
                   }
                   return gScore(a) - gScore(b) ||
-                         a.duration - b.duration;
+                         cmpDuration(a) - cmpDuration(b);
                 });
                 if (guo3Qual.length) {
                   var guo3Pick = guo3Qual[0];
@@ -10783,14 +11468,23 @@
                 var shorter = trueShortest &&
                   mPick.distance <= trueShortest.distance * 0.95;
                 var faster = candidates.best &&
-                  mPick.duration <= candidates.best.duration * 0.95;
+                  cmpDuration(mPick) <= cmpDuration(candidates.best) * 0.95;
                 var noOriginal = !candidates.best &&
                   !candidates.express && !candidates.shortest;
                 if (!shorter && !faster && !noOriginal) mPick = null;
               }
               if (mPick) {
                 candidates.mountain = mPick;
+                if (mPick.source === "lk") {
+                  var mSegs = routeMountainControl(mPick);
+                  candidates.mountainLabel =
+                    mSegs.some(function (x) {
+                      return x.indexOf("南橫") !== -1;
+                    }) && !routeHasZhonghengEast(mPick)
+                    ? "⛰ 山路（南橫）" : "⛰ 山路（中橫）";
+                }
                 candidates.mountainNote =
+                  (mPick.source === "lk" ? "導航王路網・" : "") +
                   "⚠ 山區管制路段" +
                   (routeHasZhonghengEast(mPick)
                     ? "・" + zhonghengControlNote(mPick) : "") +
@@ -11228,6 +11922,8 @@
                        exits: st.exits || "", lanes: st.lanes || null,
                        distance: st.distance, duration: st.duration,
                        cum: st.cum, instruction: st.instruction,
+                       junctionLabel: st.junctionLabel || null,
+                       junctionNames: st.junctionNames || null,
                        arrow: st.arrow, classes: st.classes || [],
                        lat: st.lat != null ? st.lat : null,
                        lng: st.lng != null ? st.lng : null };
@@ -11323,6 +12019,8 @@
                        exits: st.exits || "", lanes: st.lanes || null,
                        distance: st.distance, duration: st.duration,
                        cum: st.cum, instruction: st.instruction,
+                       junctionLabel: st.junctionLabel || null,
+                       junctionNames: st.junctionNames || null,
                        arrow: st.arrow, classes: st.classes || [],
                        lat: st.lat != null ? st.lat : null,
                        lng: st.lng != null ? st.lng : null };
@@ -13046,6 +13744,7 @@
 
         /* 把選定模式的路線套用到地圖／步驟／開始按鈕 */
         function applyPlannedRoute(route) {
+          enrichRouteLkNames(route);
           nav.route = route;
           if (route.planNodes) nav.nodes = route.planNodes;
           nav.lastSeg = 0; nav.lastS = 0; nav.fixOn = false; nav.predS = null; nav.announced = {}; nav.arrived = false;
@@ -13597,6 +14296,9 @@
           if (/誤入大客車專用道/.test(t)) return ["danger_bus"];
           if (/重機禁行，請勿進入|禁行入口/.test(t)) return ["entry_banned"];
           if (/巷道狹窄/.test(t)) return ["narrow_lane"];
+          /* 路口名稱無對應片段：只顯示畫面，不播（單一路名由
+             speak 的 noClip 標記處理） */
+          if (/／[^，。]*路口/.test(t)) return [];
           if (/紅牌禁行道路/.test(t)) return ["danger_banned"];
           if (/誤上國道|誤入國道/.test(t)) return ["danger_freeway"];
           if (/抵達|到達目的地|已到達/.test(t)) return ["arrive"];
@@ -13772,6 +14474,7 @@
           if (!text) return;
           opts = opts || {};
           if (nav.voiceMode === "clip") {
+            if (opts.noClip) return;
             if (opts.force || (nav.voice && !nav.danger.active) || prio === VP.DANGER) playClips(text, prio, !!opts.force);
             return;
           }
@@ -13849,7 +14552,8 @@
           if (!nav.voice && !options.force) return;
           if (speakDedupe(text, !!options.force, Date.now())) return;
           voiceSay(text, prio == null ? VP.INFO : prio,
-            { urgent: !!urgent, tag: tag, force: !!options.force });
+            { urgent: !!urgent, tag: tag, force: !!options.force,
+              noClip: !!options.noClip });
         }
 
         /* ================= 誤上國道即時偵測與全螢幕警告 =================
@@ -14822,8 +15526,10 @@
           nav.fixOn = proj.dist < 30 && !nav.offRoute;
           nav.fixV = (nav.speedKmh != null && nav.speedKmh >= 3) ? nav.speedKmh / 3.6 : 0;
           /* 區間測速平均速度追蹤＋測速照相提醒（依車速約 20／8 秒前，見 updateCameraAlert） */
+          updateLkCurrentRoad(pos, nav.heading);
           updateIntervalZone(pos, fixDist);
           updateCameraAlert(s, speedKmh, proj.dist);
+          updateFuelReminder(s);
           updateLkAuxWarnings(pos, nav.heading, s);
           var remaining = Math.max(0, nav.route.distance - s);
           var remainSec = nav.route.duration * (nav.route.distance ? remaining / nav.route.distance : 0);
@@ -14891,7 +15597,8 @@
                 speak("前方" + announceDist(voiceDist) + "，" +
                       voiceStep.instruction +
                       (laneText ? "，" + laneText : "") + combined,
-                      false, VP.TURN, "turn");
+                      false, VP.TURN, "turn",
+                      { noClip: !!voiceStep.junctionLabel });
               } else if (voiceDist <= nowD && !nav.announced[voiceIdx + "-now"]) {
                 nav.announced[voiceIdx + "-now"] = true;
                 stages.forEach(function (st) { nav.announced[voiceIdx + "-" + st.k] = true; });
@@ -14903,7 +15610,9 @@
                   /* 詳細模式的 near 也一併標掉（簡潔模式無 near，標了無妨） */
                   nav.announced[followIdx + "-near"] = true;
                 }
-                speak("現在" + voiceStep.instruction + combined, true, VP.TURN, "turn");
+                speak("現在" + voiceStep.instruction + combined, true,
+                      VP.TURN, "turn",
+                      { noClip: !!voiceStep.junctionLabel });
               }
             }
           }
@@ -15303,6 +16012,7 @@
             nav.announced = {};
             nav.camAnnounced = {}; hideCamBanner();
             nav.zone = null; nav.zoneDone = {};
+            nav.fuelReminded = false; nav.fuelWaypoint = null;
           nav.danger.failCount = 0;
           if (detectBadgeEl) detectBadgeEl.hidden = true;
             nav.lastS = 0; nav.lastSeg = 0; nav.fixOn = false; nav.predS = null;
@@ -15710,9 +16420,23 @@
             return i + 1 > segIdx;   /* mids[i] 是 nodes[i+1] */
           });
           nav.lastSeg = savedSeg;
-          var points = isCarMode()
-            ? [nav.currentPos, nav.destCoord]
-            : [nav.currentPos].concat(remainingNodes).concat([nav.destCoord]);
+          var fuelWp = nav.fuelWaypoint;
+          var points;
+          if (fuelWp) {
+            var afterFuel = remainingNodes.filter(function (n) {
+              var pr = projectOnRoute(n);
+              return !pr || pr.s > (fuelWp.s || s) + 500;
+            });
+            nav.lastSeg = savedSeg;
+            points = [nav.currentPos,
+              { lat: fuelWp.lat, lng: fuelWp.lng,
+                label: fuelWp.name || "加油站", kind: "fuel" }]
+              .concat(afterFuel).concat([nav.destCoord]);
+          } else {
+            points = isCarMode()
+              ? [nav.currentPos, nav.destCoord]
+              : [nav.currentPos].concat(remainingNodes).concat([nav.destCoord]);
+          }
           /* 重規劃沿用目前路線的方向與走廊方案（剩餘節點），
              不在騎乘中突然換成繞島另一方向 */
           var replanPlan = isCarMode() ? {
@@ -15747,6 +16471,7 @@
           }
           var pickedRef = {};
           function replanFailed(alertHtml, voiceText, scanBlockedNames) {
+            nav.fuelWaypoint = null;
             nav.replanBusy = false;
             navReplanBtn.disabled = false;
             navReplanBtn.textContent = "手動重新規劃路線";
@@ -15821,8 +16546,12 @@
             nav.excludedAlt = picked.excluded;
             if (picked.expressLabel) nav.expressLabel = picked.expressLabel;
             nav.expressCardLabel = picked.expressCardLabel || "";
+            nav.fuelWaypoint = null;
+            enrichRouteLkNames(route);
             nav.route = route;
-            if (nav.nodes && nav.nodes.length >= 2) {
+            if (fuelWp) {
+              nav.nodes = points;
+            } else if (nav.nodes && nav.nodes.length >= 2) {
               nav.nodes = [nav.nodes[0]].concat(remainingNodes)
                 .concat([nav.nodes[nav.nodes.length - 1]]);
             }
@@ -16667,7 +17396,7 @@
           } catch (e) { /* 略過 */ }
         })();
 
-        var APP_VERSION = "2026-12-14.44";
+        var APP_VERSION = window.__APP_VERSION;
         var updateBarEl = document.getElementById("updateBar");
         var updateState = { checking: false, lastAt: 0, latest: "", loadedAt: Date.now(), manual: false };
         function goLatestVersion(v) {
