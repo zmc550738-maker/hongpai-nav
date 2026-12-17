@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.65";
+      window.__APP_VERSION = "2026-12-14.66";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1286,6 +1286,8 @@
       body.ride-mode #navCamBtn,
       body.ride-mode #navRetryBtn,
       body.ride-mode #fuelBtn,
+      body:not(.ride-mode) #leanCalBtn,
+      body.ride-mode #leanCalBtn,
       body.ride-mode #rideOrientRow,
       body.ride-mode #rideViewRow,
       body.ride-mode #rideThemeRow,
@@ -1328,7 +1330,8 @@
       body.ride-mode.ride-menu-open #navCamBtn,
       body.ride-mode.ride-menu-open #navFollowBtn,
       body.ride-mode.ride-menu-open #navRetryBtn:not([hidden]),
-      body.ride-mode.ride-menu-open #fuelBtn {
+      body.ride-mode.ride-menu-open #fuelBtn,
+      body.ride-mode.ride-menu-open #leanCalBtn {
         display: inline-flex; width: 100%; justify-content: center;
         min-height: 56px; font-size: 16.5px;
       }
@@ -1777,6 +1780,25 @@
       .ride-actions .btn-plan { flex: 1; margin: 0; }
       .ride-del { color: var(--red); }
       .ride-note { font-size: 12px; opacity: 0.75; line-height: 1.5; }
+      .ride-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center;
+        font-size: 12px; margin-top: 6px; opacity: 0.9; }
+      .ride-legend .rl-h { font-weight: 700; }
+      .ride-legend .rl-i { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+      .ride-legend .rl-bar { display: inline-block; width: 16px; height: 5px; border-radius: 3px; }
+      .ride-legend .rl-dash { background: repeating-linear-gradient(90deg, #64748b 0 4px, transparent 4px 7px); }
+      .ride-legend .rl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #fff;
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
+      .ride-charts { margin-top: 6px; }
+      .ride-chart { display: block; width: 100%; height: auto; margin-top: 4px; color: var(--ink); }
+      .ride-chart .rc-t { font-size: 13px; font-weight: 700; fill: currentColor; }
+      .ride-chart .rc-l { font-size: 11px; fill: currentColor; opacity: 0.7; text-anchor: end; }
+      .ride-chart .rc-x { font-size: 11px; fill: currentColor; opacity: 0.7; }
+      .ride-chart .rc-x.rc-end { text-anchor: end; }
+      .ride-chart .rc-g { stroke: currentColor; stroke-opacity: 0.18; stroke-width: 1; }
+      .ride-extra p, .ride-extra details { font-size: 14px; line-height: 1.55; margin: 8px 0; }
+      .ride-extra summary { cursor: pointer; font-weight: 700; }
+      .ride-extra ol { margin: 6px 0 0; padding-left: 22px; }
+      .ride-lean-note { background: rgba(147, 51, 234, 0.08); border-radius: 10px; padding: 8px 10px; }
       .btn-home {
         appearance: none; font: inherit; cursor: pointer; flex: 1;
         min-height: 60px; border: 0; border-radius: 16px;
@@ -2135,6 +2157,7 @@
                 <button type="button" class="btn-ghost" id="navRetryBtn" hidden>重新規劃整段路線</button>
                 <button type="button" class="btn-ghost btn-clear" id="navClearBtn">清除路線（結束導航）</button>
                 <button type="button" class="btn-ghost" id="fuelBtn" aria-expanded="false" aria-controls="fuelList">⛽ 附近加油站</button>
+                <button type="button" class="btn-ghost" id="leanCalBtn">校正傾角（車身扶正時按）</button>
               </div>
               <div class="fuel-list" id="fuelList" hidden aria-live="polite"></div>
               <div class="orient-row" id="rideOrientRow">
@@ -2320,12 +2343,15 @@
           <h3 id="rideDetailTitle"></h3>
           <div class="ride-stats" id="rideDetailStats"></div>
           <div id="rideMap"></div>
+          <div class="ride-legend" id="rideLegend"></div>
           <p class="ride-events" id="rideDetailEvents"></p>
+          <div class="ride-charts" id="rideCharts"></div>
+          <div class="ride-extra" id="rideDetailExtra"></div>
           <div class="ride-actions">
             <button type="button" class="btn-plan" id="rideGpxBtn">📤 匯出 GPX</button>
             <button type="button" class="btn-ghost ride-del" id="rideDelBtn">刪除這筆</button>
           </div>
-          <p class="ride-note">紀錄只存在這台手機的瀏覽器，刪除 App 或清除 Safari 網站資料會一起消失；重要的趟次先匯出 GPX 保存。</p>
+          <p class="ride-note">紀錄只存在這台手機的瀏覽器，刪除 App 或清除 Safari 網站資料會一起消失；重要的趟次先匯出 GPX 保存。出發與抵達時會用約略位置（約 1 公里）向 Open-Meteo 查天氣，軌跡本身不上傳。</p>
         </div>
       </div>
     </div>
@@ -2400,7 +2426,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.65"></script>
+    <script src="lkroute.js?v=2026-12-14.66"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -8406,6 +8432,8 @@
           }
           /* 區間測速（估計模式）：通過資料座標點時進入區間 */
           var passD = Math.max(20, rideSpeedMs(speedKmh) * 1.5);
+          /* 騎乘紀錄：經過這支測速照相（每支記一次，含當時車速） */
+          if (dist <= passD && !st.rideLogged) { st.rideLogged = true; rideCamera(cam, speedKmh); }
           if (cam.interval && dist <= passD && !nav.zone &&
               !nav.zoneDone["C" + cam.id] && !camCoveredBySection(cam)) {
             startIntervalZone({ key: "C" + cam.id, limit: cam.limit,
@@ -15956,7 +15984,7 @@
             }
           }
           if (speedKmh != null) nav.speedKmh = speedKmh < 1.5 ? 0 : speedKmh;
-          rideOnFix(pos, c.accuracy, nav.speedKmh);
+          rideOnFix(pos, c.accuracy, nav.speedKmh, c.altitude, c.heading);
           speedKmh = nav.speedKmh;
           if (c.heading != null && !isNaN(c.heading) && speedKmh != null && speedKmh > 5) {
             nav.heading = c.heading;
@@ -16446,6 +16474,7 @@
           var resuming = !!progress;
           nav.navigating = true;
           rideStart(resuming);
+          leanStart();
           nav.backgroundedAt = 0;
           nav.resumeAnnouncePending = false;
           nav.posErrorShown = false;
@@ -16590,7 +16619,8 @@
             clearTimeout(nav.route._vhRecheckTimer);
             nav.route._vhRecheckTimer = 0;
           }
-          if (nav.ride) rideFinish();
+          leanStop();
+          if (nav.ride) rideFinish(true);
           /* 結束導航：走過變灰的效果一併清掉 */
           nav.fixOn = false; nav.predS = null; nav.passedF = null;
           try { if (nav.gl && nav.gl.getLayer && nav.gl.getLayer("hp-route-line")) nav.gl.setPaintProperty("hp-route-line", "line-gradient", undefined); } catch (e) { /* 略過 */ }
@@ -16643,7 +16673,7 @@
 
         navStartBtn.addEventListener("click", function () {
           if (nav.navigating) stopNavigation(false);
-          else { primeTone(); startNavigation(); }
+          else { primeTone(); leanAskPermission(false); startNavigation(); }
         });
         /* 騎乘縮放鈕：＋／－各調一級並記住；「自動」回到依速度自動縮放 */
         rideZoomInBtn.addEventListener("click", function () {
@@ -18070,10 +18100,16 @@
           syncBannerH();
         })();
         /* ================= 騎乘紀錄（行車軌跡）與 GPX 匯出 =================
-           按開始導航自動記錄，結束或抵達時存檔；只存在這台手機的瀏覽器
-           （localStorage），不上傳。每約 5 秒或 20 公尺記一點，另記超速、
-           重新規劃、誤上國道警告等事件。可在清單看地圖軌跡、匯出 GPX、刪除。
-            */
+           按開始導航自動記錄，結束或抵達時存檔；軌跡只存在這台手機的瀏覽器
+           （localStorage）。唯一會送出去的是天氣：出發與抵達各查一次，用約略
+           位置（小數兩位，約 1 公里）向 Open-Meteo 查目前天氣，查不到就略過。
+           每約 5 秒或 20 公尺記一點（14.66 起 v:2）：
+             [緯度, 經度, 秒, 速度 km/h, 高度 m(-9999 無), 精度 m,
+              傾角 °(左負右正，兩點間最大值，估算), 速限 km/h(0 不明), 傾角來源]
+           傾角來源 0 無、1 陀螺儀融合、2 陀螺儀轉向率、3 GPS 方向變化。
+           另記事件、停車（1 分鐘以上）、行經道路里程、山區管制路段、
+           經過的測速照相與當時車速、夜騎時間、最大左右傾角。
+           舊紀錄（每點 4 欄）照樣可以看。 */
         var RIDES_KEY = "hongpai-rides-v1";
         var RIDE_CUR_KEY = "hongpai-ride-cur-v1";
         var RIDES_MAX = 60;
@@ -18105,13 +18141,360 @@
           });
           return out;
         }
+
+        /* ---------- 天氣（Open-Meteo，免金鑰，失敗不影響導航） ---------- */
+        function fetchRideWeather(pos) {
+          if (!window.fetch || !pos || !isFinite(pos.lat) || !isFinite(pos.lng)) return Promise.resolve(null);
+          var url = "https://api.open-meteo.com/v1/forecast?latitude=" + pos.lat.toFixed(2) +
+            "&longitude=" + pos.lng.toFixed(2) +
+            "&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m" +
+            "&wind_speed_unit=kmh&timezone=auto";
+          var ctl = window.AbortController ? new AbortController() : null;
+          var timer = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : 0;
+          return fetch(url, ctl ? { signal: ctl.signal, cache: "no-store" } : { cache: "no-store" })
+            .then(function (res) { return res.ok ? res.json() : null; })
+            .then(function (j) {
+              if (timer) clearTimeout(timer);
+              var c = j && j.current;
+              if (!c || typeof c.temperature_2m !== "number") return null;
+              function n(v, k) { return typeof v === "number" && isFinite(v) ? Math.round(v * k) / k : null; }
+              return { at: Date.now(), t: n(c.temperature_2m, 10), h: n(c.relative_humidity_2m, 1),
+                       p: n(c.precipitation, 10), c: typeof c.weather_code === "number" ? c.weather_code : -1,
+                       w: n(c.wind_speed_10m, 1), g: n(c.wind_gusts_10m, 1) };
+            })
+            .catch(function () { if (timer) clearTimeout(timer); return null; });
+        }
+        function rideWeatherFor(pos, which, id) {
+          fetchRideWeather(pos).then(function (w) {
+            if (!w) return;
+            if (nav.ride && nav.ride.id === id) {
+              nav.ride.wx = nav.ride.wx || {};
+              nav.ride.wx[which] = w;
+              rideSaveCurrent();
+              return;
+            }
+            var list = ridesLoad(), hit = false;
+            list.forEach(function (x) {
+              if (x.id === id) { x.wx = x.wx || {}; x.wx[which] = w; hit = true; }
+            });
+            if (hit) ridesSave(list);
+          });
+        }
+        var WMO_TEXT = { 0: "晴", 1: "大致晴朗", 2: "多雲", 3: "陰", 45: "霧", 48: "霧（結霜）",
+          51: "毛毛雨", 53: "毛毛雨", 55: "毛毛雨（較大）", 56: "凍毛毛雨", 57: "凍毛毛雨",
+          61: "小雨", 63: "中雨", 65: "大雨", 66: "凍雨", 67: "凍雨",
+          71: "小雪", 73: "中雪", 75: "大雪", 77: "霰",
+          80: "陣雨", 81: "陣雨（較大）", 82: "豪大陣雨", 85: "陣雪", 86: "陣雪（較大）",
+          95: "雷雨", 96: "雷雨伴冰雹", 99: "雷雨伴冰雹" };
+        function rideWxLine(w) {
+          if (!w) return "";
+          return (WMO_TEXT[w.c] || "天氣不明") + (w.t != null ? " " + w.t + "°C" : "") +
+            (w.p != null ? "・降雨 " + w.p + " mm" : "") +
+            (w.w != null ? "・風 " + w.w + " km/h" + (w.g != null ? "（陣風 " + w.g + "）" : "") : "") +
+            (w.h != null ? "・濕度 " + w.h + "%" : "");
+        }
+
+        /* ---------- 夜騎：太陽仰角低於 -0.833° 算夜間（日出日落的標準） ---------- */
+        function sunElevDeg(ms, lat, lng) {
+          var D = Math.PI / 180, d = ms / 86400000 + 2440587.5 - 2451545.0;
+          var g = (357.529 + 0.98560028 * d) * D;
+          var q = 280.459 + 0.98564736 * d;
+          var L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * D;
+          var e = (23.439 - 0.00000036 * d) * D;
+          var ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+          var dec = Math.asin(Math.sin(e) * Math.sin(L));
+          var gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+          var H = (gmst * 15 + lng) * D - ra;
+          var la = lat * D;
+          return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / D;
+        }
+        function rideIsNight(ms, pos) {
+          var c = nav.rideNightCache;
+          if (c && ms - c.at < 60000) return c.night;
+          var night = sunElevDeg(ms, pos.lat, pos.lng) < -0.833;
+          nav.rideNightCache = { at: ms, night: night };
+          return night;
+        }
+
+        /* ---------- 傾角估算 ----------
+           有動作感測器（iPhone 要在按「開始導航」時允許）：
+             1. 直立方向：停車靜止約 2 秒先抓一次，之後直線騎乘時慢慢修正；
+                「校正傾角」按鈕可在車身扶正時手動設定。
+             2. 轉向率＝陀螺儀投影到重力方向，物理估算 傾角＝atan(車速×轉向率／g)。
+             3. 車身前後軸：直線加速、煞車時由加速度學出來；
+                翻滾角速度＝陀螺儀投影到前後軸，高頻積分得到短時間的傾角。
+             4. 互補濾波：積分結果以 2.5 秒時間常數拉向物理估算（消除漂移），
+                直線高速時歸零。
+           方向正負（左右）由轉彎時和 GPS 方向變化比對自動學會，記在手機上。
+           沒有感測器或沒有允許：用 GPS 方向變化率估算（15 km/h 以下、
+           定位精度差時不算）。全部是估算值，不是實測。 */
+        var LEAN_PERM_KEY = "hongpai-motion-perm-v1";
+        var LEAN_SIGN_KEY = "hongpai-lean-signs-v1";
+        var LEAN_D = Math.PI / 180;
+        var lean = { perm: "", listening: false, sY: 0, sF: 0 };
+        function leanVnorm(v) {
+          var m = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+          return m > 1e-6 ? [v[0] / m, v[1] / m, v[2] / m] : null;
+        }
+        function leanDot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+        function leanClamp(v) { return Math.max(-60, Math.min(60, v)); }
+        function leanLoadSigns() {
+          try {
+            var s = JSON.parse(localStorage.getItem(LEAN_SIGN_KEY) || "null");
+            if (s && (s.sY === 1 || s.sY === -1)) lean.sY = s.sY;
+            if (s && (s.sF === 1 || s.sF === -1)) lean.sF = s.sF;
+          } catch (e) { /* 略過 */ }
+        }
+        function leanSaveSigns() {
+          try { localStorage.setItem(LEAN_SIGN_KEY, JSON.stringify({ sY: lean.sY, sF: lean.sF })); } catch (e) { /* 略過 */ }
+        }
+        function leanResetRide() {
+          lean.lastEvAt = 0; lean.G = null; lean.Glp = null; lean.U = null; lean.Ucal = "";
+          lean.F = null; lean.Facc = [0, 0, 0]; lean.FaccAbs = 0; lean.Fn = 0;
+          lean.cY = 0; lean.cYabs = 0; lean.cF = 0; lean.cFabs = 0;
+          lean.phi = 0; lean.out = 0; lean.phiP = 0; lean.yaw = 0; lean.yawAbs = 0; lean.src = 0;
+          lean.straightFor = 0; lean.stillFor = 0; lean.stillSum = [0, 0, 0]; lean.stillN = 0;
+          lean.gpsHead = null; lean.gpsHeadAt = 0; lean.gpsRate = 0; lean.gpsRateAt = 0;
+          lean.gpsPhi = 0; lean.gpsAt = 0; lean.gpsPos = null;
+          lean.lastSpd = null; lean.lastSpdAt = 0; lean.dvdt = 0; lean.dvdtAt = 0;
+          lean.peak = null;
+        }
+        leanResetRide();
+        function leanPermStored() {
+          try { return localStorage.getItem(LEAN_PERM_KEY) || ""; } catch (e) { return ""; }
+        }
+        /* 在使用者點按的當下呼叫（iPhone 規定）；拒絕過就不再跳出，導航照常 */
+        function leanAskPermission(force) {
+          var DME = window.DeviceMotionEvent;
+          if (!DME) return;
+          if (typeof DME.requestPermission !== "function") { lean.perm = "granted"; return; }
+          if (!force && leanPermStored() === "denied") { lean.perm = "denied"; return; }
+          try {
+            DME.requestPermission().then(function (res) {
+              lean.perm = res;
+              try { localStorage.setItem(LEAN_PERM_KEY, res); } catch (e) { /* 略過 */ }
+              if (res === "granted" && nav.navigating) leanListen(true);
+            }).catch(function () { /* 不是在點按當下：下次點按再試 */ });
+          } catch (e) { /* 略過 */ }
+        }
+        function leanGestureRetry() {
+          document.removeEventListener("touchend", leanGestureRetry, true);
+          document.removeEventListener("click", leanGestureRetry, true);
+          if (nav.navigating && !leanSensorFresh()) leanAskPermission(false);
+        }
+        function leanListen(on) {
+          if (on && !lean.listening && window.DeviceMotionEvent) {
+            window.addEventListener("devicemotion", leanOnMotion);
+            lean.listening = true;
+          } else if (!on && lean.listening) {
+            window.removeEventListener("devicemotion", leanOnMotion);
+            lean.listening = false;
+          }
+        }
+        function leanStart() {
+          leanResetRide();
+          lean.sY = 0; lean.sF = 0;
+          leanLoadSigns();
+          var DME = window.DeviceMotionEvent;
+          if (!DME) return;
+          var needAsk = typeof DME.requestPermission === "function";
+          if (!needAsk || lean.perm === "granted" || leanPermStored() === "granted") leanListen(true);
+          /* 接續導航（沒有點按）：iPhone 可能要再點一下畫面才收得到感測器 */
+          if (needAsk && lean.perm !== "granted" && leanPermStored() !== "denied") {
+            document.addEventListener("touchend", leanGestureRetry, true);
+            document.addEventListener("click", leanGestureRetry, true);
+          }
+        }
+        function leanStop() {
+          leanListen(false);
+          document.removeEventListener("touchend", leanGestureRetry, true);
+          document.removeEventListener("click", leanGestureRetry, true);
+        }
+        function leanSensorFresh() {
+          return !!(lean.listening && lean.G && lean.lastEvAt && Date.now() - lean.lastEvAt < 1500);
+        }
+        function leanCalibrate(manual) {
+          if (!lean.G) return false;
+          var nu = lean.G.slice();
+          /* 手機重新裝過（直立方向差超過 20°）：前後軸要重新學 */
+          if (lean.U && leanDot(nu, lean.U) < Math.cos(20 * LEAN_D)) {
+            lean.F = null; lean.Facc = [0, 0, 0]; lean.FaccAbs = 0; lean.Fn = 0;
+          }
+          lean.U = nu; lean.Ucal = manual ? "manual" : "auto";
+          lean.phi = 0; lean.out = 0;
+          return true;
+        }
+        /* 記錄用：顯示值、兩點間最大值、整趟最大左右傾 */
+        function leanNote(val, src, now, kmh) {
+          if (kmh == null || kmh < 15) return;
+          var v = Math.round(val);
+          if (!lean.peak || Math.abs(v) > Math.abs(lean.peak.deg)) lean.peak = { deg: v, src: src };
+          var rd = nav.ride;
+          if (!rd || !(rd.v >= 2) || !nav.currentPos || Math.abs(val) < 3) return;
+          var rec = [Math.round(val * 10) / 10, +nav.currentPos.lat.toFixed(5),
+                     +nav.currentPos.lng.toFixed(5), Math.round((now - rd.start) / 1000), src];
+          if (val < 0 && (!rd.leanL || val < rd.leanL[0])) rd.leanL = rec;
+          if (val > 0 && (!rd.leanR || val > rd.leanR[0])) rd.leanR = rec;
+        }
+        function leanTakePeak() {
+          var pk = lean.peak;
+          lean.peak = null;
+          if (pk) return pk;
+          if (leanSensorFresh() && lean.src) return { deg: Math.round(lean.out), src: lean.src };
+          if (lean.gpsAt && Date.now() - lean.gpsAt < 4000) return { deg: Math.round(lean.gpsPhi), src: 3 };
+          return null;
+        }
+        function leanOnMotion(e) {
+          var now = Date.now();
+          var aig = e.accelerationIncludingGravity, rr = e.rotationRate, ua = e.acceleration;
+          if (!aig || aig.x == null || !rr || rr.alpha == null) return;
+          var dt = lean.lastEvAt ? (now - lean.lastEvAt) / 1000 : 0;
+          lean.lastEvAt = now;
+          if (!(dt > 0) || dt > 0.5) dt = 0;
+          var A = [aig.x || 0, aig.y || 0, aig.z || 0];
+          var hasUA = !!(ua && ua.x != null);
+          var U0;
+          /* 重力方向：iPhone 有融合好的重力（含重力加速度－使用者加速度），沒有就低通 */
+          if (!lean.Glp) lean.Glp = A.slice();
+          else {
+            var kl = dt ? Math.min(1, dt / 0.8) : 0;
+            for (var i = 0; i < 3; i++) lean.Glp[i] += (A[i] - lean.Glp[i]) * kl;
+          }
+          var G = hasUA ? leanVnorm([A[0] - ua.x, A[1] - ua.y, A[2] - ua.z]) : leanVnorm(lean.Glp);
+          if (!G) return;
+          lean.G = G;
+          if (!dt) return;
+          var w = [rr.beta || 0, rr.gamma || 0, rr.alpha || 0];   /* 繞 x、y、z（度／秒） */
+          var kmh = nav.speedKmh != null ? nav.speedKmh : 0, v = kmh / 3.6;
+          var wmag = Math.sqrt(leanDot(w, w));
+          /* 1. 直立方向：一開始停車靜止 2 秒抓一次 */
+          if (kmh < 3 && wmag < 4) {
+            lean.stillFor += dt; lean.stillN++;
+            for (var j = 0; j < 3; j++) lean.stillSum[j] += G[j];
+            if (!lean.U && lean.stillFor >= 2) {
+              var avg = leanVnorm(lean.stillSum);
+              if (avg) { lean.G = avg; leanCalibrate(false); lean.G = G; }
+            }
+          } else {
+            lean.stillFor = 0; lean.stillN = 0; lean.stillSum = [0, 0, 0];
+          }
+          /* 2. 轉向率（繞鉛直軸）；沒有融合重力時用低通重力，傾斜時要除 cos */
+          var wy = leanDot(w, G);
+          if (!hasUA) wy /= Math.max(0.5, Math.cos(lean.phi * LEAN_D));
+          /* 直線判斷只看轉向率大小，不用知道左右 */
+          lean.yawAbs += (Math.abs(wy) - lean.yawAbs) * Math.min(1, dt / 0.25);
+          var straight = lean.yawAbs < 2.5 && kmh > 25;
+          lean.straightFor = straight ? lean.straightFor + dt : 0;
+          /* 直立方向：還沒有就用目前重力；直線騎乘時慢慢修正到目前重力 */
+          if (!lean.U) leanCalibrate(false);
+          else if (lean.straightFor > 1.5) {
+            var ku = Math.min(1, dt / 8);
+            U0 = leanVnorm([lean.U[0] + (G[0] - lean.U[0]) * ku, lean.U[1] + (G[1] - lean.U[1]) * ku,
+                            lean.U[2] + (G[2] - lean.U[2]) * ku]);
+            if (U0) lean.U = U0;
+          }
+          /* 3. 前後軸：直線加速／煞車時的水平加速度方向 */
+          if (lean.straightFor > 0.5 && lean.dvdtAt && now - lean.dvdtAt < 1500 && Math.abs(lean.dvdt) > 0.8) {
+            var u = hasUA ? [ua.x, ua.y, ua.z] : [A[0] - lean.Glp[0], A[1] - lean.Glp[1], A[2] - lean.Glp[2]];
+            var ug = leanDot(u, G);
+            var up = [u[0] - ug * G[0], u[1] - ug * G[1], u[2] - ug * G[2]];
+            var sg = lean.dvdt > 0 ? 1 : -1;
+            for (var k = 0; k < 3; k++) lean.Facc[k] += sg * up[k];
+            lean.FaccAbs += Math.sqrt(leanDot(up, up)); lean.Fn++;
+            if (lean.Fn >= 90 && Math.sqrt(leanDot(lean.Facc, lean.Facc)) > 0.5 * lean.FaccAbs) {
+              var fu = leanDot(lean.Facc, lean.U);
+              var F = leanVnorm([lean.Facc[0] - fu * lean.U[0], lean.Facc[1] - fu * lean.U[1], lean.Facc[2] - fu * lean.U[2]]);
+              if (F) lean.F = F;
+            }
+          }
+          /* 左右方向：和 GPS 方向變化比對（持續比對，明顯相反就改過來） */
+          if (kmh > 15 && lean.gpsRateAt && now - lean.gpsRateAt < 2500 && Math.abs(lean.gpsRate) > 4) {
+            lean.cY += wy * lean.gpsRate * dt;
+            lean.cYabs += Math.abs(wy * lean.gpsRate) * dt;
+            if (lean.cYabs > 300 && Math.abs(lean.cY) > 0.6 * lean.cYabs) {
+              var nY = lean.cY > 0 ? 1 : -1;
+              if (nY !== lean.sY) { lean.sY = nY; leanSaveSigns(); }
+            }
+          }
+          if (!lean.sY) { lean.src = 0; return; }
+          var yawCW = lean.sY * wy;   /* 右轉為正 */
+          lean.yaw += (yawCW - lean.yaw) * Math.min(1, dt / 0.25);
+          var phiP = kmh < 10 ? 0 : leanClamp(Math.atan(v * lean.yaw * LEAN_D / 9.81) / LEAN_D);
+          var prevP = lean.phiP;
+          lean.phiP += (phiP - lean.phiP) * Math.min(1, dt / 0.3);
+          var val;
+          if (lean.F) {
+            var r = leanDot(w, lean.F);   /* 翻滾角速度 */
+            if (kmh > 20) {
+              var dP = (lean.phiP - prevP) / dt;
+              lean.cF += r * dP * dt; lean.cFabs += Math.abs(r * dP) * dt;
+              if (lean.cFabs > 150 && Math.abs(lean.cF) > 0.6 * lean.cFabs) {
+                var nF = lean.cF > 0 ? 1 : -1;
+                if (nF !== lean.sF) { lean.sF = nF; leanSaveSigns(); }
+              }
+            }
+            if (lean.sF) {
+              /* 4. 互補濾波 */
+              if (lean.src !== 1) lean.phi = lean.phiP;
+              lean.phi += lean.sF * r * dt;
+              lean.phi += (lean.phiP - lean.phi) * Math.min(1, dt / 2.5);
+              if (lean.straightFor > 0.5) lean.phi += (0 - lean.phi) * Math.min(1, dt / 0.5);
+              if (kmh < 8) lean.phi += (0 - lean.phi) * Math.min(1, dt / 0.5);
+              lean.phi = leanClamp(lean.phi);
+              lean.src = 1;
+              val = lean.phi;
+            }
+          }
+          if (val == null) { lean.src = 2; val = lean.phiP; lean.phi = val; }
+          lean.out += (val - lean.out) * Math.min(1, dt / 0.3);
+          lean.out = leanClamp(lean.out);
+          leanNote(lean.out, lean.src, now, kmh);
+        }
+        /* 每次定位：GPS 方向變化率（備援）、車速變化（學前後軸用） */
+        function leanOnGpsFix(pos, speedKmh, accuracy, heading, now) {
+          if (speedKmh != null && lean.lastSpd != null && now - lean.lastSpdAt < 3000 && now > lean.lastSpdAt) {
+            lean.dvdt = (speedKmh - lean.lastSpd) / 3.6 / ((now - lean.lastSpdAt) / 1000);
+            lean.dvdtAt = now;
+          }
+          if (speedKmh != null) { lean.lastSpd = speedKmh; lean.lastSpdAt = now; }
+          var kmh = speedKmh || 0;
+          var hd = (heading != null && isFinite(heading) && heading >= 0) ? heading : null;
+          if (hd == null && lean.gpsPos && haversineKm(lean.gpsPos, pos) * 1000 > 8) hd = bearingDeg(lean.gpsPos, pos);
+          if (hd == null && !lean.gpsPos) lean.gpsPos = pos;
+          if (hd == null) return;
+          lean.gpsPos = pos;
+          if (kmh < 15 || (accuracy && accuracy > 20)) {
+            lean.gpsHead = null; lean.gpsRate = 0; lean.gpsPhi = 0; lean.gpsAt = 0;
+            return;
+          }
+          if (lean.gpsHead != null && now - lean.gpsHeadAt < 4000) {
+            var dts = (now - lean.gpsHeadAt) / 1000;
+            if (dts > 0.3) {
+              var rate = (((hd - lean.gpsHead) % 360 + 540) % 360 - 180) / dts;
+              if (Math.abs(rate) < 60) {
+                lean.gpsRate += (rate - lean.gpsRate) * Math.min(1, dts / 1.5);
+                lean.gpsRateAt = now;
+              }
+            }
+          }
+          lean.gpsHead = hd; lean.gpsHeadAt = now;
+          lean.gpsPhi = leanClamp(Math.atan(kmh / 3.6 * lean.gpsRate * LEAN_D / 9.81) / LEAN_D);
+          lean.gpsAt = now;
+          if (!(leanSensorFresh() && lean.src)) leanNote(lean.gpsPhi, 3, now, kmh);
+        }
+
+        /* ---------- 記錄 ---------- */
         function rideStart(resuming) {
           var cur = null;
           try { cur = JSON.parse(localStorage.getItem(RIDE_CUR_KEY) || "null"); } catch (e) { cur = null; }
+          nav.rideLastFix = null;
+          nav.rideStop = null;
+          nav.rideWxPending = 0;
           if (resuming && cur && cur.key === nav.key) { nav.ride = cur; return; }
           if (cur) { nav.ride = cur; rideFinish(); }
           var r = nav.route || {};
           nav.ride = {
+            v: 2,
             id: Date.now(), key: nav.key, start: Date.now(), end: Date.now(),
             from: (selectedPlaces.origin && selectedPlaces.origin.name) || originEl.value.trim() || "起點",
             to: (selectedPlaces.destination && selectedPlaces.destination.name) || destEl.value.trim() || "終點",
@@ -18120,32 +18503,119 @@
             vehicleLabel: vehicleModeLabel(),
             planDist: r.distance || 0, planDur: r.duration || 0,
             plan: rideSimplify(r.latlngs, 80),
-            pts: [], ev: [], dist: 0, moving: 0, max: 0
+            pts: [], ev: [], dist: 0, moving: 0, max: 0,
+            stops: [], rseq: [], cams: [], mtnM: 0, lkM: 0, nightS: 0, wx: {}
           };
-          nav.rideLastFix = null;
           rideSaveCurrent();
+          nav.rideWxPending = nav.ride.id;   /* 第一個定位點查出發天氣 */
         }
-        function rideOnFix(pos, accuracy, speedKmh) {
+        /* 目前路名：導航王路網優先，沒有就用路線上目前這段的路名 */
+        function rideRoadName() {
+          var r = nav.lkRoad;
+          if (r && r.name) return r.name;
+          var rt = nav.route;
+          if (!rt || !rt.steps || !nav.fixOn) return "";
+          var nm = "";
+          for (var i = 0; i < rt.steps.length; i++) {
+            var st = rt.steps[i];
+            if ((st.cum || 0) > (nav.lastS || 0) + 5) break;
+            nm = st.name || st.ref || "";
+          }
+          return String(nm).slice(0, 40);
+        }
+        function rideRoadAdd(rd, d) {
+          var lk = nav.lkRoad;
+          if (lk) {
+            rd.lkM = (rd.lkM || 0) + d;
+            if (lk.mtn) rd.mtnM = (rd.mtnM || 0) + d;
+          }
+          var nm = rideRoadName();
+          var q = rd.rseq || (rd.rseq = []);
+          var last = q[q.length - 1], prev = q[q.length - 2];
+          if (last && last[0] === nm) { last[1] = Math.round(last[1] + d); return; }
+          /* 路口短暫抓到橫向路名（不到 60 公尺）又回原路：併回原路 */
+          if (last && prev && last[1] < 60 && prev[0] === nm) {
+            prev[1] = Math.round(prev[1] + last[1] + d);
+            q.pop();
+            return;
+          }
+          q.push([nm, Math.round(d)]);
+        }
+        function rideCloseStop(rd, now) {
+          var st = nav.rideStop;
+          nav.rideStop = null;
+          if (!st || !rd) return;
+          var dur = Math.round((now - st.at) / 1000);
+          if (dur >= 60) {
+            (rd.stops || (rd.stops = [])).push([+st.lat.toFixed(5), +st.lng.toFixed(5),
+              Math.max(0, Math.round((st.at - rd.start) / 1000)), dur]);
+          }
+        }
+        function rideTrackStop(rd, pos, now, speedKmh) {
+          if (speedKmh == null) return;
+          if (speedKmh < 3) {
+            if (!nav.rideStop) nav.rideStop = { at: now, lat: pos.lat, lng: pos.lng };
+          } else if (speedKmh >= 5 && nav.rideStop) {
+            rideCloseStop(rd, now);
+          }
+        }
+        function rideOnFix(pos, accuracy, speedKmh, altitude, heading) {
           var rd = nav.ride;
           if (!rd || !nav.navigating) return;
           if (accuracy && accuracy > 60) return;   /* 定位太飄的不記 */
           var now = Date.now(), t = Math.round((now - rd.start) / 1000);
+          var v2 = rd.v >= 2;
+          if (v2 && nav.rideWxPending === rd.id) {
+            nav.rideWxPending = 0;
+            rideWeatherFor(pos, "s", rd.id);
+          }
           var lf = nav.rideLastFix;
           if (lf) {
             var dt = (now - lf.at) / 1000;
-            if (dt > 0 && dt < 30 && speedKmh != null && speedKmh > 3) rd.moving += dt;
+            if (dt > 0 && dt < 30 && speedKmh != null && speedKmh > 3) {
+              rd.moving += dt;
+              if (v2 && rideIsNight(now, pos)) rd.nightS = (rd.nightS || 0) + dt;
+            }
           }
           nav.rideLastFix = { at: now };
+          if (v2) {
+            rideTrackStop(rd, pos, now, speedKmh);
+            leanOnGpsFix(pos, speedKmh, accuracy, heading, now);
+          }
           if (speedKmh != null && speedKmh < 250 && speedKmh > rd.max) rd.max = speedKmh;
           var last = rd.pts[rd.pts.length - 1];
           var d = last ? haversineKm({ lat: last[0], lng: last[1] }, pos) * 1000 : Infinity;
           if (!last || d >= 20 || (t - last[2] >= 5 && d >= 5)) {
-            if (last && d < 2000) rd.dist += d;   /* 跳點（隧道出口等）超過 2 公里不計 */
-            rd.pts.push([+pos.lat.toFixed(5), +pos.lng.toFixed(5), t,
-                         speedKmh == null ? -1 : Math.round(speedKmh)]);
+            if (last && d < 2000) {   /* 跳點（隧道出口等）超過 2 公里不計 */
+              rd.dist += d;
+              if (v2) rideRoadAdd(rd, d);
+            }
+            var p = [+pos.lat.toFixed(5), +pos.lng.toFixed(5), t,
+                     speedKmh == null ? -1 : Math.round(speedKmh)];
+            if (v2) {
+              var ln = leanTakePeak(), lk = nav.lkRoad;
+              p.push(altitude != null && isFinite(altitude) ? Math.round(altitude) : -9999,
+                     accuracy ? Math.round(accuracy) : 0,
+                     ln ? ln.deg : 0, (lk && lk.limit) || 0, ln ? ln.src : 0);
+            }
+            rd.pts.push(p);
           }
           rd.end = now;
           if (!nav.rideSavedAt || now - nav.rideSavedAt > 30000) rideSaveCurrent();
+        }
+        /* 經過測速照相（每支記一次）：位置、速限、當時車速 */
+        function rideCamera(cam, speedKmh) {
+          var rd = nav.ride;
+          if (!rd || !(rd.v >= 2) || !nav.navigating || !nav.currentPos || !cam) return;
+          var t = Math.round((Date.now() - rd.start) / 1000);
+          var list = rd.cams || (rd.cams = []);
+          for (var i = list.length - 1; i >= 0 && i >= list.length - 10; i--) {
+            if (String(list[i][7]) === String(cam.id) && t - list[i][2] < 300) return;
+          }
+          list.push([+nav.currentPos.lat.toFixed(5), +nav.currentPos.lng.toFixed(5), t,
+                     cam.limit || 0, speedKmh == null ? -1 : Math.round(speedKmh),
+                     cam.interval ? 1 : 0, String(cam.addr || "").slice(0, 40), cam.id]);
+          rideSaveCurrent();
         }
         function rideEvent(type, text, force) {
           var rd = nav.ride;
@@ -18161,18 +18631,90 @@
                       nav.speedKmh == null ? -1 : Math.round(nav.speedKmh)]);
           rideSaveCurrent();
         }
-        function rideFinish() {
+        /* live：按結束或抵達（會查抵達天氣）；其他是補存中斷的紀錄 */
+        function rideFinish(live) {
           var rd = nav.ride;
           nav.ride = null;
           try { localStorage.removeItem(RIDE_CUR_KEY); } catch (e) { /* 略過 */ }
-          if (!rd || rd.pts.length < 2 || rd.dist < 200) return;   /* 太短的不存 */
+          if (!rd) return;
+          if (rd.v >= 2) {
+            if (live) rideCloseStop(rd, rd.end);
+            else nav.rideStop = null;
+          }
+          if (rd.pts.length < 2 || rd.dist < 200) return;   /* 太短的不存 */
           var list = ridesLoad().filter(function (x) { return x.id !== rd.id; });
           list.unshift(rd);
           ridesSave(list);
+          if (live && rd.v >= 2) {
+            var lp = rd.pts[rd.pts.length - 1];
+            rideWeatherFor({ lat: lp[0], lng: lp[1] }, "e", rd.id);
+          }
         }
         document.addEventListener("visibilitychange", function () {
           if (document.visibilityState === "hidden") rideSaveCurrent();
         });
+
+        /* ---------- 統計 ---------- */
+        var LEAN_SRC_TEXT = { 1: "陀螺儀融合（最準）", 2: "陀螺儀轉向率", 3: "GPS 方向變化（較粗略）" };
+        function rideDerive(rd) {
+          var pts = rd.pts || [], o = { cum: [], alt: [], gain: 0, loss: 0, hi: null, lo: null,
+            stopN: 0, stopSec: 0, longest: 0, leanSrc: 0, hasLean: false, hasAlt: false };
+          var c = 0, i;
+          for (i = 0; i < pts.length; i++) {
+            if (i) {
+              var d = haversineKm({ lat: pts[i - 1][0], lng: pts[i - 1][1] }, { lat: pts[i][0], lng: pts[i][1] }) * 1000;
+              if (d < 2000) c += d;
+            }
+            o.cum.push(c);
+          }
+          /* 高度：只用精度 40 公尺內的點，前後 2 點平均，5 公尺遲滯算爬升下降 */
+          var raw = pts.map(function (p) {
+            return (p.length > 4 && p[4] > -9000 && (!p[5] || p[5] <= 40)) ? p[4] : null;
+          });
+          var ref = null;
+          for (i = 0; i < raw.length; i++) {
+            if (raw[i] == null) { o.alt.push(null); continue; }
+            var s = 0, n = 0;
+            for (var k = Math.max(0, i - 2); k <= Math.min(raw.length - 1, i + 2); k++) {
+              if (raw[k] != null) { s += raw[k]; n++; }
+            }
+            var a = s / n;
+            o.alt.push(a);
+            o.hasAlt = true;
+            if (o.hi == null || a > o.hi.v) o.hi = { v: a, i: i };
+            if (o.lo == null || a < o.lo.v) o.lo = { v: a, i: i };
+            if (ref == null) ref = a;
+            else if (a - ref >= 5) { o.gain += a - ref; ref = a; }
+            else if (ref - a >= 5) { o.loss += ref - a; ref = a; }
+          }
+          /* 停車與最長連續騎乘 */
+          var stops = rd.stops || [], prevEnd = 0;
+          stops.forEach(function (st) {
+            o.stopN++; o.stopSec += st[3];
+            o.longest = Math.max(o.longest, st[2] - prevEnd);
+            prevEnd = st[2] + st[3];
+          });
+          o.longest = Math.max(o.longest, (rd.end - rd.start) / 1000 - prevEnd);
+          /* 傾角來源：出現最多的那種 */
+          var cnt = {};
+          pts.forEach(function (p) { if (p.length > 8 && p[8] > 0) cnt[p[8]] = (cnt[p[8]] || 0) + 1; });
+          Object.keys(cnt).forEach(function (kk) {
+            if (!o.leanSrc || cnt[kk] > cnt[o.leanSrc]) o.leanSrc = +kk;
+          });
+          o.leanCnt = cnt;
+          o.hasLean = !!o.leanSrc;
+          return o;
+        }
+        function rideRoadsList(rd) {
+          var q = (rd.rseq || []).filter(function (r) { return r[0] && r[1] >= 300; });
+          var out = [];
+          q.forEach(function (r) {
+            var last = out[out.length - 1];
+            if (last && last[0] === r[0]) last[1] += r[1];
+            else out.push([r[0], r[1]]);
+          });
+          return out.filter(function (r) { return r[1] >= 500; });
+        }
 
         /* ---------- GPX ---------- */
         function gpxEsc(s) {
@@ -18182,16 +18724,31 @@
         }
         function gpxBuild(name, desc, trkPts, wpts) {
           var x = '<?xml version="1.0" encoding="UTF-8"?>\n' +
-            '<gpx version="1.1" creator="紅牌重機導航" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+            '<gpx version="1.1" creator="紅牌重機導航" xmlns="http://www.topografix.com/GPX/1/1"' +
+            ' xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2"' +
+            ' xmlns:hp="urn:hongpai-nav:ride:1">\n' +
             "<metadata><name>" + gpxEsc(name) + "</name><desc>" + gpxEsc(desc) + "</desc></metadata>\n";
           (wpts || []).forEach(function (w) {
-            x += '<wpt lat="' + w.lat + '" lon="' + w.lng + '"><name>' + gpxEsc(w.name) + "</name>" +
-                 (w.desc ? "<desc>" + gpxEsc(w.desc) + "</desc>" : "") + "</wpt>\n";
+            x += '<wpt lat="' + w.lat + '" lon="' + w.lng + '">' +
+                 (w.time ? "<time>" + new Date(w.time).toISOString() + "</time>" : "") +
+                 "<name>" + gpxEsc(w.name) + "</name>" +
+                 (w.desc ? "<desc>" + gpxEsc(w.desc) + "</desc>" : "") +
+                 (w.type ? "<type>" + gpxEsc(w.type) + "</type>" : "") + "</wpt>\n";
           });
           x += "<trk><name>" + gpxEsc(name) + "</name><trkseg>\n";
           trkPts.forEach(function (p) {
+            var ext = "";
+            if (p.speed != null && p.speed >= 0) {
+              ext += "<gpxtpx:TrackPointExtension><gpxtpx:speed>" + (p.speed / 3.6).toFixed(2) +
+                     "</gpxtpx:speed></gpxtpx:TrackPointExtension><hp:speedKmh>" + p.speed + "</hp:speedKmh>";
+            }
+            if (p.leanSrc) ext += '<hp:lean src="' + ({ 1: "gyro-fusion", 2: "gyro-yaw", 3: "gps" }[p.leanSrc] || "") +
+                                  '" estimate="true">' + p.lean + "</hp:lean>";
+            if (p.limit) ext += "<hp:limit>" + p.limit + "</hp:limit>";
             x += '<trkpt lat="' + p.lat + '" lon="' + p.lng + '">' +
-                 (p.time ? "<time>" + new Date(p.time).toISOString() + "</time>" : "") + "</trkpt>\n";
+                 (p.ele != null ? "<ele>" + p.ele + "</ele>" : "") +
+                 (p.time ? "<time>" + new Date(p.time).toISOString() + "</time>" : "") +
+                 (ext ? "<extensions>" + ext + "</extensions>" : "") + "</trkpt>\n";
           });
           return x + "</trkseg></trk>\n</gpx>\n";
         }
@@ -18219,12 +18776,35 @@
           var stamp = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
           var name = stamp + " " + rd.from + " → " + rd.to;
           var evName = { over: "超速", replan: "重新規劃", danger: "國道警告" };
-          var xml = gpxBuild(name,
-            "騎乘紀錄：" + (rd.vehicleLabel ||
+          var wx = rd.wx || {};
+          var desc = "騎乘紀錄：" + (rd.vehicleLabel ||
               (rd.vehicleMode === "car" ? "🚗 汽車模式" : "🏍 重機（紅牌）模式")) +
-              "・" + fmtDist(rd.dist) + "・移動 " + fmtDuration(rd.moving) + "・最高 " + Math.round(rd.max) + " km/h",
-            rd.pts.map(function (p) { return { lat: p[0], lng: p[1], time: rd.start + p[2] * 1000 }; }),
-            rd.ev.map(function (e) { return { lat: e[1], lng: e[2], name: evName[e[0]] || e[0], desc: e[4] }; }));
+              "・" + fmtDist(rd.dist) + "・移動 " + fmtDuration(rd.moving) + "・最高 " + Math.round(rd.max) + " km/h" +
+              (wx.s ? "・出發天氣 " + rideWxLine(wx.s) : "") + (wx.e ? "・抵達天氣 " + rideWxLine(wx.e) : "") +
+              ((rd.leanL || rd.leanR) ? "・傾角為估算值" : "");
+          var wpts = rd.ev.map(function (e) {
+            return { lat: e[1], lng: e[2], time: rd.start + e[3] * 1000, name: evName[e[0]] || e[0], desc: e[4], type: "event" };
+          });
+          (rd.stops || []).forEach(function (s) {
+            wpts.push({ lat: s[0], lng: s[1], time: rd.start + s[2] * 1000,
+                        name: "停車 " + Math.round(s[3] / 60) + " 分", type: "stop" });
+          });
+          (rd.cams || []).forEach(function (c) {
+            wpts.push({ lat: c[0], lng: c[1], time: rd.start + c[2] * 1000,
+                        name: (c[5] ? "區間測速" : "測速照相") + "（速限 " + c[3] + "）",
+                        desc: (c[4] >= 0 ? "通過時 " + c[4] + " km/h" : "") + (c[6] ? "・" + c[6] : ""), type: "camera" });
+          });
+          if (rd.leanL) wpts.push({ lat: rd.leanL[1], lng: rd.leanL[2], time: rd.start + rd.leanL[3] * 1000,
+                                    name: "最大左傾 " + Math.abs(Math.round(rd.leanL[0])) + "°（估算）", type: "lean" });
+          if (rd.leanR) wpts.push({ lat: rd.leanR[1], lng: rd.leanR[2], time: rd.start + rd.leanR[3] * 1000,
+                                    name: "最大右傾 " + Math.round(rd.leanR[0]) + "°（估算）", type: "lean" });
+          var xml = gpxBuild(name, desc,
+            rd.pts.map(function (p) {
+              return { lat: p[0], lng: p[1], time: rd.start + p[2] * 1000, speed: p[3],
+                       ele: (p.length > 4 && p[4] > -9000) ? p[4] : null,
+                       lean: p.length > 8 ? p[6] : 0, leanSrc: p.length > 8 ? p[8] : 0,
+                       limit: p.length > 7 ? p[7] : 0 };
+            }), wpts);
           gpxDeliver(xml, gpxFileName("騎乘紀錄_" + stamp + "_" + rd.from + "_到_" + rd.to), name);
         }
 
@@ -18261,6 +18841,9 @@
           }).join("") +
           '<button type="button" class="btn-ghost rides-clear" id="ridesClearAll">全部清除</button>';
         }
+        function rideCell(val, label) {
+          return "<div><b>" + val + "</b><span>" + label + "</span></div>";
+        }
         function openRideDetail(id) {
           var rd = ridesLoad().filter(function (x) { return String(x.id) === String(id); })[0];
           if (!rd) return;
@@ -18269,43 +18852,202 @@
           var evName = { over: "超速", replan: "重新規劃", danger: "國道警告" };
           var counts = {};
           rd.ev.forEach(function (e) { counts[e[0]] = (counts[e[0]] || 0) + 1; });
+          var v2 = rd.v >= 2, dv = rideDerive(rd);
+          var totalSec = (rd.end - rd.start) / 1000;
           document.getElementById("rideDetailTitle").textContent = fmtRideDate(rd.start) + "　" + rd.from + " → " + rd.to;
-          document.getElementById("rideDetailStats").innerHTML =
-            "<div><b>" + fmtDist(rd.dist) + "</b><span>里程</span></div>" +
-            "<div><b>" + fmtDuration((rd.end - rd.start) / 1000) + "</b><span>總時間</span></div>" +
-            "<div><b>" + fmtDuration(rd.moving) + "</b><span>移動時間</span></div>" +
-            "<div><b>" + Math.round(rideAvg(rd)) + "</b><span>平均 km/h</span></div>" +
-            "<div><b>" + Math.round(rd.max) + "</b><span>最高 km/h</span></div>" +
-            "<div><b>" + escapeHtml(rd.vehicleLabel ||
-              (rd.vehicleMode === "car" ? "🚗 汽車模式" : "🏍 重機（紅牌）模式")) +
-              "</b><span>車輛模式</span></div>" +
-            "<div><b>" + escapeHtml(rd.mode || "") + "</b><span>路線</span></div>";
+          var html =
+            rideCell(fmtDist(rd.dist), "里程") +
+            rideCell(fmtDuration(totalSec), "總時間") +
+            rideCell(fmtDuration(rd.moving), "移動時間") +
+            rideCell(Math.round(rideAvg(rd)), "平均移動 km/h") +
+            rideCell(Math.round(rd.max), "最高 km/h");
+          if (v2) {
+            var cams = rd.cams || [];
+            var camOver = cams.filter(function (c) { return c[3] > 0 && c[4] > c[3]; }).length;
+            html +=
+              rideCell(dv.stopN + " 次", "停車（1 分鐘以上）") +
+              rideCell(dv.stopN ? fmtDuration(dv.stopSec) : "—", "停車總時間") +
+              rideCell(fmtDuration(dv.longest), "最長連續騎乘") +
+              rideCell(rd.moving > 60 ? Math.round((rd.nightS || 0) / rd.moving * 100) + "%" : "—", "夜騎比例") +
+              rideCell(dv.hasAlt ? "↑" + Math.round(dv.gain) + " ↓" + Math.round(dv.loss) : "—", "爬升／下降 m") +
+              rideCell(dv.hasAlt ? Math.round(dv.hi.v) + " / " + Math.round(dv.lo.v) : "—", "最高／最低海拔 m") +
+              rideCell(rd.lkM > 0 ? fmtDist(rd.mtnM || 0) + "（" + Math.round((rd.mtnM || 0) / rd.lkM * 100) + "%）" : "—",
+                       rd.lkM > 0 ? "山區管制路段" : "山區管制路段（需導航王路網）") +
+              rideCell(cams.length + " 支" + (camOver ? '・<span class="ri-over">超速 ' + camOver + "</span>" : ""), "經過測速照相") +
+              rideCell(rd.leanL ? Math.abs(Math.round(rd.leanL[0])) + "°" : "—", "最大左傾（估算）") +
+              rideCell(rd.leanR ? Math.round(rd.leanR[0]) + "°" : "—", "最大右傾（估算）");
+          }
+          html +=
+            rideCell(escapeHtml(rd.vehicleLabel ||
+              (rd.vehicleMode === "car" ? "🚗 汽車模式" : "🏍 重機（紅牌）模式")), "車輛模式") +
+            rideCell(escapeHtml(rd.mode || ""), "路線");
+          document.getElementById("rideDetailStats").innerHTML = html;
           document.getElementById("rideDetailEvents").innerHTML = rd.ev.length
             ? Object.keys(counts).map(function (k) { return (evName[k] || k) + " " + counts[k] + " 次"; }).join("・") +
-              "（地圖上標點；藍線＝實際軌跡，灰虛線＝原規劃路線）"
-            : "這趟沒有超速、重新規劃或國道警告。（藍線＝實際軌跡，灰虛線＝原規劃路線）";
+              "（地圖上標點）"
+            : "這趟沒有超速、重新規劃或國道警告。";
+          document.getElementById("rideDetailExtra").innerHTML = v2 ? rideExtraHtml(rd, dv) : "";
+          document.getElementById("rideCharts").innerHTML = rideChartsHtml(rd, dv);
           rideDetailEl.dataset.id = rd.id;
           setTimeout(function () { drawRideMap(rd); }, 30);
         }
+        function rideExtraHtml(rd, dv) {
+          var h = "", wx = rd.wx || {};
+          if (wx.s || wx.e) {
+            h += '<p class="ride-wx">' +
+              (wx.s ? "<b>出發天氣</b>：" + escapeHtml(rideWxLine(wx.s)) : "") +
+              (wx.s && wx.e ? "<br>" : "") +
+              (wx.e ? "<b>抵達天氣</b>：" + escapeHtml(rideWxLine(wx.e)) : "") + "</p>";
+          }
+          var roads = rideRoadsList(rd);
+          if (roads.length) {
+            var shown = roads.slice(0, 15);
+            h += '<p class="ride-roads"><b>行經道路</b>：' + shown.map(function (r) {
+              return escapeHtml(r[0]) + " " + (r[1] / 1000).toFixed(1) + " 公里";
+            }).join(" → ") + (roads.length > shown.length ? " …等 " + roads.length + " 段" : "") + "</p>";
+          }
+          var cams = rd.cams || [];
+          if (cams.length) {
+            h += '<details class="ride-cams"><summary>經過的測速照相（' + cams.length + " 支）</summary><ol>" +
+              cams.map(function (c) {
+                var over = c[3] > 0 && c[4] > c[3];
+                return "<li>" + (c[5] ? "區間測速" : "測速") + "・速限 " + c[3] +
+                  "・通過時 " + (c[4] >= 0 ? (over ? '<b class="ri-over">' + c[4] + " km/h</b>" : c[4] + " km/h") : "—") +
+                  (c[6] ? "・" + escapeHtml(c[6]) : "") + "</li>";
+              }).join("") + "</ol></details>";
+          }
+          if (dv.hasLean || rd.leanL || rd.leanR) {
+            var methods = Object.keys(dv.leanCnt || {}).map(function (k) { return LEAN_SRC_TEXT[k]; })
+              .filter(Boolean);
+            h += '<p class="ride-lean-note"><b>傾角是估算值，不是實測</b>：' +
+              (methods.length ? "這趟用" + methods.join("、") + "推算。" : "") +
+              "手機固定在車架或油箱上最準，裝在會跟著轉的龍頭上會不準；騎乘選單的「校正傾角」可在車身扶正時按一下。</p>";
+          }
+          if (rd.wx && (rd.wx.s || rd.wx.e)) {
+            h += '<p class="ride-note">天氣是用約略位置（約 1 公里）向 Open-Meteo 查的，軌跡本身不上傳。</p>';
+          }
+          return h;
+        }
+        /* 簡單折線圖（SVG，不用外部函式庫）：x＝里程（公里） */
+        function rideChartSvg(title, xs, ys, opt) {
+          opt = opt || {};
+          var W = 600, H = 128, L = 46, R = 10, T = 22, B = opt.xAxis ? 22 : 8;
+          var xmax = xs.length ? xs[xs.length - 1] : 0;
+          if (!(xmax > 0)) return "";
+          var lo = Infinity, hi = -Infinity, n = 0, i;
+          for (i = 0; i < ys.length; i++) if (ys[i] != null) { n++; if (ys[i] < lo) lo = ys[i]; if (ys[i] > hi) hi = ys[i]; }
+          if (n < 2) return "";
+          if (opt.extra) for (i = 0; i < opt.extra.length; i++) if (opt.extra[i] != null && opt.extra[i] > hi) hi = opt.extra[i];
+          if (opt.min != null) lo = Math.min(lo, opt.min);
+          if (opt.sym) { var m = Math.max(10, Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
+          if (hi - lo < 10) hi = lo + 10;
+          function X(x) { return (L + (W - L - R) * x / xmax).toFixed(1); }
+          function Y(y) { return (T + (H - T - B) * (1 - (y - lo) / (hi - lo))).toFixed(1); }
+          function path(arr) {
+            var d = "", pen = false;
+            for (var k = 0; k < arr.length; k++) {
+              if (arr[k] == null) { pen = false; continue; }
+              d += (pen ? "L" : "M") + X(xs[k]) + " " + Y(arr[k]);
+              pen = true;
+            }
+            return d;
+          }
+          var s = '<svg class="ride-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + escapeHtml(title) + '">' +
+            '<text x="' + L + '" y="14" class="rc-t">' + escapeHtml(title) + "</text>" +
+            '<line x1="' + L + '" y1="' + Y(hi) + '" x2="' + (W - R) + '" y2="' + Y(hi) + '" class="rc-g"/>' +
+            '<line x1="' + L + '" y1="' + Y(lo) + '" x2="' + (W - R) + '" y2="' + Y(lo) + '" class="rc-g"/>' +
+            '<text x="' + (L - 6) + '" y="' + (+Y(hi) + 4) + '" class="rc-l">' + Math.round(hi) + "</text>" +
+            '<text x="' + (L - 6) + '" y="' + (+Y(lo) + 4) + '" class="rc-l">' + Math.round(lo) + "</text>";
+          if (opt.sym) {
+            s += '<line x1="' + L + '" y1="' + Y(0) + '" x2="' + (W - R) + '" y2="' + Y(0) + '" class="rc-g"/>' +
+                 '<text x="' + (L - 6) + '" y="' + (+Y(hi) + 16) + '" class="rc-l">右</text>' +
+                 '<text x="' + (L - 6) + '" y="' + (+Y(lo) - 6) + '" class="rc-l">左</text>';
+          }
+          if (opt.extra) s += '<path d="' + path(opt.extra) + '" fill="none" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5 4"/>';
+          s += '<path d="' + path(ys) + '" fill="none" stroke="' + opt.color + '" stroke-width="2" stroke-linejoin="round"/>';
+          if (opt.xAxis) {
+            s += '<text x="' + L + '" y="' + (H - 6) + '" class="rc-x">0</text>' +
+                 '<text x="' + (W - R) + '" y="' + (H - 6) + '" class="rc-x rc-end">' + xmax.toFixed(1) + " 公里</text>";
+          }
+          return s + "</svg>";
+        }
+        function rideChartsHtml(rd, dv) {
+          var pts = rd.pts || [];
+          if (pts.length < 3) return "";
+          var xs = dv.cum.map(function (c) { return c / 1000; });
+          var spd = pts.map(function (p) { return p[3] >= 0 ? p[3] : null; });
+          var lim = pts.map(function (p) { return p.length > 7 && p[7] > 0 ? p[7] : null; });
+          var hasLim = lim.some(function (v) { return v != null; });
+          var parts = [];
+          parts.push({ t: "速度 km/h" + (hasLim ? "（紅虛線＝速限）" : ""), y: spd,
+                       o: { color: "#1d4ed8", min: 0, extra: hasLim ? lim : null } });
+          if (dv.hasAlt) parts.push({ t: "海拔 m", y: dv.alt, o: { color: "#15803d" } });
+          if (dv.hasLean) {
+            parts.push({ t: "傾角 °（估算，左負右正）",
+                         y: pts.map(function (p) { return p.length > 8 && p[8] > 0 ? p[6] : null; }),
+                         o: { color: "#9333ea", sym: true } });
+          }
+          return parts.map(function (pt, i) {
+            pt.o.xAxis = i === parts.length - 1;
+            return rideChartSvg(pt.t, xs, pt.y, pt.o);
+          }).join("");
+        }
+        var RIDE_SPD_BANDS = [[30, "#64748b", "30 以下"], [60, "#16a34a", "30–60"], [80, "#ca8a04", "60–80"],
+                              [100, "#ea580c", "80–100"], [Infinity, "#dc2626", "100 以上"]];
+        function rideSpdColor(v) {
+          if (v == null || v < 0) return "#1d4ed8";
+          for (var i = 0; i < RIDE_SPD_BANDS.length; i++) if (v < RIDE_SPD_BANDS[i][0]) return RIDE_SPD_BANDS[i][1];
+          return "#dc2626";
+        }
         function drawRideMap(rd) {
           var el = document.getElementById("rideMap");
+          var legendEl = document.getElementById("rideLegend");
           if (!window.L) { el.textContent = "地圖載入失敗（可匯出 GPX 用其他 App 看）"; return; }
           if (rideMapObj) { rideMapObj.remove(); rideMapObj = null; }
           rideMapObj = L.map(el, { zoomControl: true, attributionControl: true });
           L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
             { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(rideMapObj);
-          var layers = [];
           if (rd.plan && rd.plan.length > 1) {
-            layers.push(L.polyline(rd.plan, { color: "#64748b", weight: 4, opacity: 0.7, dashArray: "6 8" }).addTo(rideMapObj));
+            L.polyline(rd.plan, { color: "#64748b", weight: 4, opacity: 0.7, dashArray: "6 8" }).addTo(rideMapObj);
           }
-          var line = L.polyline(rd.pts.map(function (p) { return [p[0], p[1]]; }),
-            { color: "#1d4ed8", weight: 5, opacity: 0.9 }).addTo(rideMapObj);
-          layers.push(line);
-          var s = rd.pts[0], e = rd.pts[rd.pts.length - 1];
+          /* 依速度分色畫軌跡 */
+          var pts = rd.pts, runs = [], cur = null;
+          for (var i = 1; i < pts.length; i++) {
+            var col = rideSpdColor(pts[i][3]);
+            if (!cur || cur.c !== col) {
+              cur = { c: col, ll: [[pts[i - 1][0], pts[i - 1][1]]] };
+              runs.push(cur);
+            }
+            cur.ll.push([pts[i][0], pts[i][1]]);
+          }
+          runs.forEach(function (r) {
+            L.polyline(r.ll, { color: r.c, weight: 6, opacity: 0.92, lineJoin: "round" }).addTo(rideMapObj);
+          });
+          var bounds = L.latLngBounds(pts.map(function (p) { return [p[0], p[1]]; }));
+          var s = pts[0], e = pts[pts.length - 1];
           L.circleMarker([s[0], s[1]], { radius: 8, color: "#fff", weight: 2, fillColor: "#15803d", fillOpacity: 1 })
             .addTo(rideMapObj).bindTooltip("出發 " + fmtRideDate(rd.start));
           L.circleMarker([e[0], e[1]], { radius: 8, color: "#fff", weight: 2, fillColor: "#b91c1c", fillOpacity: 1 })
             .addTo(rideMapObj).bindTooltip("結束");
+          (rd.stops || []).forEach(function (st) {
+            L.circleMarker([st[0], st[1]], { radius: 6, color: "#fff", weight: 2, fillColor: "#475569", fillOpacity: 1 })
+              .addTo(rideMapObj).bindPopup("<b>停車</b> " + Math.round(st[3] / 60) + " 分鐘<br>" +
+                fmtRideDate(rd.start + st[2] * 1000));
+          });
+          (rd.cams || []).forEach(function (c) {
+            var over = c[3] > 0 && c[4] > c[3];
+            L.circleMarker([c[0], c[1]], { radius: 6, color: over ? "#dc2626" : "#fff", weight: 2,
+              fillColor: "#7c3aed", fillOpacity: 1 }).addTo(rideMapObj)
+              .bindPopup("<b>" + (c[5] ? "區間測速" : "測速照相") + "</b>・速限 " + c[3] +
+                "<br>通過時 " + (c[4] >= 0 ? c[4] + " km/h" : "—") + (c[6] ? "<br>" + escapeHtml(c[6]) : ""));
+          });
+          [["leanL", "最大左傾"], ["leanR", "最大右傾"]].forEach(function (kk) {
+            var m = rd[kk[0]];
+            if (!m) return;
+            L.circleMarker([m[1], m[2]], { radius: 8, color: "#fff", weight: 2, fillColor: "#0891b2", fillOpacity: 1 })
+              .addTo(rideMapObj).bindPopup("<b>" + kk[1] + " " + Math.abs(Math.round(m[0])) + "°</b>（估算）<br>" +
+                (LEAN_SRC_TEXT[m[4]] || ""));
+          });
           var evColor = { over: "#dc2626", replan: "#f59e0b", danger: "#7f1d1d" };
           var evName = { over: "超速", replan: "重新規劃", danger: "國道警告" };
           rd.ev.forEach(function (ev) {
@@ -18314,8 +19056,34 @@
               .bindPopup("<b>" + (evName[ev[0]] || ev[0]) + "</b><br>" + escapeHtml(ev[4]) +
                 (ev[5] >= 0 ? "<br>當時 " + ev[5] + " km/h" : ""));
           });
-          rideMapObj.fitBounds(line.getBounds(), { padding: [24, 24] });
+          rideMapObj.fitBounds(bounds, { padding: [24, 24] });
+          if (legendEl) {
+            var chip = function (c, t, dot) {
+              return '<span class="rl-i"><i class="' + (dot ? "rl-dot" : "rl-bar") + '" style="background:' + c + '"></i>' + t + "</span>";
+            };
+            legendEl.innerHTML = '<span class="rl-h">車速 km/h</span>' +
+              RIDE_SPD_BANDS.map(function (b) { return chip(b[1], b[2]); }).join("") +
+              '<span class="rl-i"><i class="rl-bar rl-dash"></i>原規劃</span>' +
+              ((rd.stops || []).length ? chip("#475569", "停車", true) : "") +
+              ((rd.cams || []).length ? chip("#7c3aed", "測速照相", true) : "") +
+              ((rd.leanL || rd.leanR) ? chip("#0891b2", "最大傾角", true) : "") +
+              (rd.ev.length ? chip("#dc2626", "事件", true) : "");
+          }
         }
+        document.getElementById("leanCalBtn").addEventListener("click", function () {
+          var DME = window.DeviceMotionEvent;
+          if (DME && typeof DME.requestPermission === "function" && lean.perm !== "granted") {
+            leanAskPermission(true);
+            if (nav.navigating) leanListen(true);
+          }
+          if (!leanSensorFresh()) {
+            showOrientToast("還沒收到動作感測器資料，傾角先用 GPS 方向變化估算。要用陀螺儀，請在跳出詢問時按「允許」。", 4200);
+            return;
+          }
+          if ((nav.speedKmh || 0) > 8) { showOrientToast("請停車、車身扶正後再按校正", 3000); return; }
+          leanCalibrate(true);
+          showOrientToast("已校正傾角：目前車身當作直立 0°", 2600);
+        });
         function openRides() {
           ridesModal.hidden = false;
           document.body.classList.add("rides-open");

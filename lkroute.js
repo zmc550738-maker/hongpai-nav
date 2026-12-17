@@ -10,7 +10,7 @@
        opts.avoidMountain（預設 true）：山區管制框內路段權重 ×8（山路卡設 false）
        opts.spacing：導引點間距（公尺，預設 6000）
        谷關～德基（旗標 8）一律不走
-   - LK.roadAt(G, lat, lng, heading)：目前所在路段 {name, level, distM, limit}
+   - LK.roadAt(G, lat, lng, heading)：目前所在路段 {name, level, distM, limit, mtn}（mtn＝山區管制框內）
        limit：速限 km/h，0＝未知（LKG4 或上下層重疊且速限不同時為 0）
        level：0 地下／1 平面／2 高架／3 第二層高架
    邊旗標 F：1 山區管制框、2 可放導引點、4 匝道、8 谷關德基（index 載入時也把本 App 禁行路名標 8）、16 單行(u→v)、bit5-6 高度層 */
@@ -173,7 +173,8 @@
       /* 上下層重疊分不出在哪一層：兩層速限不同就當未知 */
       if (G.SPL && G.SPL[bestPer[k].edge] !== limit) limit = 0;
     }
-    return { name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM, limit: limit };
+    return { name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM, limit: limit,
+             mtn: !!(G.F[best.edge] & 1) };
   }
   function astar(G, s, t, avoidMountain) {
     var N = G.N, g = new Float64Array(N), prevNode = new Int32Array(N), prevArc = new Int32Array(N);
