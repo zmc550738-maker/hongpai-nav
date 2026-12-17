@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.68";
+      window.__APP_VERSION = "2026-12-14.69";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2427,7 +2427,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.68"></script>
+    <script src="lkroute.js?v=2026-12-14.69"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -19132,13 +19132,6 @@
             return rideChartSvg(pt.t, xs, pt.y, pt.o);
           }).join("");
         }
-        var RIDE_SPD_BANDS = [[30, "#64748b", "30 以下"], [60, "#16a34a", "30–60"], [80, "#ca8a04", "60–80"],
-                              [100, "#ea580c", "80–100"], [Infinity, "#dc2626", "100 以上"]];
-        function rideSpdColor(v) {
-          if (v == null || v < 0) return "#1d4ed8";
-          for (var i = 0; i < RIDE_SPD_BANDS.length; i++) if (v < RIDE_SPD_BANDS[i][0]) return RIDE_SPD_BANDS[i][1];
-          return "#dc2626";
-        }
         function drawRideMap(rd) {
           var el = document.getElementById("rideMap");
           var legendEl = document.getElementById("rideLegend");
@@ -19150,19 +19143,13 @@
           if (rd.plan && rd.plan.length > 1) {
             L.polyline(rd.plan, { color: "#64748b", weight: 4, opacity: 0.7, dashArray: "6 8" }).addTo(rideMapObj);
           }
-          /* 依速度分色畫軌跡 */
-          var pts = rd.pts, runs = [], cur = null;
-          for (var i = 1; i < pts.length; i++) {
-            var col = rideSpdColor(pts[i][3]);
-            if (!cur || cur.c !== col) {
-              cur = { c: col, ll: [[pts[i - 1][0], pts[i - 1][1]]] };
-              runs.push(cur);
-            }
-            cur.ll.push([pts[i][0], pts[i][1]]);
-          }
-          runs.forEach(function (r) {
-            L.polyline(r.ll, { color: r.c, weight: 6, opacity: 0.92, lineJoin: "round" }).addTo(rideMapObj);
-          });
+          /* .69：軌跡單一藍色線條（白色外框，地圖上看得清楚） */
+          var pts = rd.pts;
+          var trackLL = pts.map(function (p) { return [p[0], p[1]]; });
+          L.polyline(trackLL, { color: "#fff", weight: 9, opacity: 0.9,
+            lineJoin: "round", lineCap: "round" }).addTo(rideMapObj);
+          L.polyline(trackLL, { color: "#1a73e8", weight: 5, opacity: 1,
+            lineJoin: "round", lineCap: "round" }).addTo(rideMapObj);
           var bounds = L.latLngBounds(pts.map(function (p) { return [p[0], p[1]]; }));
           var s = pts[0], e = pts[pts.length - 1];
           L.circleMarker([s[0], s[1]], { radius: 8, color: "#fff", weight: 2, fillColor: "#15803d", fillOpacity: 1 })
@@ -19201,9 +19188,9 @@
             var chip = function (c, t, dot) {
               return '<span class="rl-i"><i class="' + (dot ? "rl-dot" : "rl-bar") + '" style="background:' + c + '"></i>' + t + "</span>";
             };
-            legendEl.innerHTML = '<span class="rl-h">車速 km/h</span>' +
-              RIDE_SPD_BANDS.map(function (b) { return chip(b[1], b[2]); }).join("") +
-              '<span class="rl-i"><i class="rl-bar rl-dash"></i>原規劃</span>' +
+            legendEl.innerHTML = chip("#1a73e8", "軌跡") +
+              (rd.plan && rd.plan.length > 1
+                ? '<span class="rl-i"><i class="rl-bar rl-dash"></i>原規劃</span>' : "") +
               ((rd.stops || []).length ? chip("#475569", "停車", true) : "") +
               ((rd.cams || []).length ? chip("#7c3aed", "測速照相", true) : "") +
               ((rd.leanL || rd.leanR) ? chip("#0891b2", "最大傾角", true) : "") +
