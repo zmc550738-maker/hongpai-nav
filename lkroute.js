@@ -9,7 +9,7 @@
        谷關～德基（旗標 8）一律不走
    - LK.roadAt(G, lat, lng, heading)：目前所在路段 {name, level, distM}
        level：0 地下／1 平面／2 高架／3 第二層高架
-   邊旗標 F：1 山區管制框、2 可放導引點、4 匝道、8 谷關德基、16 單行(u→v)、bit5-6 高度層 */
+   邊旗標 F：1 山區管制框、2 可放導引點、4 匝道、8 谷關德基（index 載入時也把本 App 禁行路名標 8）、16 單行(u→v)、bit5-6 高度層 */
 (function (root) {
   var R = Math.PI / 180;
   function tm2Fwd(lat, lon) {

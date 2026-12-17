@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.53";
+      window.__APP_VERSION = "2026-12-14.54";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2358,7 +2358,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.53"></script>
+    <script src="lkroute.js?v=2026-12-14.54"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -5840,10 +5840,35 @@
             .pipeThrough(new DecompressionStream("gzip"));
           return new Response(stream).arrayBuffer();
         }
+        /* 載入路網後，把路名會被本 App 禁行規則擋下的邊標成 flag 8
+           （導航王自己的禁行旗標），讓導航王卡規劃時直接繞開，
+           不再規劃出「含禁行路段，已擋下」的路線。先只看路名
+           （不帶座標）篩出可能禁行的路名，再對這些路名逐邊帶座標
+           重判（台北市區快速道路白名單等依位置放行）。 */
+        function lkMarkForbiddenEdges(G) {
+          if (!G || !G.F || !G.NM || !G.names) return 0;
+          var nameBad = new Array(G.names.length), marked = 0;
+          for (var e = 0; e < G.K; e++) {
+            if (G.F[e] & 8) continue;
+            var ni = G.NM[e], nm = G.names[ni];
+            if (!nm) continue;
+            if (nameBad[ni] === undefined) {
+              var c0 = null;
+              try { c0 = classifyForbiddenRoad(nm, "", "", "", "", null); } catch (err) {}
+              nameBad[ni] = !!(c0 && c0.blocked);
+            }
+            if (!nameBad[ni]) continue;
+            var u = G.EU[e], ll = LK.tm2Inv(G.XY[2 * u], G.XY[2 * u + 1]), c1 = null;
+            try { c1 = classifyForbiddenRoad(nm, "", "", "", "", { lat: ll.lat, lng: ll.lng }); } catch (err2) {}
+            if (c1 && c1.blocked) { G.F[e] |= 8; marked++; }
+          }
+          return marked;
+        }
         function lkGraphLoadFromGzip(bytes, meta) {
           if (!lkGraphSupported()) return Promise.resolve(false);
           return lkGraphDecompress(bytes).then(function (buf) {
             LK_GRAPH = LK.loadGraph(buf);
+            lkMarkForbiddenEdges(LK_GRAPH);
             LK_GRAPH_META = meta || { gzBytes: bytes.length };
             if (typeof nav !== "undefined" && nav.route &&
                 typeof enrichRouteLkNames === "function") {
@@ -10913,7 +10938,10 @@
             ? (onlyMode === "lk" ? "best" : onlyMode) : "best";
           return Promise.all(modes.map(function (mode) {
             /* 騎乘中重新規劃只算目前模式，其餘給空池，快很多 */
-            if (onlyMode && mode !== onlyMode) return Promise.resolve([]);
+            /* 導航王卡（onlyMode "lk"）的路線放在 best 池，重新規劃
+               時要算 best，不能把三個模式全部跳過 */
+            var effOnly = onlyMode === "lk" ? "best" : onlyMode;
+            if (effOnly && mode !== effOnly) return Promise.resolve([]);
             var base = fetchSetsPool(modePointSets(mode, planPoints))
               .catch(function () { return []; });
             if (mode !== lkMainMode) return base;
