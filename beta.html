@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.48";
+      window.__APP_VERSION = "2026-12-14.49";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -11591,7 +11591,8 @@
                （avoidMountain）通過完整禁行掃描就多一張卡，
                可選取、不取代最佳預設（預設仍第一格最佳）；
                失敗／被擋只在安全明細寫原因（lkNote）。 */
-            if (!isCarMode()) {
+            if (!isCarMode() && LK_GRAPH) {
+              candidates.lkApplicable = true;
               var lkRoutes = [];
               pools.slice(0, 3).forEach(function (pool) {
                 (pool || []).forEach(function (r) {
@@ -11606,11 +11607,10 @@
               });
               if (lkSafeCard.length) {
                 candidates.lk = lkSafeCard[0];
-                candidates.lkApplicable = true;
                 candidates.lkNote = "導航王路網候選通過禁行掃描（" +
                   fmtDist(candidates.lk.distance) + "・約 " +
-                  fmtDuration(candidates.lk.duration) + "），" +
-                  "另放一張卡，不自動變預設。";
+                  fmtDuration(candidates.lk.duration) +
+                  "），第三格顯示，不自動變預設。";
               } else if (lkRoutes.length) {
                 var lkBlocked = [];
                 lkRoutes.forEach(function (r) {
@@ -11619,12 +11619,11 @@
                   });
                 });
                 candidates.lkNote =
-                  "導航王路網候選含禁行路段（" +
-                  lkBlocked.slice(0, 3).join("、") +
-                  "），已擋下，不顯示導航王卡。";
-              } else if (LK_GRAPH) {
-                candidates.lkNote = (nav.lkDiagMain ||
-                  "導航王路網候選未產生") + "，不顯示導航王卡。";
+                  "含禁行路段（" +
+                  lkBlocked.slice(0, 3).join("、") + "），已擋下";
+              } else {
+                candidates.lkNote = nav.lkDiagMain ||
+                  "導航王路網算不出路線";
               }
             }
             return candidates;
@@ -11727,8 +11726,10 @@
           var cl = nav.candidates || {};
           if (routeModeBestLabelEl) routeModeBestLabelEl.textContent =
               cl.bestLabel || "最佳路線";
+          var lkThird = !isCarMode() &&
+            !!(LK_GRAPH || cl.lk || cl.lkApplicable);
           if (routeModeShortestLabelEl) routeModeShortestLabelEl.textContent =
-              cl.shortestLabel || "最短路線";
+              lkThird ? "導航王路網" : (cl.shortestLabel || "最短路線");
           var btns = { best: routeModeBestBtn, express: routeModeExpressBtn,
                        shortest: routeModeShortestBtn,
                        mountain: routeModeMountainBtn, lk: routeModeLkBtn };
@@ -11741,10 +11742,7 @@
             routeModeMountainWrap.hidden =
               !(nav.candidates && nav.candidates.mountainApplicable);
           }
-          if (routeModeLkWrap) {
-            routeModeLkWrap.hidden =
-              !(nav.candidates && nav.candidates.lk && !isCarMode());
-          }
+          if (routeModeLkWrap) routeModeLkWrap.hidden = true;
           if (routeModeMountainLabelEl) {
             routeModeMountainLabelEl.textContent =
               cl.mountainLabel ||
@@ -11882,6 +11880,23 @@
               btns[mode].disabled = true;
             }
           });
+          if (lkThird) {
+            routeModeShortestBtn.setAttribute("aria-pressed",
+              nav.routeMode === "lk" ? "true" : "false");
+            if (c.lk) {
+              routeModeShortestInfo.textContent =
+                fmtDist(c.lk.distance) + "\n約 " +
+                fmtDuration(c.lk.duration) + "\n導航王路網" +
+                (c.best ? (sameRoute(c.lk, c.best)
+                  ? "・與最佳相同"
+                  : "・" + altTimeDiffNote(c.lk, c.best, "最佳")) : "");
+              routeModeShortestBtn.disabled = false;
+            } else {
+              routeModeShortestInfo.textContent =
+                cl.lkNote || "導航王路網算不出路線";
+              routeModeShortestBtn.disabled = true;
+            }
+          }
           if (!anyRoute) {
             routeModeNote.innerHTML = isCarMode()
               ? "<strong>🚗 汽車模式規劃不到路線</strong>，請調整起訖點再試。"
@@ -11987,10 +12002,10 @@
               "結果相同</strong>（同一條路），切換不會換路線。";
           }
           if (c.lk) {
-            note += "另有<strong>導航王路網</strong>卡（" +
+            note += "第三格<strong>導航王路網</strong>卡（" +
               fmtDist(c.lk.distance) + "・約 " +
               fmtDuration(c.lk.duration) +
-              "），通過禁行掃描，不會自動變預設，要走請自己點選。";
+              "），通過禁行掃描，不會自動變預設，要走請自己點選第三格。";
           } else if (c.lkNote) {
             note += escapeHtml(c.lkNote);
           }
@@ -14025,7 +14040,12 @@
         syncVehicleModeUi();
         routeModeBestBtn.addEventListener("click", function () { setRouteMode("best"); });
         routeModeExpressBtn.addEventListener("click", function () { setRouteMode("express"); });
-        routeModeShortestBtn.addEventListener("click", function () { setRouteMode("shortest"); });
+        routeModeShortestBtn.addEventListener("click", function () {
+          var cl = nav.candidates || {};
+          if (!isCarMode() && (LK_GRAPH || cl.lk || cl.lkApplicable))
+            setRouteMode("lk");
+          else setRouteMode("shortest");
+        });
         if (routeModeMountainBtn) {
           routeModeMountainBtn.addEventListener("click", function () {
             setRouteMode("mountain");
