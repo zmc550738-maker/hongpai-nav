@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.54";
+      window.__APP_VERSION = "2026-12-14.55";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2358,7 +2358,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.54"></script>
+    <script src="lkroute.js?v=2026-12-14.55"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -4974,9 +4974,10 @@
           if (/busway/i.test(nameN)) return hit(name, "bus");
           var posOne = Array.isArray(pos) ? pos[0] : pos;
           /* 使用者指定例外（2026-12-17）：林口高架橋、台一高架道路、
-             新北台1三重中山高架（中山高架道路／台1高架）
+             新北台1三重中山高架（中山高架道路／台1高架）、
+             台9南迴改安朔高架橋
              不套用「市區高架禁行機車」規則（使用者確認紅牌可行駛） */
-          var userElevOk = /林口高架橋|台一高架道路|中山高架道路|台1高架/.test(nameStrip.text);
+          var userElevOk = /林口高架橋|台一高架道路|中山高架道路|台1高架|安朔高架橋/.test(nameStrip.text);
           if (/高架/.test(nameStrip.text) && !refParts.length && !userElevOk &&
               !allowedElevated(name, posOne)) {
             return hit(name + "（市區高架路段，禁行機車）");
