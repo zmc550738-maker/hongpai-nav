@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.52";
+      window.__APP_VERSION = "2026-12-14.53";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2358,7 +2358,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.52"></script>
+    <script src="lkroute.js?v=2026-12-14.53"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -4421,8 +4421,8 @@
           /* 台76八卦山隧道 */
           "八卦山隧道",
           /* 禁行機車高架（其他縣市查無大型重機開放公告，維持擋下）：
-             新北台1三重中山高架：未確認，保守禁行——查無開放大型
-             重機公告，待現場確認入口標誌禁3／禁15。
+             新北台1三重中山高架：2026-12-17 使用者指定開放（使用者
+             確認大型重機可行駛），已從本清單移除，見下方 userElevOk。
              基隆西岸高架（港西高架）維持禁行：全長約965公尺、
              雙向單車道、直接銜接國道1號，兩方向都進國道；
              2026年1月11輛大型重機經大業隧道到西岸高架，被國道警
@@ -4432,7 +4432,7 @@
              見下方 ALLOWED_ELEVATED 台北白名單。
              「南港系統」是環東大道接國道3號的系統交流道，指示牌
              指向它等同上國道，照樣擋下。 */
-          "中山高架道路", "台1高架", "南港系統"
+          "南港系統"
         ];
         /* 自行車道／大客車專用道（小程式版合併）：紅牌同樣禁行，
            規劃命中排除、騎乘誤入警告分流 */
@@ -4973,9 +4973,10 @@
           if (/bicycle|cycleway/i.test(nameN)) return hit(name, "bike");
           if (/busway/i.test(nameN)) return hit(name, "bus");
           var posOne = Array.isArray(pos) ? pos[0] : pos;
-          /* 使用者指定例外（2026-12-17）：林口高架橋、台一高架道路
+          /* 使用者指定例外（2026-12-17）：林口高架橋、台一高架道路、
+             新北台1三重中山高架（中山高架道路／台1高架）
              不套用「市區高架禁行機車」規則（使用者確認紅牌可行駛） */
-          var userElevOk = /林口高架橋|台一高架道路/.test(nameStrip.text);
+          var userElevOk = /林口高架橋|台一高架道路|中山高架道路|台1高架/.test(nameStrip.text);
           if (/高架/.test(nameStrip.text) && !refParts.length && !userElevOk &&
               !allowedElevated(name, posOne)) {
             return hit(name + "（市區高架路段，禁行機車）");
