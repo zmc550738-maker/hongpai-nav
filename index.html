@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.58";
+      window.__APP_VERSION = "2026-12-14.59";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2358,7 +2358,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.58"></script>
+    <script src="lkroute.js?v=2026-12-14.59"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -5365,7 +5365,10 @@
         }
         /* 只放行「非國道路名被 BAD_ROAD_PATTERNS 擋下」的段
            （中山高架道路／台1高架）；國道、禁行框、谷關～德基、
-           自行車/大客車道、指示牌指向國道一律不放行。 */
+           自行車/大客車道、指示牌指向國道一律不放行。
+           .53 起中山高架道路／台1高架已列使用者指定例外
+           （classifyForbiddenRoad 的 userElevOk），不會再被擋，
+           這裡保留作備援，實際上幾乎不會觸發。 */
         function lkNameEligible(st, cls) {
           if (!st || !cls || !cls.blocked) return false;
           if (cls.kind === "bike" || cls.kind === "bus") return false;
@@ -6869,8 +6872,9 @@
           if (allowedElevated(vhNamesText(e), posHint)) return true;
           var vhCls = classifyForbiddenRoad(vhNamesText(e), "", "", "", "", posHint);
           if (vhCls.blocked) {
-            /* 導航王放行段（中山高架等）：edge 幾何 80% 以上在
-               allowedExpressway 且無 banned 命中才放行 */
+            /* 導航王放行段：edge 幾何 80% 以上在
+               allowedExpressway 且無 banned 命中才放行（中山高架
+               .53 起已是使用者指定例外，不會走到這裡） */
             return lkNameEligible({ name: vhNamesText(e), ref: "",
                                     destinations: "", exits: "" }, vhCls) &&
                    lkEdgeAllowed(vhEdgePts(e, posHint));
@@ -10678,7 +10682,11 @@
            進出方位差與路名變化判定，路口名由 enrichRouteLkNames
            補。結果做完整禁行掃描（含 banned／bannedStacked）
            ＋Valhalla 複查，通過才當候選，卡片標「導航王路網」。
-           谷關～德基（旗標 8）lkroute 一律不走，兩種模式皆然。 */
+           谷關～德基（旗標 8）lkroute 一律不走，兩種模式皆然；
+           .54 起載入路網時把路名會被本 App 禁行規則擋下的邊
+           也標旗標 8（lkMarkForbiddenEdges），規劃直接繞開。
+           導航王卡（.56 起第一格、.57 起有路線就預設選用）只放
+           這裡產生的路線（source "lk"），不放其他引擎的路線。 */
         function lkPlanDirect(origin, dest, avoidMountain) {
           if (!LK_GRAPH || !window.LK || isCarMode()) return null;
           if (avoidMountain && nav.fuelWaypoint && nav.navigating &&
@@ -10931,16 +10939,18 @@
           var wantMountain = onlyMode
             ? onlyMode === "mountain"
             : !!mountainPassFor(mOrigin, mDest);
-          /* LK 候選：主卡 avoidMountain:true 進 best 池（騎乘中
-             重規劃進目前模式池、優先採用，見 buildCandidates）；
-             山路卡 avoidMountain:false 進山路池。無路網回空陣列，
-             行為與 .45 相同。 */
+          /* LK 候選：主卡 avoidMountain:true 進 best 池（導航王卡
+             由 buildCandidatesFromPools 從池中挑 source "lk" 的
+             路線，只放導航王路線）；山路卡 avoidMountain:false
+             進山路池。無路網回空陣列，行為與 .45 相同。
+             .59：重機騎乘中重規劃不走這裡（autoReplan 有自己的
+             分段流程），onlyMode 只有汽車模式會傳入。 */
           var lkMainMode = onlyMode && onlyMode !== "mountain"
             ? (onlyMode === "lk" ? "best" : onlyMode) : "best";
           return Promise.all(modes.map(function (mode) {
             /* 騎乘中重新規劃只算目前模式，其餘給空池，快很多 */
-            /* 導航王卡（onlyMode "lk"）的路線放在 best 池，重新規劃
-               時要算 best，不能把三個模式全部跳過 */
+            /* onlyMode "lk"：導航王路線放在 best 池，要算 best 池
+               才拿得到；導航王卡仍只挑 source "lk" 的路線 */
             var effOnly = onlyMode === "lk" ? "best" : onlyMode;
             if (effOnly && mode !== effOnly) return Promise.resolve([]);
             var base = fetchSetsPool(modePointSets(mode, planPoints))
@@ -11287,8 +11297,9 @@
             /* 最佳／最短在全部安全候選中挑（兩方向、三種產生方式一起比），
                保證最佳不會比快速路線還慢、最短不會比其他模式還長；
                快速路線只從密集走廊候選挑，維持走廊鎖定。 */
-            /* 騎乘中重新規劃：LK 安全候選優先採用（接回原路線
-               失敗後整條重算優先用導航王路網） */
+            /* 指定模式重規劃（onlyMode）：LK 安全候選優先採用；
+               onlyMode "lk" 時導航王卡最後仍由下方只挑 source
+               "lk" 的規則決定 */
             if (onlyMode && onlyMode !== "mountain" && !isCarMode()) {
               var lkSafe = safeAll.filter(function (r) {
                 return r.source === "lk";
@@ -11339,8 +11350,9 @@
               candidates.shortest = avail[0];
               candidates.fallback.shortest = true;
             }
-            /* 卡位規則（.23）：第一格「最佳路線」永遠放
-               真正的最佳（best 評分最好），永遠預設選中，
+            /* 卡位規則（.23）：「最佳路線」卡永遠放
+               真正的最佳（best 評分最好）；重機有導航王路線時
+               預設改選導航王卡（.57），否則預設選最佳，
                不再把最佳格換成替代路線。
                - 最佳即最短時：替代路線放第三格（原最短位置，
                  主標「替代路線」），最佳卡小字「最佳即最短」；
@@ -11416,7 +11428,7 @@
               }
               if (candidates.shortest &&
                   sameRoute(candidates.shortest, b0)) {
-                /* 第一格永遠真正的最佳、永遠預設選中；
+                /* 最佳卡永遠真正的最佳（預設規則見 .57）；
                    最佳即最短時，替代路線放第三格（原最短
                    位置），最佳卡小字註明「最佳即最短」。 */
                 candidates.bestNote = "最佳即最短";
@@ -11719,10 +11731,11 @@
                 }
               }
             }
-            /* 導航王卡（.48）：重機＋有 v4 路網時，主 LK 候選
-               （avoidMountain）通過完整禁行掃描就多一張卡，
-               可選取、不取代最佳預設（預設仍第一格最佳）；
-               失敗／被擋只在安全明細寫原因（lkNote）。 */
+            /* 導航王卡（.48 起）：重機＋有 v4 路網時，只從
+               source "lk"、direction "lk" 的導航王路線挑，通過
+               完整禁行掃描才放上卡；其他引擎的路線絕不放這張卡。
+               .56 起排第一格、.57 起有路線就預設選用；沒有路線
+               時卡片停用並寫原因（lkNote），預設改選最佳路線。 */
             if (!isCarMode() && LK_GRAPH) {
               candidates.lkApplicable = true;
               var lkRoutes = [];
@@ -11739,7 +11752,7 @@
               });
               if (lkSafeCard.length) {
                 candidates.lk = lkSafeCard[0];
-                candidates.lkNote = "導航王路網候選通過禁行掃描（" +
+                candidates.lkNote = "導航王路網自己規劃的路線通過禁行掃描（" +
                   fmtDist(candidates.lk.distance) + "・約 " +
                   fmtDuration(candidates.lk.duration) +
                   "），排第一格、預設選用。";
@@ -11865,6 +11878,9 @@
           /* 使用者要求（2026-12-17）：有導航王路網卡時擺第一個 */
           if (routeModeShortestBtn && routeModeShortestBtn.parentNode) {
             var rmGroup = routeModeShortestBtn.parentNode;
+            rmGroup.setAttribute("aria-label", lkThird
+              ? "選擇導航王路網、最佳路線或快速道路路線"
+              : "選擇最佳路線、快速道路路線或最短路線");
             if (lkThird) {
               if (rmGroup.firstElementChild !== routeModeShortestBtn)
                 rmGroup.insertBefore(routeModeShortestBtn, rmGroup.firstElementChild);
@@ -11915,10 +11931,14 @@
               ? "<strong>🚗 汽車模式</strong>規劃中：直達＋北線／南線／國道走廊候選（會走國道），山路另放一張卡，" +
                 "<strong>最佳路線</strong>看時間、<strong>國道優先</strong>看國道里程、" +
                 "<strong>最短路線</strong>看距離。騎重機請勿使用汽車模式路線。"
-              : "正在沿紅牌合法走廊規劃三種路線：" +
-              "<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、" +
-              "<strong>快速道路路線</strong>優先快速道路走廊。" +
-              "含國道本線／支線、雪山隧道、台76八卦山隧道段、快速接國道末端段或禁行機車高架的候選一律排除；" +
+              : (LK_GRAPH
+                ? "正在規劃三種路線：<strong>導航王路網</strong>由你匯入的導航王路網自己規劃（有路線時排第一格、預設選用）、" +
+                  "<strong>最佳路線</strong>看時間、<strong>快速道路路線</strong>優先快速道路走廊。"
+                : "正在沿紅牌合法走廊規劃三種路線：" +
+                  "<strong>最佳路線</strong>看時間、<strong>最短路線</strong>看距離、" +
+                  "<strong>快速道路路線</strong>優先快速道路走廊。") +
+              "含國道本線／支線、雪山隧道、台76八卦山隧道段、快速接國道末端段或禁行機車高架的候選一律排除" +
+              "（林口高架橋、台一高架道路、三重中山高架、安朔高架橋為你確認可走的例外）；" +
               "南迴改與蘇花改紅牌可走，會標示在路線資訊。";
             return;
           }
@@ -12112,26 +12132,34 @@
             }).join("；") + "。";
 
           }
+          var lkShown = !!(LK_GRAPH || c.lk || c.lkApplicable);
           note += "共比較 " + c.poolCount + " 條候選" +
             (c.excluded ? "，已排除 " + c.excluded + " 條含禁行路段的" : "") +
-            "；<strong>最佳路線</strong>依時間挑選、<strong>最短路線</strong>依距離挑選、" +
+            "；" + (lkShown
+              ? "<strong>導航王路網</strong>只用導航王路網自己規劃的路線" +
+                "（規劃時已繞開本 App 判定禁行的路段）、"
+              : "") +
+            "<strong>最佳路線</strong>依時間挑選、" +
+            (lkShown ? "" : "<strong>最短路線</strong>依距離挑選、") +
             "<strong>快速道路路線</strong>" +
             (expressCorridorNote() ? "（" + escapeHtml(expressCorridorNote()) + "）" : "") +
             "優先快速道路走廊。三種都逐段通過禁行路段掃描" +
             "（國道本線／支線、雪山隧道／蔣渭水、台76八卦山隧道段、" +
             "其他縣市禁行高架、快速道路接國道末端段皆排除；" +
-            "國道3甲可走會標示）。";
+            "國道3甲可走會標示；林口高架橋、台一高架道路、三重中山高架、安朔高架橋為你確認可走的例外）。";
           if (c.fallback && c.fallback.best) {
             note += "本次最佳路線改用其他候選中時間最短的安全路線。";
           }
-          if (c.fallback && c.fallback.shortest) {
+          if (c.fallback && c.fallback.shortest && !lkShown) {
             note += "本次最短路線的候選全含禁行路段，已改用其他模式中距離最短的安全路線。";
           }
           if (!c.express) {
-            note += "本次快速道路路線含禁行路段，已擋下，請改選最佳路線或最短路線。";
+            note += "本次快速道路路線含禁行路段，已擋下，請改選最佳路線或" +
+              (lkShown ? "導航王路網" : "最短路線") + "。";
           }
-          var pairs = [["best", "express"], ["best", "shortest"],
-                       ["express", "shortest"]];
+          var pairs = lkShown ? [["best", "express"]]
+            : [["best", "express"], ["best", "shortest"],
+               ["express", "shortest"]];
           var sameNotes = [];
           pairs.forEach(function (pair) {
             if (sameRoute(c[pair[0]], c[pair[1]])) {
@@ -12147,7 +12175,8 @@
             note += "第一格<strong>導航王路網</strong>卡（" +
               fmtDist(c.lk.distance) + "・約 " +
               fmtDuration(c.lk.duration) +
-              "），通過禁行掃描，規劃完預設選用。";
+              "），只用導航王路網自己規劃的路線，通過禁行掃描，規劃完預設選用" +
+              (sameRoute(c.lk, c.best) ? "，本次與最佳路線相同" : "") + "。";
           } else if (c.lkNote) {
             note += escapeHtml(c.lkNote);
           }
@@ -12190,6 +12219,7 @@
             mountainControl: routeMountainControl(route),
             freewayKm: freewayKmOf(route),
             source: route.source || null,
+            lkBased: !!route.lkBased,
             traffic: !!route.traffic,
             vehicleMode: route.vehicleMode || nav.vehicleMode,
             scannedSteps: route.scannedSteps || route.steps.length,
@@ -12288,6 +12318,7 @@
             mountainControl: data.mountainControl || [],
             freewayKm: data.freewayKm != null ? data.freewayKm : null,
             source: data.source || null,
+            lkBased: !!data.lkBased,
             traffic: !!data.traffic,
             vehicleMode: data.vehicleMode || nav.vehicleMode,
             blocked: data.blocked || [],
@@ -14247,7 +14278,9 @@
           navStatusEl.textContent = isCarMode()
             ? "🚗 汽車模式：以 Google 路況規劃最佳／國道優先／最短（西部南北向改國3優先）三種路線中（會走國道；路況無法取得時改用一般路線）…"
             : (plans[0] && plans[0].direction === "local"
-              ? "市區路線規劃中，逐條掃描候選…" : "規劃最佳／快速道路／最短三種路線中…") +
+              ? "市區路線規劃中，逐條掃描候選…"
+              : LK_GRAPH ? "規劃導航王路網／最佳／快速道路三種路線中…"
+              : "規劃最佳／快速道路／最短三種路線中…") +
               "（路名掃描通過即可開始，道路等級複查在背景進行）";
           /* 規劃進度與看門狗：顯示目前階段與秒數；超過 60 秒當失敗處理，
              可按重試（不會一直卡在「規劃中」） */
@@ -14322,9 +14355,10 @@
               nav.expressLabel = candidates.expressLabel;
             }
             nav.expressCardLabel = candidates.expressCardLabel || "";
-            /* 第一格最佳路線永遠是真正最佳、永遠預設選中；
-               最佳無路線時才退到其他有安全路線的卡（山路卡
-               不自動變預設，原三卡全無如台中→合歡山才選山路） */
+            /* 預設選中：重機有導航王路線時選導航王卡（.57）；
+               否則選最佳路線；最佳無路線時才退到其他有安全路線的
+               卡（山路卡不自動變預設，原三卡全無如台中→合歡山才
+               選山路） */
             /* 使用者要求（2026-12-17）：重機模式有導航王路網路線時
                預設選導航王卡；沒有才照原本選最佳路線 */
             if (!isCarMode() && candidates.lk) {
@@ -14364,6 +14398,14 @@
                   }
                   return;
                 }
+                /* .59：預設選的導航王卡在背景複查後沒有路線了，
+                   明確改選最佳路線並告知，不讓導航王卡換成別條 */
+                var lkDropped = false;
+                if (nav.routeMode === "lk" && !candidates.lk &&
+                    candidates.best) {
+                  nav.routeMode = "best";
+                  lkDropped = true;
+                }
                 renderRouteModeInfo();
                 if (candidates[nav.routeMode]) {
                   if (nav.route !== candidates[nav.routeMode]) {
@@ -14373,8 +14415,13 @@
                     candidates[nav.routeMode]._vh &&
                     candidates[nav.routeMode]._vh.failedLabels);
                   if (candidates._vhBad && candidates._vhBad.length) {
-                    showNavAlert("<strong>⚠ 道路等級複查抓到禁行路段，已自動換成安全路線：</strong>" +
+                    showNavAlert((lkDropped
+                        ? "<strong>導航王路網路線沒通過道路等級複查，已改選最佳路線。</strong>"
+                        : "") +
+                      "<strong>⚠ 道路等級複查抓到禁行路段，已自動換成安全路線：</strong>" +
                       candidates._vhBad.map(escapeHtml).join("、"), true);
+                  } else if (lkDropped) {
+                    showNavAlert("<strong>導航王路網路線沒通過道路等級複查，已改選最佳路線。</strong>", true);
                   }
                 } else {
                   navStartBtn.disabled = true;
@@ -16649,7 +16696,10 @@
 
         /* ===== .47 重機偏離自動換新路線 =====
            依序：接回原路線 → 導航王路網整條 → OSRM 整條 →
-           Valhalla 機車模式。任一通過完整禁行掃描（含 banned／
+           Valhalla 機車模式。.59：選導航王卡時只接受導航王
+           自己的路線（導航王路網整條，或接回原導航王路線）；
+           兩者都失敗才用 OSRM／Valhalla，並明確改選最佳路線、
+           畫面與語音告知，不把別的引擎路線放進導航王卡。任一通過完整禁行掃描（含 banned／
            bannedStacked 與道路等級複查）就直接換上；被擋清單
            只寫騎乘紀錄，不跳全螢幕。汽車模式不走這裡。 */
         function logReplanBlocked(stage, names) {
@@ -16819,12 +16869,19 @@
             directionLabel: orig.directionLabel,
             viaLabel: orig.viaLabel, planZones: orig.planZones,
             planNodes: orig.planNodes, source: "rejoin",
+            lkBased: isLkCardRoute(orig),
             rejoinConnectorM: Math.round(connDist),
             alleyKm: orig.alleyKm || 0, uturns: 0,
             rampCount: orig.rampCount || 0,
             noRefKm: orig.noRefKm || 0, qualitySec: 0
           };
           return scanRouteComplete(route);
+        }
+        /* 導航王卡可接受的路線：導航王路網產生（source "lk"），
+           或接回段＋原導航王路線剩餘（接回段只是回到原路線） */
+        function isLkCardRoute(r) {
+          return !!r && (r.source === "lk" ||
+            (r.source === "rejoin" && !!r.lkBased));
         }
         function tryRejoinRoute(ctx) {
           var orig = ctx.origRoute;
@@ -16904,7 +16961,8 @@
               .concat(ctx.remainingNodes).concat([ctx.destCoord]);
           }
           var mode = nav.routeMode === "mountain"
-            ? "shortest" : nav.routeMode;
+            ? "shortest" : nav.routeMode === "lk"
+            ? "best" : nav.routeMode;
           return fetchSetsPool(modePointSets(mode,
             [{ plan: ctx.replanPlan, points: points }]))
             .then(function (pool) {
@@ -17122,22 +17180,39 @@
               remainingNodes: remainingNodes, points: points,
               replanPlan: replanPlan, fuelWp: fuelWp
             };
+            /* .59 導航王卡：接回只在原路線是導航王路線時才用；
+               OSRM／Valhalla 標為「非導航王」，換上時改選最佳 */
+            var lkCardMode = nav.routeMode === "lk";
             var stages = [
               ["接回原路線", function () {
-                return fuelWp ? Promise.resolve(null)
-                              : tryRejoinRoute(ctx);
+                return (fuelWp || (lkCardMode && !isLkCardRoute(origRoute)))
+                  ? Promise.resolve(null) : tryRejoinRoute(ctx);
               }],
               ["導航王路網", function () { return tryLkReplan(ctx); }],
-              ["OSRM整條", function () { return tryOsrmReplan(ctx); }],
+              ["OSRM整條", function () { return tryOsrmReplan(ctx); }, true],
               ["Valhalla機車模式", function () {
                 return tryValhallaReplan(ctx);
-              }]
+              }, true]
             ];
             function applyNewRoute(route, stageName) {
               nav.replanBusy = false;
               navReplanBtn.disabled = false;
               navReplanBtn.textContent = "手動重新規劃路線";
               navReplanBtn.hidden = true;
+              /* 導航王卡只放導航王路線：新路線不是導航王路線時
+                 明確改選最佳路線，導航王卡停用並寫原因 */
+              var lkSwitched = nav.routeMode === "lk" &&
+                !isLkCardRoute(route);
+              var lkSwitchText = fuelWp
+                ? "導航王路網不支援加油站繞路，已改用最佳路線"
+                : "導航王路網無法重新規劃，已改用最佳路線";
+              if (lkSwitched) {
+                nav.routeMode = "best";
+                if (nav.candidates) {
+                  nav.candidates.lk = null;
+                  nav.candidates.lkNote = "騎乘中" + lkSwitchText;
+                }
+              }
               if (nav.candidates) nav.candidates[nav.routeMode] = route;
               nav.fuelWaypoint = null;
               enrichRouteLkNames(route);
@@ -17155,7 +17230,9 @@
               nav.offRoute = false; nav.offCount = 0;
               nav.offAnnounced = false;
               nav.offSince = 0; nav.offFixes = 0;
-              showNavAlert(safeConfirmHtml(route) +
+              showNavAlert((lkSwitched
+                  ? "<strong>" + lkSwitchText + "。</strong>" : "") +
+                safeConfirmHtml(route) +
                 (route.warn9ding > 0
                   ? "提醒：新路線含約 " + fmtDist(route.warn9ding) +
                     " 的台9丁舊蘇花路段（紅牌合法可走，彎道多、路幅較窄）。"
@@ -17175,8 +17252,9 @@
                 "）：剩餘 " + fmtDist(route.distance) + "，約 " +
                 fmtDuration(route.duration) +
                 "</strong>，已通過禁行路段掃描，一次導航到終點。";
-              rideEvent("replan", "偏離後重新規劃（" + stageName + "）", true);
-              speak("已重新規劃路線", true);
+              rideEvent("replan", "偏離後重新規劃（" + stageName + "）" +
+                (lkSwitched ? "：" + lkSwitchText : ""), true);
+              speak(lkSwitched ? lkSwitchText : "已重新規劃路線", true);
               saveNavState();
               vhBackgroundRecheck(route);
             }
