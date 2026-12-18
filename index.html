@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.88";
+      window.__APP_VERSION = "2026-12-14.89";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2575,7 +2575,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.88"></script>
+    <script src="lkroute.js?v=2026-12-14.89"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -9019,6 +9019,11 @@
           return name || refLabel;
         }
 
+        /* 14.89：畫面上的指示＝語音指示＋岔路加註（加註不播） */
+        function stepScreenText(step) {
+          if (!step) return "";
+          return (step.instruction || "") + (step.lkNote || "");
+        }
         function instructionFor(step) {
           var m = step.maneuver || {};
           var type = m.type || step.type || "";
@@ -11394,7 +11399,10 @@
            14.87：主線橋後直接下交流道時橋併進主線；連續同路名、
            方向沒轉的步驟合併；50 公尺內兩個轉彎合成一步。
            14.88：連續幾座橋／隧道後下交流道一起併；只差段別的
-           同一條路也合併。 */
+           同一條路也合併。
+           14.89：合併前先用 LK.forkAt 看交接點是不是岔路；是岔路
+           就不併，播「靠左繼續走○○」或「靠右往○○」，另一條是
+           匝道或高架時畫面加註。 */
         /* 14.85：導航王路網的資料沒有路口禁止轉向，卡片與開始導航
            都提醒一次 */
         var LK_NO_TURN_BAN_TEXT =
@@ -11436,12 +11444,18 @@
             a.len += b.len;
           }
           function isShortUnnamed(g) {
-            return g && !g.ramp && !g.name && g.len < 200 && !g.first;
+            return g && !g.ramp && !g.name && g.len < 200 && !g.first &&
+              !g.lkFork;
           }
           /* 沒有匝道旗標、但路名就是匝道／交流道的段也當匝道 */
           gs.forEach(function (g) {
             if (!g.ramp && !g.first && /(匝道|交流道)$/.test(g.name || ""))
               g.ramp = true;
+          });
+          /* 14.89：一般道路上的岔路先標成 fork，後面各種合併
+             （同路名、只差段別、小偏轉、橋、折線）都不會併掉它 */
+          gs.forEach(function (g) {
+            if (g.lkFork && !g.ramp && !g.first) g.lkType = "fork";
           });
           /* 從匝道往前（step -1，看 list）或往後（step +1，看 gs）
              找第一段看得出主線／一般道路的路，最多看 3 段 */
@@ -11508,7 +11522,9 @@
             for (var q2 = a + 1; q2 <= b; q2++) {
               var dq = Math.abs(gs[q2].delta);
               /* 小於 30° 或環形匝道的大彎（≥120°）都是同一條匝道 */
-              if (dq < 30 || dq >= 120) absorb(last, gs[q2]);
+              /* 14.89：匝道中段是岔路（路網 forkAt）也保留一步 */
+              if ((dq < 30 || dq >= 120) && !gs[q2].lkFork)
+                absorb(last, gs[q2]);
               else { out.push(gs[q2]); last = gs[q2]; forks.push(gs[q2]); }
             }
             postAbs.forEach(function (x) { absorb(last, x); });
@@ -11532,7 +11548,7 @@
                    acc3 += gs[la2].len, la2++) {
                 var gx = gs[la2];
                 if (gx.ramp || !gx.name) break;
-                if (Math.abs(gx.delta) >= 20) straight = false;
+                if (Math.abs(gx.delta) >= 20 || gx.lkFork) straight = false;
                 if (!LK_PASS_RE.test(gx.name)) { mIdx = la2; break; }
               }
               if (mIdx >= 0) {
@@ -11557,6 +11573,11 @@
               /* 匝道上真的分岔：說靠左／靠右往哪裡，不說轉進匝道名 */
               f.lkType = "fork";
               f.lkText = "{side}往" + (postName || "主線");
+              if (f.lkFork) {
+                f.lkText = (f.lkFork.side === "left" ? "靠左" : "靠右") +
+                  (postName ? "往" + postName : "走匝道");
+                f.lkNote = lkForkNote(f.lkFork);
+              }
             });
             if (post && (dir === "up" || dir === "sys")) {
               post.lkType = "merge";
@@ -11579,7 +11600,7 @@
             while (isPlainBridge(out[kb + 1])) kb++;
             var n2 = out[kb + 1];
             if (p2 && n2 && isPlainBridge(g2) &&
-                !p2.ramp && !n2.ramp && !n2.lkType &&
+                !p2.ramp && !n2.ramp && !n2.lkType && !n2.lkFork &&
                 p2.name && lkBaseName(p2.name) === lkBaseName(n2.name) &&
                 Math.abs(n2.delta) < 20) {
               for (var kk = k; kk <= kb; kk++) absorb(p2, out[kk]);
@@ -11717,7 +11738,37 @@
             }
             o7.push(g6);
           }
+          /* ---- (7) 14.89：一般道路岔路的說法：
+             同一條路（不分段）「靠左繼續走○○」，換路「靠左往○○」；
+             另一條是匝道或高架時畫面加註「（右側為○○）」 ---- */
+          o7.forEach(function (g7, r7) {
+            if (!g7.lkFork || g7.ramp || g7.lkType !== "fork" || g7.lkText)
+              return;
+            var sd7 = g7.lkFork.side === "left" ? "靠左" : "靠右";
+            var pv7 = r7 > 0 ? o7[r7 - 1] : null;
+            if (!g7.name) g7.lkText = sd7 + "行駛";
+            else if (pv7 && pv7.name &&
+                     lkBaseName(pv7.name) === lkBaseName(g7.name))
+              g7.lkText = sd7 + "繼續走" + g7.name;
+            else g7.lkText = sd7 + "往" + g7.name;
+            g7.lkNote = lkForkNote(g7.lkFork);
+          });
           return o7;
+        }
+        /* 14.89：岔路另一條是匝道或高架時，畫面上加註（不播） */
+        function lkForkNote(fk) {
+          if (!fk) return "";
+          var os = fk.side === "left" ? "右側" : "左側";
+          var on = String(fk.otherName || "");
+          if (fk.otherRamp) {
+            return "（" + os + "為" + (/(匝道|交流道)$/.test(on) ? on
+              : (on ? on + "匝道" : "匝道")) + "）";
+          }
+          if (fk.otherLevel >= 2) {
+            return "（" + os + "為" + (on ? (/(高架|橋)/.test(on) ? on
+              : on + "高架") : "高架道路") + "）";
+          }
+          return "";
         }
         /* LK plan → 與 parseOsrmRoute 相同格式的 route 物件 */
         function lkRouteFromPlan(plan, origin, dest, avoidMountain) {
@@ -11755,8 +11806,20 @@
             var nameChange = prev && (e.name || "") !== (prev.name || "");
             var rampChange = prev && !!e.ramp !== !!prev.ramp;
             var levelChange = prev && e.level !== prev.level;
+            /* 14.89：方向沒大轉（<30°）的交接點先問路網是不是岔路
+               （例：洲美快速道路旁分出出口匝道）；是岔路就在這裡
+               分步，後面的合併都不併它，播「靠左／靠右」 */
+            var fk = null;
+            if (prev && Math.abs(delta) < 30 && !rampChange &&
+                LK_GRAPH && window.LK && LK.forkAt) {
+              var jp = plan.geometry[e.startIdx];
+              try {
+                fk = jp ? LK.forkAt(LK_GRAPH, jp.lat, jp.lng,
+                                    prev.bearingOut, e.bearingIn) : null;
+              } catch (err) { fk = null; }
+            }
             var breakHere = !cur || Math.abs(delta) >= 30 ||
-              nameChange || rampChange ||
+              nameChange || rampChange || !!fk ||
               (levelChange && Math.abs(delta) >= 15);
             if (!breakHere) {
               cur.edges.push(e);
@@ -11770,7 +11833,7 @@
                     ramp: !!e.ramp, prevRamp: prev ? !!prev.ramp : false,
                     level: e.level,
                     startGeoIdx: e.startIdx, endGeoIdx: e.endIdx,
-                    first: ei === 0 };
+                    first: ei === 0, lkFork: fk };
             groups.push(cur);
           });
           var steps = [], acc = 0;
@@ -11813,6 +11876,10 @@
               type = g.lkType;
               modifier = Math.abs(g.delta) >= 15
                 ? lkTurnModifier(g.delta) : "straight";
+              /* 14.89：岔路的箭頭照路網判斷的左右，不看偏轉角 */
+              if (g.lkFork && g.lkType === "fork")
+                modifier = g.lkFork.side === "left"
+                  ? "slight left" : "slight right";
             } else if (Math.abs(g.delta) < 15) {
               type = "new name"; modifier = "straight";
             } else {
@@ -11836,6 +11903,7 @@
               lkLevel: g.level, lkRamp: g.ramp
             };
             if (g.lkViaName) st.lkViaName = g.lkViaName;
+            if (g.lkNote) st.lkNote = g.lkNote;
             if (g.lkText) {
               var sd = sideOfModifier(modifier);
               st.lkText = g.lkText.replace("{side}",
@@ -15029,7 +15097,7 @@
             if (st.type === "depart" && idx > 0) return; /* 經由點的 depart 不列 */
             var li = document.createElement("li");
             li.setAttribute("data-step", idx);
-            li.innerHTML = arrowSvgHtml(st.arrow) + escapeHtml(st.instruction);
+            li.innerHTML = arrowSvgHtml(st.arrow) + escapeHtml(stepScreenText(st));
             if (st.distance > 0 && st.type !== "arrive") {
               var sp = document.createElement("span");
               sp.className = "step-dist";
@@ -15282,7 +15350,7 @@
             var first = route.steps[0];
             navBanner.hidden = false;
             setNavArrow(first ? first.arrow : "straight");
-            navInstructionEl.textContent = first ? first.instruction : "—";
+            navInstructionEl.textContent = first ? stepScreenText(first) : "—";
             renderNavLanes(first);
             navDistanceEl.textContent = "準備出發";
           }
@@ -16852,7 +16920,7 @@
           if (nav.arrived) return;
           if (navBanner.hidden) navBanner.hidden = false;
           setNavArrow(r.next.arrow);
-          setText(navInstructionEl, r.next.instruction);
+          setText(navInstructionEl, stepScreenText(r.next));
           renderNavLanes(r.next);
           renderRampDiagram(r.next, r.distToNext,
             nav.route && r.nextIdx > 0
@@ -17739,7 +17807,7 @@
           var next0 = nextStepAt(nav.lastS);
           if (next0) {
             setNavArrow(next0.step.arrow);
-            navInstructionEl.textContent = next0.step.instruction;
+            navInstructionEl.textContent = stepScreenText(next0.step);
             renderNavLanes(next0.step);
             if (resuming && next0.step.type !== "arrive") {
               navDistanceEl.textContent = fmtDist(next0.dist);

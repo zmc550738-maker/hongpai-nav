@@ -10,6 +10,7 @@
        opts.avoidMountain（預設 true）：山區管制框內路段權重 ×8（山路卡設 false）
        opts.spacing：導引點間距（公尺，預設 6000）
        谷關～德基（旗標 8）一律不走
+   - LK.forkAt(G, lat, lng, inBearing, outBearing)：分岔時回傳 {side, otherName, otherRamp, otherLevel}，否則 null
    - LK.roadAt(G, lat, lng, heading)：目前所在路段 {name, level, distM, limit, mtn}（mtn＝山區管制框內）
        limit：速限 km/h，0＝未知（LKG4 或上下層重疊且速限不同時為 0）
        level：0 地下／1 平面／2 高架／3 第二層高架
@@ -394,6 +395,35 @@
     }
     return out;
   }
-  root.LK = { loadGraph: loadGraph, plan: plan, nearest: nearest, roadAt: roadAt, junctionNames: junctionNames,
+  /* 岔路判斷：轉彎點 25 公尺內最近節點，除了要走的出口（方向最接近
+     outBearing 的那條）之外，還有另一條可走的出口方向差在 35 度內（真正
+     的分岔，例如一邊上匝道或高架）時，回傳
+     { side: "left"|"right"（要走的這條在另一條的哪一邊）,
+       otherName, otherRamp, otherLevel }；不是分岔回傳 null。
+     這種地方即使同路名、小偏轉也要播「靠左／靠右」 */
+  function forkAt(G, lat, lng, inBearing, outBearing) {
+    var n = nearest(G, lat, lng);
+    if (!n || n.distM > 25) return null;
+    function diff(a, b) { return ((a - b) % 360 + 540) % 360 - 180; }
+    var mine = null, others = [];
+    for (var a = G.OFF[n.node]; a < G.OFF[n.node + 1]; a++) {
+      var e = G.ARC[a] & 0x7fffffff;
+      if (G.F[e] & 8) continue;
+      var b = arcStartBrg(G, a);
+      if (inBearing != null && Math.abs(diff(b, inBearing)) >= 150) continue;  /* 回頭方向 */
+      var d = diff(b, outBearing);
+      if (Math.abs(d) > 35) continue;
+      var item = { d: d, e: e };
+      if (!mine || Math.abs(d) < Math.abs(mine.d)) { if (mine) others.push(mine); mine = item; }
+      else others.push(item);
+    }
+    if (!mine || !others.length) return null;
+    var o = others[0];
+    for (var k = 1; k < others.length; k++) if (Math.abs(others[k].d - mine.d) < Math.abs(o.d - mine.d)) o = others[k];
+    return { side: (o.d - mine.d) > 0 ? "left" : "right",
+             otherName: G.names[G.NM[o.e]] || "", otherRamp: !!(G.F[o.e] & 4),
+             otherLevel: (G.F[o.e] >> 5) & 3 };
+  }
+  root.LK = { loadGraph: loadGraph, plan: plan, nearest: nearest, roadAt: roadAt, junctionNames: junctionNames, forkAt: forkAt,
               edgeShape: edgeShape, tm2Fwd: tm2Fwd, tm2Inv: tm2Inv };
 })(typeof window !== "undefined" ? window : globalThis);
