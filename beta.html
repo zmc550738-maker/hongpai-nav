@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.86";
+      window.__APP_VERSION = "2026-12-14.87";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2575,7 +2575,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.86"></script>
+    <script src="lkroute.js?v=2026-12-14.87"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -6610,11 +6610,15 @@
                同名不同段只留一個 */
             var intoBase = String(st.name || "")
               .replace(/[一二三四五六七八九十0-9]+段$/, "");
+            /* 14.87：兩個轉彎合成一步時，第一個轉進去的路名也不當路口名 */
+            var viaBase = String(st.lkViaName || "")
+              .replace(/[一二三四五六七八九十0-9]+段$/, "");
             var seenBase = {};
             names = names.filter(function (n) {
               if (!n) return false;
               var b0 = String(n).replace(/[一二三四五六七八九十0-9]+段$/, "");
-              if ((intoBase && b0 === intoBase) || seenBase[b0]) return false;
+              if ((intoBase && b0 === intoBase) ||
+                  (viaBase && b0 === viaBase) || seenBase[b0]) return false;
               seenBase[b0] = 1;
               return true;
             }).slice(0, 2);
@@ -11381,7 +11385,9 @@
                主線→匝道→主線（系統交流道）：「往○○」再「匯入○○」。
            (2) 同路名中間夾「○○橋／陸橋」且方向沒轉（<20°）合併。
                14.86 起隧道、高架橋、大橋也比照合併。
-           (3) <30 公尺、前後路名相同的左右轉（路口偏移折線）合併。 */
+           (3) <30 公尺、前後路名相同的左右轉（路口偏移折線）合併。
+           14.87：主線橋後直接下交流道時橋併進主線；連續同路名、
+           方向沒轉的步驟合併；50 公尺內兩個轉彎合成一步。 */
         /* 14.85：導航王路網的資料沒有路口禁止轉向，卡片與開始導航
            都提醒一次 */
         var LK_NO_TURN_BAN_TEXT =
@@ -11623,7 +11629,77 @@
             }
             o3.push(g3);
           }
-          return mergeBridges(o3);
+          var o4 = mergeBridges(o3);
+          /* ---- (4) 14.87：主線上的橋（隧道）後面直接下交流道：
+             橋併進前一步的主線，不播「直行進入○○橋」 ---- */
+          var o5 = [];
+          for (var r4 = 0; r4 < o4.length; r4++) {
+            var g4 = o4[r4], p4 = o5[o5.length - 1], n4 = o4[r4 + 1];
+            if (p4 && n4 && !g4.first && !g4.ramp && !g4.lkType &&
+                LK_PASS_RE.test(g4.name || "") && !/快速/.test(g4.name) &&
+                Math.abs(g4.delta) < 20 && !p4.ramp &&
+                (p4.lkType === "merge" || lkGroupMainState(p4) === 1) &&
+                n4.lkType === "off ramp") {
+              absorb(p4, g4);
+              continue;
+            }
+            o5.push(g4);
+          }
+          /* ---- (5) 14.87：連續兩步路名相同、方向沒轉（<20°），
+             不管第一段多短都合併成一步 ---- */
+          var o6 = [];
+          for (var r5 = 0; r5 < o5.length; r5++) {
+            var g5 = o5[r5], p5 = o6[o6.length - 1];
+            if (p5 && !g5.first && !g5.ramp && !g5.lkType && !p5.ramp &&
+                g5.name && g5.name === p5.name &&
+                Math.abs(g5.delta) < 20) {
+              absorb(p5, g5);
+              continue;
+            }
+            /* 前一步是沒有路名的短段（<50 公尺，畫面會用所在路名補成
+               同一條路）：併進這一步，用這一步的路名 */
+            if (p5 && !p5.name && !p5.first && !p5.ramp && !p5.lkType &&
+                p5.len < 50 && Math.abs(p5.delta) < 20 &&
+                !g5.first && !g5.ramp && !g5.lkType && g5.name &&
+                Math.abs(g5.delta) < 20) {
+              p5.name = g5.name; p5.ref = g5.ref;
+              absorb(p5, g5);
+              continue;
+            }
+            o6.push(g5);
+          }
+          /* ---- (6) 14.87：50 公尺內連續兩個轉彎合成一步：
+             「左轉，接著馬上左轉進入○○」 ---- */
+          function lkTurnWord(d) {
+            var mod = lkTurnModifier(d);
+            return mod === "uturn" ? "迴轉"
+              : mod === "sharp left" ? "大角度左轉"
+              : mod === "sharp right" ? "大角度右轉"
+              : mod === "slight left" ? "靠左"
+              : mod === "slight right" ? "靠右"
+              : mod === "left" ? "左轉" : mod === "right" ? "右轉" : "直行";
+          }
+          function isLkTurn(g) {
+            return !!g && !g.first && !g.ramp && !g.lkType &&
+              Math.abs(g.delta) >= 45;
+          }
+          var o7 = [];
+          for (var r6 = 0; r6 < o6.length; r6++) {
+            var g6 = o6[r6], n6 = o6[r6 + 1];
+            if (isLkTurn(g6) && isLkTurn(n6) && g6.len < 50) {
+              var mt = Object.assign({}, g6, { edges: g6.edges.slice(),
+                name: n6.name, ref: n6.ref, lkDouble: true,
+                lkViaName: g6.name || "" });
+              absorb(mt, n6);
+              var tw2 = lkTurnWord(n6.delta);
+              mt.lkText = lkTurnWord(g6.delta) + "，接著馬上" + tw2 +
+                (n6.name ? (tw2 === "迴轉" ? "往" : "進入") + n6.name : "");
+              o7.push(mt); r6++;
+              continue;
+            }
+            o7.push(g6);
+          }
+          return o7;
         }
         /* LK plan → 與 parseOsrmRoute 相同格式的 route 物件 */
         function lkRouteFromPlan(plan, origin, dest, avoidMountain) {
@@ -11741,6 +11817,7 @@
               classes: [], lat: pt.lat, lng: pt.lng,
               lkLevel: g.level, lkRamp: g.ramp
             };
+            if (g.lkViaName) st.lkViaName = g.lkViaName;
             if (g.lkText) {
               var sd = sideOfModifier(modifier);
               st.lkText = g.lkText.replace("{side}",
@@ -15721,6 +15798,8 @@
           /* 合併播報「前方200公尺右轉，之後馬上左轉」：前段照常
              （含距離），接 then_soon，再接後段動作，不重複距離。 */
           var soonAt = t.indexOf("之後馬上");
+          /* 14.87：導航王卡 50 公尺內兩個轉彎合成一步「左轉，接著馬上左轉」 */
+          if (soonAt === -1) soonAt = t.indexOf("接著馬上");
           if (soonAt !== -1) {
             var headSeq = clipSequenceFor(t.slice(0, soonAt), prio);
             var tailSeq = clipSequenceFor(t.slice(soonAt + 4), prio);
