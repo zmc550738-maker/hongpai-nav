@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.90";
+      window.__APP_VERSION = "2026-12-14.91";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2575,7 +2575,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.90"></script>
+    <script src="lkroute.js?v=2026-12-14.91"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -11403,7 +11403,8 @@
            14.89：合併前先用 LK.forkAt 看交接點是不是岔路；是岔路
            就不併，播「靠左繼續走○○」或「靠右往○○」，另一條是
            匝道或高架時畫面加註。
-           14.90：主線直行經過出口匝道（另一條是匝道）不算岔路。 */
+           14.90：主線直行經過出口匝道（另一條是匝道）不算岔路。
+           14.91：岔路另一條跟要走的路同名時，加註不重複路名。 */
         /* 14.85：導航王路網的資料沒有路口禁止轉向，卡片與開始導航
            都提醒一次 */
         var LK_NO_TURN_BAN_TEXT =
@@ -11577,7 +11578,7 @@
               if (f.lkFork) {
                 f.lkText = (f.lkFork.side === "left" ? "靠左" : "靠右") +
                   (postName ? "往" + postName : "走匝道");
-                f.lkNote = lkForkNote(f.lkFork);
+                f.lkNote = lkForkNote(f.lkFork, f.name, f.level);
               }
             });
             if (post && (dir === "up" || dir === "sys")) {
@@ -11752,15 +11753,23 @@
                      lkBaseName(pv7.name) === lkBaseName(g7.name))
               g7.lkText = sd7 + "繼續走" + g7.name;
             else g7.lkText = sd7 + "往" + g7.name;
-            g7.lkNote = lkForkNote(g7.lkFork);
+            g7.lkNote = lkForkNote(g7.lkFork, g7.name, g7.level);
           });
           return o7;
         }
         /* 14.89：岔路另一條是匝道或高架時，畫面上加註（不播） */
-        function lkForkNote(fk) {
+        function lkForkNote(fk, myName, myLevel) {
           if (!fk) return "";
           var os = fk.side === "left" ? "右側" : "左側";
           var on = String(fk.otherName || "");
+          /* 14.91：另一條跟要繼續走的路同名（不分段）：不重複路名，
+             是匝道寫「匝道」，高度層不同的高架寫「高架」，其他不加註 */
+          if (on && myName && lkBaseName(on) === lkBaseName(myName)) {
+            if (fk.otherRamp) return "（" + os + "為匝道）";
+            if (fk.otherLevel >= 2 && fk.otherLevel !== myLevel)
+              return "（" + os + "為高架）";
+            return "";
+          }
           if (fk.otherRamp) {
             return "（" + os + "為" + (/(匝道|交流道)$/.test(on) ? on
               : (on ? on + "匝道" : "匝道")) + "）";
