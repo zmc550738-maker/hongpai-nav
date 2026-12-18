@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.84";
+      window.__APP_VERSION = "2026-12-14.85";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2392,6 +2392,14 @@
                 <button type="button" class="turn-detail-btn" data-turn-detail="detail" aria-pressed="false">詳細</button>
               </div>
             </div>
+            <div class="orient-row" id="overVoiceRow">
+              <span class="orient-label">超速語音提醒</span>
+              <div class="segmented theme-toggle" role="group" aria-label="超速語音提醒">
+                <button type="button" class="over-voice-btn" data-over-voice="on" aria-pressed="true">開</button>
+                <button type="button" class="over-voice-btn" data-over-voice="off" aria-pressed="false">關</button>
+              </div>
+              <span class="setting-note">重機模式、有速限資料時，超過速限 10 公里持續 5 秒提醒一次。</span>
+            </div>
             <div class="orient-row" id="voiceStyleRow">
               <span class="orient-label">語音風格</span>
               <div class="segmented theme-toggle" role="group" aria-label="語音風格">
@@ -2567,7 +2575,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.84"></script>
+    <script src="lkroute.js?v=2026-12-14.85"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -6598,7 +6606,18 @@
             try {
               names = LK.junctionNames(LK_GRAPH, st.lat, st.lng, curName) || [];
             } catch (e) { names = []; }
-            names = names.filter(function (n) { return !!n; }).slice(0, 2);
+            /* 14.85：路口名跟要轉進去的路名相同（不分段）就不加；
+               同名不同段只留一個 */
+            var intoBase = String(st.name || "")
+              .replace(/[一二三四五六七八九十0-9]+段$/, "");
+            var seenBase = {};
+            names = names.filter(function (n) {
+              if (!n) return false;
+              var b0 = String(n).replace(/[一二三四五六七八九十0-9]+段$/, "");
+              if ((intoBase && b0 === intoBase) || seenBase[b0]) return false;
+              seenBase[b0] = 1;
+              return true;
+            }).slice(0, 2);
             if (!names.length) return;
             st.junctionNames = names;
             var cleanNames = names.map(function (n) {
@@ -8862,6 +8881,9 @@
           }
           if (cam) D = camAlertDistances(speedKmh, cam);
           if (cam && dist > D.far + 80) cam = null;
+          /* 14.85：測速照相／區間測速範圍內，超速改由測速提醒負責，
+             一般速限的超速語音不再另外播 */
+          if (cam || nav.zone) nav.camNearAt = Date.now();
           if (!cam) {
             if (nav.zone) renderZoneBanner(speedKmh);
             else hideCamBanner();
@@ -8997,6 +9019,9 @@
           var into = road ? "進入" + road : "";
           var toward = road ? "往" + road : "";
           var sign = signSuffix(step);
+          /* 14.85：導航王路網卡的匝道說法（上匝道／匯入／下交流道往） */
+          if (step.lkText && type !== "depart" && type !== "arrive")
+            return step.lkText;
           switch (type) {
             case "depart": return road ? "出發，沿" + road + "前進" : "出發";
             case "arrive": return "抵達目的地";
@@ -11348,6 +11373,230 @@
           if (a < 165) return "sharp " + side;
           return "uturn";
         }
+        /* 14.85：導航王路網卡的播報步驟整理（只改顯示／語音用的
+           步驟，路線幾何、禁行掃描用的路名都不變）：
+           (1) 匝道：前後邊用匝道旗標＋高度層／路名判斷方向。
+               一般道路→匝道→主線：匝道「上匝道」，接主線「匯入○○」；
+               主線→匝道→一般道路：匝道「下交流道往○○」；
+               主線→匝道→主線（系統交流道）：「往○○」再「匯入○○」。
+           (2) 同路名中間夾「○○橋／陸橋」且方向沒轉（<20°）合併。
+           (3) <30 公尺、前後路名相同的左右轉（路口偏移折線）合併。 */
+        /* 14.85：導航王路網的資料沒有路口禁止轉向，卡片與開始導航
+           都提醒一次 */
+        var LK_NO_TURN_BAN_TEXT =
+          "導航王路網未含路口禁止轉向（禁左轉、禁迴轉），請依現場標誌";
+        var LK_MAIN_RE = /快速(公路|道路)|高架|聯絡線|外環|環快/;
+        function lkBaseName(n) {
+          return String(n || "").replace(/[一二三四五六七八九十0-9]+段$/, "");
+        }
+        function lkEdgeIsMain(e) {
+          return !!e && !e.ramp && !!e.name &&
+            (e.level >= 2 || LK_MAIN_RE.test(e.name));
+        }
+        /* 一段路算不算主線：路名像快速道路／高架就算；高架層（≥2）
+           而且夠長（≥300 公尺）也算，但一般的「○○橋」不算。
+           回傳 1 主線／0 一般道路／-1 看不出來（短高架引道、橋） */
+        function lkGroupMainState(g) {
+          if (!g || g.ramp) return -1;
+          var e = g.edges[0];
+          var nm = g.name || "";
+          if (nm && LK_MAIN_RE.test(nm)) return 1;
+          if (/橋$/.test(nm) && !/高架/.test(nm)) return -1;
+          if (!nm) return (e.level <= 1 && g.len >= 200) ? 0 : -1;
+          if (e.level >= 2) return g.len >= 300 ? 1 : -1;
+          return 0;
+        }
+        function lkNormDelta(d) { return ((d + 540) % 360) - 180; }
+        function lkDisplayGroups(groups, lenOf) {
+          var gs = groups.map(function (g) {
+            return Object.assign({}, g, { edges: g.edges.slice(),
+                                          len: lenOf(g) });
+          });
+          function absorb(a, b) {
+            a.edges = a.edges.concat(b.edges);
+            a.duration += b.duration;
+            a.endGeoIdx = b.endGeoIdx;
+            a.len += b.len;
+          }
+          function isShortUnnamed(g) {
+            return g && !g.ramp && !g.name && g.len < 200 && !g.first;
+          }
+          /* 沒有匝道旗標、但路名就是匝道／交流道的段也當匝道 */
+          gs.forEach(function (g) {
+            if (!g.ramp && !g.first && /(匝道|交流道)$/.test(g.name || ""))
+              g.ramp = true;
+          });
+          /* 從匝道往前（step -1，看 list）或往後（step +1，看 gs）
+             找第一段看得出主線／一般道路的路，最多看 3 段 */
+          function sideMain(list, from, step, edgeFallback) {
+            for (var t = 0, x = from; t < 3 && x >= 0 && x < list.length;
+                 t++, x += step) {
+              if (list[x].ramp) break;
+              var st = lkGroupMainState(list[x]);
+              if (st !== -1) return st === 1;
+            }
+            return lkEdgeIsMain(edgeFallback) &&
+              !(/橋$/.test(edgeFallback.name) &&
+                !/高架/.test(edgeFallback.name));
+          }
+          /* ---- (1) 匝道 ---- */
+          var out = [], i = 0;
+          while (i < gs.length) {
+            var g = gs[i];
+            if (!g.ramp || g.first) { out.push(g); i++; continue; }
+            var a = i, b = i;
+            while (b + 1 < gs.length && gs[b + 1].ramp) b++;
+            /* 匝道前後的無名短連接段算在匝道裡 */
+            var pre = out.length ? out[out.length - 1] : null;
+            var preAbs = [];
+            while (pre && isShortUnnamed(pre) && out.length > 1) {
+              preAbs.unshift(out.pop());
+              pre = out[out.length - 1];
+            }
+            var j = b + 1, postAbs = [];
+            while (j < gs.length && isShortUnnamed(gs[j]) &&
+                   j + 1 < gs.length) { postAbs.push(gs[j]); j++; }
+            var post = j < gs.length ? gs[j] : null;
+            var before = pre ? pre.edges[pre.edges.length - 1] : null;
+            var after = post ? post.edges[0] : null;
+            var bMain = before ? sideMain(out, out.length - 1, -1, before) : false;
+            var aMain = after ? sideMain(gs, j, 1, after) : false;
+            var dir = "";
+            if (before && after) {
+              if (!bMain && aMain) dir = "up";
+              else if (bMain && !aMain) dir = "down";
+              else if (bMain && aMain) dir = "sys";
+              else if (after.level > before.level) dir = "up";
+              else if (after.level < before.level) dir = "down";
+            }
+            if (!dir) {
+              /* 判斷不出上下：照一般道路播（轉彎／直行），
+                 不說上匝道／下交流道 */
+              preAbs.forEach(function (x) { out.push(x); });
+              for (var q = a; q <= b; q++) out.push(gs[q]);
+              postAbs.forEach(function (x) { out.push(x); });
+              i = j; continue;
+            }
+            var head = preAbs.length ? preAbs[0] : gs[a];
+            var rs = Object.assign({}, head, {
+              edges: head.edges.slice(), name: gs[a].name,
+              ref: gs[a].ref, ramp: true, level: gs[a].level });
+            var parts = preAbs.slice(1).concat(
+              preAbs.length ? [gs[a]] : []);
+            parts.forEach(function (x) { absorb(rs, x); });
+            out.push(rs);
+            /* 匝道中段：方向沒大轉就併；真的分岔（≥30°）保留一步 */
+            var last = rs, forks = [];
+            for (var q2 = a + 1; q2 <= b; q2++) {
+              var dq = Math.abs(gs[q2].delta);
+              /* 小於 30° 或環形匝道的大彎（≥120°）都是同一條匝道 */
+              if (dq < 30 || dq >= 120) absorb(last, gs[q2]);
+              else { out.push(gs[q2]); last = gs[q2]; forks.push(gs[q2]); }
+            }
+            postAbs.forEach(function (x) { absorb(last, x); });
+            var postName = post ? post.name : "";
+            if (post && !postName) {
+              /* 下匝道後先接無名短段：往後找 300 公尺內第一個路名 */
+              for (var la = j + 1, acc2 = post.len;
+                   la < gs.length && acc2 < 300; acc2 += gs[la].len, la++) {
+                if (gs[la].ramp) break;
+                if (gs[la].name) { postName = gs[la].name; break; }
+              }
+            }
+            if (dir === "up") {
+              rs.lkType = "on ramp"; rs.lkText = "{side}上匝道";
+            } else if (dir === "down") {
+              rs.lkType = "off ramp";
+              rs.lkText = "{side}下交流道" + (postName ? "往" + postName : "");
+            } else {
+              rs.lkType = "fork";
+              rs.lkText = "{side}" + (postName ? "往" + postName : "走匝道");
+            }
+            forks.forEach(function (f) {
+              /* 匝道上真的分岔：說靠左／靠右往哪裡，不說轉進匝道名 */
+              f.lkType = "fork";
+              f.lkText = "{side}往" + (postName || "主線");
+            });
+            if (post && (dir === "up" || dir === "sys")) {
+              post.lkType = "merge";
+              post.lkText = "匯入" + (postName || "主線");
+            }
+            i = j;
+          }
+          /* ---- (2) 同路名中間夾橋（折線合併後再做一次） ---- */
+          function mergeBridges(out) {
+          var o2 = [];
+          function isPlainBridge(g) {
+            return !!g && !g.first && !g.ramp && !g.lkType &&
+              /橋$/.test(g.name || "") && !/高架|快速/.test(g.name) &&
+              Math.abs(g.delta) < 20;
+          }
+          for (var k = 0; k < out.length; k++) {
+            var g2 = out[k], p2 = o2[o2.length - 1];
+            /* 連續幾座橋（例：新生橋、大度橋）一起看 */
+            var kb = k;
+            while (isPlainBridge(out[kb + 1])) kb++;
+            var n2 = out[kb + 1];
+            if (p2 && n2 && isPlainBridge(g2) &&
+                !p2.ramp && !n2.ramp && !n2.lkType &&
+                p2.name && lkBaseName(p2.name) === lkBaseName(n2.name) &&
+                Math.abs(n2.delta) < 20) {
+              for (var kk = k; kk <= kb; kk++) absorb(p2, out[kk]);
+              k = kb;
+              if (n2.name === p2.name) { absorb(p2, n2); k++; }
+              continue;
+            }
+            o2.push(g2);
+          }
+          return o2;
+          }
+          var o2 = mergeBridges(out);
+          /* ---- (3) 30 公尺內的路口偏移折線 ----
+             短段（<30 公尺）前後接同一條路（不分段），或短段本身
+             跟下一段同名（例：左轉中正路 10 公尺再右轉中正路） */
+          var o3 = [];
+          for (var m = 0; m < o2.length; m++) {
+            var g3 = o2[m], p3 = o3[o3.length - 1], n3 = o2[m + 1];
+            var okShape = p3 && n3 && !g3.first && !g3.ramp &&
+              !g3.lkType && !n3.ramp && !n3.lkType && g3.len < 30 &&
+              (Math.abs(g3.delta) >= 30 || Math.abs(n3.delta) >= 30);
+            var sameGN = okShape && !!g3.name && !!n3.name &&
+              lkBaseName(g3.name) === lkBaseName(n3.name);
+            var samePN = okShape && !!p3.name && !!n3.name &&
+              lkBaseName(p3.name) === lkBaseName(n3.name);
+            if (sameGN || samePN) {
+              var sum = lkNormDelta(g3.delta + n3.delta);
+              if (Math.abs(sum) < 30 && samePN && !p3.lkType && !p3.ramp) {
+                /* 同一條路上的折線：整段併回前一步，不播 */
+                absorb(p3, g3); absorb(p3, n3); m++;
+                continue;
+              }
+              if (sameGN && Math.abs(sum) < 165) {
+                /* 轉進這條路時的路口偏移：兩步合成一步，
+                   方向取兩次轉向的合計 */
+                var mg = Object.assign({}, g3, { edges: g3.edges.slice(),
+                  name: n3.name, ref: n3.ref, delta: sum });
+                absorb(mg, n3);
+                o3.push(mg); m++;
+                continue;
+              }
+            }
+            /* 不到 15 公尺就又轉：同一個路口的偏移，合成一步 */
+            if (p3 && n3 && !g3.first && !g3.ramp && !g3.lkType &&
+                !n3.ramp && !n3.lkType && g3.len < 15) {
+              var sum2 = lkNormDelta(g3.delta + n3.delta);
+              if (Math.abs(sum2) < 165) {
+                var mg2 = Object.assign({}, g3, { edges: g3.edges.slice(),
+                  name: n3.name, ref: n3.ref, delta: sum2 });
+                absorb(mg2, n3);
+                o3.push(mg2); m++;
+                continue;
+              }
+            }
+            o3.push(g3);
+          }
+          return mergeBridges(o3);
+        }
         /* LK plan → 與 parseOsrmRoute 相同格式的 route 物件 */
         function lkRouteFromPlan(plan, origin, dest, avoidMountain) {
           var geo = plan.geometry;
@@ -11404,19 +11653,42 @@
           });
           var steps = [], acc = 0;
           var alleyKm = 0, uturns = 0, rampCount = 0, noRefKm = 0;
+          function lkGrpRange(g, gi, n) {
+            var s = gi === 0 ? 0 : idxMap[g.startGeoIdx];
+            var t = gi === n - 1 ? latlngs.length - 1 : idxMap[g.endGeoIdx];
+            return { startIdx: s, endIdx: t,
+                     dist: Math.max(0, cum[t] - cum[s]) };
+          }
+          /* 路線品質統計（選卡用）照 .84 的分組與步驟種類計算，
+             下面為了播報合併步驟，不影響選路 */
           groups.forEach(function (g, gi) {
+            var dist = lkGrpRange(g, gi, groups.length).dist;
+            var mod0 = "";
+            if (g.first) mod0 = "";
+            else if ((g.ramp && !g.prevRamp) || (!g.ramp && g.prevRamp)) {
+              mod0 = Math.abs(g.delta) >= 15
+                ? lkTurnModifier(g.delta) : "straight";
+              rampCount++;
+            } else if (Math.abs(g.delta) >= 15) {
+              mod0 = lkTurnModifier(g.delta);
+            }
+            if (/巷|弄/.test(g.name)) alleyKm += dist / 1000;
+            if (mod0 === "uturn") uturns++;
+            if (!g.ref) noRefKm += dist / 1000;
+          });
+          var disp = lkDisplayGroups(groups, function (g) {
+            var gi = groups.indexOf(g);
+            return lkGrpRange(g, gi, groups.length).dist;
+          });
+          disp.forEach(function (g, gi) {
             var startIdx = gi === 0 ? 0 : idxMap[g.startGeoIdx];
-            var endIdx = gi === groups.length - 1
+            var endIdx = gi === disp.length - 1
               ? latlngs.length - 1 : idxMap[g.endGeoIdx];
             var dist = Math.max(0, cum[endIdx] - cum[startIdx]);
             var type, modifier;
             if (g.first) { type = "depart"; modifier = ""; }
-            else if (g.ramp && !g.prevRamp) {
-              type = "on ramp";
-              modifier = Math.abs(g.delta) >= 15
-                ? lkTurnModifier(g.delta) : "straight";
-            } else if (!g.ramp && g.prevRamp) {
-              type = "off ramp";
+            else if (g.lkType) {
+              type = g.lkType;
               modifier = Math.abs(g.delta) >= 15
                 ? lkTurnModifier(g.delta) : "straight";
             } else if (Math.abs(g.delta) < 15) {
@@ -11428,7 +11700,7 @@
             var dur = g.duration;
             if (gi === 0 && plan.snapFromM)
               dur += plan.snapFromM / (30 / 3.6);
-            if (gi === groups.length - 1 && plan.snapToM)
+            if (gi === disp.length - 1 && plan.snapToM)
               dur += plan.snapToM / (30 / 3.6);
             var pt = latlngs[startIdx];
             var st = {
@@ -11441,14 +11713,15 @@
               classes: [], lat: pt.lat, lng: pt.lng,
               lkLevel: g.level, lkRamp: g.ramp
             };
+            if (g.lkText) {
+              var sd = sideOfModifier(modifier);
+              st.lkText = g.lkText.replace("{side}",
+                sd === "right" ? "靠右" : sd === "left" ? "靠左" : "");
+            }
             st.instruction = instructionFor(st);
             st.arrow = arrowFor(st);
             steps.push(st);
             acc += dist;
-            if (/巷|弄/.test(st.name)) alleyKm += dist / 1000;
-            if (modifier === "uturn") uturns++;
-            if (type === "on ramp" || type === "off ramp") rampCount++;
-            if (!st.ref) noRefKm += dist / 1000;
           });
           var lastPt = latlngs[latlngs.length - 1];
           steps.push({ type: "arrive", modifier: "", name: "", ref: "",
@@ -12617,6 +12890,7 @@
                 (subNote && !(isCarMode() && mode === "express" &&
                               /^(國道約|此路線未走國道)/.test(subNote))
                   ? "\n" + subNote : "") +
+                (c[mode].source === "lk" ? "\n" + LK_NO_TURN_BAN_TEXT : "") +
                 (isCarMode()
                   ? (c[mode].source === "google"
                       ? "\n含即時路況"
@@ -12664,7 +12938,8 @@
                 fmtDuration(c.lk.duration) + "\n導航王路網" +
                 (c.best ? (sameRoute(c.lk, c.best)
                   ? "・與最佳相同"
-                  : "・" + altTimeDiffNote(c.lk, c.best, "最佳")) : "");
+                  : "・" + altTimeDiffNote(c.lk, c.best, "最佳")) : "") +
+                "\n" + LK_NO_TURN_BAN_TEXT;
               routeModeShortestBtn.disabled = false;
             } else {
               routeModeShortestInfo.textContent =
@@ -15289,6 +15564,10 @@
         var VOICE_STYLE_KEY = "hongpai-voice-style-v1";
         nav.voiceStyle = (readPref(VOICE_STYLE_KEY, "standard") === "d2" || readPref(VOICE_STYLE_KEY, "standard") === "d1") ? "d2" : "standard";
         nav.turnDetail = readPref(TURN_ANNOUNCE_KEY, "concise") === "detail";
+        var OVER_VOICE_KEY = "hongpai-overspeed-voice-v1";
+        nav.overVoice = readPref(OVER_VOICE_KEY, "on") !== "off";
+        nav.ovSince = 0; nav.ovEpisodeSpoke = false;
+        nav.ovLastAt = 0; nav.ovLastLimit = 0; nav.camNearAt = 0;
         nav.voiceMode = (function (m) { return m === "tone" || m === "off" || m === "clip" ? m : "speech"; })(readPref(VOICE_MODE_KEY, "speech"));
         nav.voice = nav.voiceMode !== "off";
         function renderVoiceStyleBtns() {
@@ -16173,7 +16452,7 @@
             if (nav.spLimit > 0 && now - nav.spLimitAt <= 6000) lim = nav.spLimit;
           }
           if (!lim) {
-            nav.spLimit = 0; nav.overLimitSince = 0;
+            nav.spLimit = 0; nav.overLimitSince = 0; nav.ovSince = 0;
             if (!sign.hidden) sign.hidden = true;
             cell.classList.remove("has-limit");
             if (statSpeedEl) statSpeedEl.classList.remove("over-limit");
@@ -16191,6 +16470,39 @@
           else nav.overLimitSince = 0;
           if (statSpeedEl) statSpeedEl.classList.toggle("over-limit",
             !!(nav.overLimitSince && now - nav.overLimitSince >= 3000));
+          lkOverspeedVoice(speedKmh, lim, now);
+        }
+        /* 14.85：一般速限超速語音提醒（只限重機模式、有 LKG5 速限）。
+           超過速限 10 公里以上連續 5 秒，說一次「超速，速限 N」；
+           同一個速限 60 秒內不重複，速限改變就重新計算；速度降回
+           速限以內才算這次超速結束。速限未知、分不出高架／平面
+           （上下層重疊）、或在測速照相／區間測速範圍內都不播。 */
+        var LK_OVER_CLIP_LIMITS = [40, 50, 60, 70, 80, 90, 100, 110];
+        function lkOverspeedReset() {
+          nav.ovSince = 0; nav.ovEpisodeSpoke = false;
+        }
+        function lkOverspeedVoice(speedKmh, lim, now) {
+          var road = nav.lkRoad;
+          if (!nav.overVoice || !nav.navigating || isCarMode() ||
+              speedKmh == null || !lim || !road || road.level === -1 ||
+              !(road.limit > 0) || road.limit !== lim) {
+            nav.ovSince = 0;
+            return;
+          }
+          if (speedKmh <= lim) { lkOverspeedReset(); return; }
+          if (speedKmh - lim < 10) { nav.ovSince = 0; return; }
+          if (!nav.ovSince) nav.ovSince = now;
+          if (now - nav.ovSince < 5000) return;
+          var sameLimit = lim === nav.ovLastLimit;
+          if (sameLimit && nav.ovEpisodeSpoke) return;
+          if (sameLimit && now - (nav.ovLastAt || 0) < 60000) return;
+          if (now - (nav.camNearAt || 0) < 8000) return;
+          if (nav.voiceMode === "clip" &&
+              LK_OVER_CLIP_LIMITS.indexOf(lim) === -1) return;
+          nav.ovEpisodeSpoke = true;
+          nav.ovLastAt = now;
+          nav.ovLastLimit = lim;
+          speak("超速，速限" + lim, true, VP.OVER, "lkover");
         }
 
         function pointAtS(sVal) {
@@ -17377,9 +17689,11 @@
                   (routeHasZhonghengEast(nav.route)
                     ? "。" + zhonghengControlNote(nav.route) : "") +
                   (nav.routeMode === "mountain"
-                    ? "。" + MOUNTAIN_SNOW_TEXT : "") : ""),
+                    ? "。" + MOUNTAIN_SNOW_TEXT : "") : "") +
+              (nav.route.source === "lk" ? "。⚠ " + LK_NO_TURN_BAN_TEXT : ""),
               routeMountainControl(nav.route).length ? 12000
-                : nav.route.narrowWarn ? 6000 : 3500);
+                : (nav.route.narrowWarn || nav.route.source === "lk")
+                  ? 6000 : 3500);
           }
           saveNavState();
           /* 道路等級複查還沒查完/只完成一部分：背景補查未完成段，
@@ -17576,6 +17890,24 @@
           saveNavState();
         });
         syncTurnBtn();
+        function syncOverVoiceBtn() {
+          document.querySelectorAll(".over-voice-btn").forEach(function (btn) {
+            btn.setAttribute("aria-pressed",
+              (btn.getAttribute("data-over-voice") === "on") === nav.overVoice
+                ? "true" : "false");
+          });
+        }
+        syncOverVoiceBtn();
+        document.querySelectorAll(".over-voice-btn").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var on = btn.getAttribute("data-over-voice") === "on";
+            if (on === nav.overVoice) return;
+            nav.overVoice = on;
+            writePref(OVER_VOICE_KEY, on ? "on" : "off");
+            lkOverspeedReset();
+            syncOverVoiceBtn();
+          });
+        });
         document.querySelectorAll(".turn-detail-btn").forEach(function (btn) {
           btn.addEventListener("click", function () {
             var detail = btn.getAttribute("data-turn-detail") === "detail";
