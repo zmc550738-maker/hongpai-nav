@@ -1,4 +1,7 @@
-/* 導航王重機路網（LKG4／LKG5）路線引擎參考實作
+/* 導航王路網（LKG4／LKG5／LKG6）路線引擎參考實作
+   - LKG6＝LKG5＋每邊通行權 ACC（bit0 汽車、bit1 大型重機），同一份路網供重機與汽車模式；
+     plan／nearest／roadAt／junctionNames／forkAt 都多一個 mode 參數（"car"，其他為重機），
+     不給時預設重機；LKG4／LKG5 沒有 ACC，汽車模式 plan 回傳 null
    - 路網資料只來自使用者手機上的個人資料包（IndexedDB），不得放進 repo；本檔只有程式
    - LK.loadGraph(arrayBuffer)：解析已解壓的 LKG4／LKG5，自建 CSR 與 1 公里格網
        LKG5＝LKG4 內容原樣（開頭改 "LKG5"），名稱區塊之後多一段
@@ -53,7 +56,7 @@
   function loadGraph(buf) {
     var dv = new DataView(buf), p = 0;
     var magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
-    if (magic !== "LKG4" && magic !== "LKG5") throw new Error("路網格式不對（需要 LKG4 或 LKG5）");
+    if (magic !== "LKG4" && magic !== "LKG5" && magic !== "LKG6") throw new Error("路網格式不對（需要 LKG4／LKG5／LKG6）");
     var N = dv.getUint32(4, true), K = dv.getUint32(8, true), S = dv.getUint32(12, true), NB = dv.getUint32(16, true);
     p = 20;
     function take(Ctor, n, bytes) { var a = new Ctor(buf.slice(p, p + n * bytes)); p += n * bytes; return a; }
@@ -63,10 +66,16 @@
     var names = new TextDecoder("utf-8").decode(new Uint8Array(buf, p, NB)).split("\n");
     p += NB;
     /* LKG5：名稱區塊後接每條邊的速限（km/h，0＝未知） */
-    var SPL = null;
-    if (magic === "LKG5") {
-      if (buf.byteLength < p + K) throw new Error("路網速限資料不完整（LKG5）");
+    var SPL = null, ACC = null;
+    if (magic === "LKG5" || magic === "LKG6") {
+      if (buf.byteLength < p + K) throw new Error("路網速限資料不完整（" + magic + "）");
       SPL = new Uint8Array(buf.slice(p, p + K)); p += K;
+    }
+    /* LKG6：速限之後接每條邊的通行權 ACC（bit0 汽車、bit1 大型重機）；
+       LKG4／LKG5 只有重機路網，ACC＝null 視為全部重機可走 */
+    if (magic === "LKG6") {
+      if (buf.byteLength < p + K) throw new Error("路網通行權資料不完整（LKG6）");
+      ACC = new Uint8Array(buf.slice(p, p + K)); p += K;
     }
     var i, e;
     var XY = new Int32Array(2 * N), ax = 0, ay = 0;
@@ -157,7 +166,7 @@
       return { items: idx.items, from: idx.start[c], to: idx.start[c + 1] };
     }
     return { N: N, K: K, M: M, XY: XY, EU: EU, EV: EV, W: W, F: F, NM: NM, SOFF: SOFF, SP: SP,
-             names: names, OFF: OFF, TGT: TGT, ARC: ARC, BS: BS, BE: BE, SPL: SPL,
+             names: names, OFF: OFF, TGT: TGT, ARC: ARC, BS: BS, BE: BE, ACC: ACC, SPL: SPL,
              nodeCell: function (cx, cy) { return cellList(nodeIdx, cx, cy); },
              edgeCell: function (cx, cy) { return cellList(edgeIdx, cx, cy); } };
   }
@@ -170,7 +179,18 @@
     pts.push([G.XY[2 * G.EV[e]], G.XY[2 * G.EV[e] + 1]]);
     return pts;
   }
-  function nearest(G, lat, lng) {
+  /* 通行權：mode "car" 只走汽車可通行邊，其他（預設）只走大型重機可通行邊。
+     LKG4／LKG5 沒有 ACC：全部視為重機路網，汽車模式不可用 */
+  function modeMask(mode) { return mode === "car" ? 1 : 2; }
+  function edgeOk(G, e, mask) { return !G.ACC || !!(G.ACC[e] & mask); }
+  function nodeOk(G, n, mask) {
+    if (!G.ACC) return true;
+    for (var a = G.OFF[n]; a < G.OFF[n + 1]; a++) if (G.ACC[G.ARC[a] & 0x7fffffff] & mask) return true;
+    /* 只有進來的弧（單行終點）也算：查有沒有可通行的邊以此為終點較耗時，這裡從寬 */
+    return G.OFF[n + 1] === G.OFF[n];
+  }
+  function nearest(G, lat, lng, mode) {
+    var mask = modeMask(mode);
     var xy = tm2Fwd(lat, lng), cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000), best = -1, bd = Infinity;
     /* .73：逐圈擴大，直到已找到的距離小於下一圈的最小可能
        距離才停，保證是真最近（舊版找到任一就停）。 */
@@ -180,7 +200,7 @@
         var lst = G.nodeCell(cx + dx, cy + dy); if (!lst) continue;
         for (var j = lst.from; j < lst.to; j++) {
           var n = lst.items[j], ex = G.XY[2 * n] - xy[0], ey = G.XY[2 * n + 1] - xy[1], d = ex * ex + ey * ey;
-          if (d < bd) { bd = d; best = n; }
+          if (d < bd && nodeOk(G, n, mask)) { bd = d; best = n; }
         }
       }
       if (best >= 0 && Math.sqrt(bd) < r * 1000) break;
@@ -190,7 +210,7 @@
   /* 目前所在路段：最近的邊（30 公尺內），有行進方向時只取方向差 45 度內（雙向路兩個方向都算）。
      高架與平面重疊時（另一高度層的邊距離只多 10 公尺內）level 回傳 -1（無法確定），
      App 遇到 -1 不做高架／平面過濾，寧可多響不要漏響 */
-  function roadAt(G, lat, lng, heading) {
+  function roadAtF(G, lat, lng, heading, mask) {
     var xy = tm2Fwd(lat, lng), cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000);
     var bestPer = {}, best = null, seenEdge = {};
     for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
@@ -199,6 +219,7 @@
         var e = lst.items[j];
         if (seenEdge[e]) continue;
         seenEdge[e] = 1;
+        if (mask && !edgeOk(G, e, mask)) continue;
         var pts = edgeShape(G, e), lv = (G.F[e] >> 5) & 3;
         for (var s = 0; s + 1 < pts.length; s++) {
           var ax = pts[s][0], ay = pts[s][1], bx = pts[s + 1][0], by = pts[s + 1][1];
@@ -240,12 +261,18 @@
     if (ad >= 20) return 20;
     return 0;
   }
-  function astar(G, s, t, avoidMountain) {
+  /* mode 可通行的邊優先；30 公尺內都沒有（例如重機誤上國道）才看全部邊，
+     讓 App 仍知道所在路名 */
+  function roadAt(G, lat, lng, heading, mode) {
+    return roadAtF(G, lat, lng, heading, modeMask(mode)) || roadAtF(G, lat, lng, heading, 0);
+  }
+  function astar(G, s, t, avoidMountain, mask) {
+    mask = mask || 2;
     var M = G.M, g = new Float64Array(M), prevArc = new Int32Array(M);
     g.fill(Infinity); prevArc.fill(-1);
     var tx = G.XY[2 * t], ty = G.XY[2 * t + 1];
     function H(i) { var a = G.XY[2 * i] - tx, b = G.XY[2 * i + 1] - ty; return Math.sqrt(a * a + b * b) / (110 / 3.6) * 10; }
-    function W(a) { var e = G.ARC[a] & 0x7fffffff, f = G.F[e]; if (f & 8) return -1; var w = G.W[e]; if (avoidMountain && (f & 1)) w *= 8; return w; }
+    function W(a) { var e = G.ARC[a] & 0x7fffffff, f = G.F[e]; if (f & 8) return -1; if (!edgeOk(G, e, mask)) return -1; var w = G.W[e]; if (avoidMountain && (f & 1)) w *= 8; return w; }
     var hk = new Float64Array(1 << 16), hv = new Int32Array(1 << 16), hn = 0;
     function push(k, v) {
       if (hn >= hk.length) { var a = new Float64Array(hk.length * 2); a.set(hk); hk = a; var c = new Int32Array(hv.length * 2); c.set(hv); hv = c; }
@@ -363,9 +390,10 @@
   }
   function plan(G, from, to, opts) {
     opts = opts || {};
-    var a = nearest(G, from.lat, from.lng), b = nearest(G, to.lat, to.lng);
+    if (opts.mode === "car" && !G.ACC) return null;   /* 舊路網（LKG4／LKG5）沒有汽車通行權 */
+    var a = nearest(G, from.lat, from.lng, opts.mode), b = nearest(G, to.lat, to.lng, opts.mode);
     if (!a || !b) return null;
-    var p = astar(G, a.node, b.node, opts.avoidMountain !== false);
+    var p = astar(G, a.node, b.node, opts.avoidMountain !== false, modeMask(opts.mode));
     if (!p) return null;
     var sp = opts.spacing || 6000, v = vias(G, p, sp);
     if (v.vias.length > 90) v = vias(G, p, Math.ceil(v.km * 1000 / 90));
@@ -383,12 +411,14 @@
   }
   /* 路口名稱：轉彎點 25 公尺內最近的路網節點，列出交會的其他路名（排除目前路名、空白、巷弄）
      回傳例：["中山路", "民族路"] → App 組成「中山路口」或「中山路／民族路口」 */
-  function junctionNames(G, lat, lng, currentName) {
-    var n = nearest(G, lat, lng);
+  function junctionNames(G, lat, lng, currentName, mode) {
+    var mask = modeMask(mode);
+    var n = nearest(G, lat, lng, mode);
     if (!n || n.distM > 25) return [];
     var seen = {}, out = [];
     for (var a = G.OFF[n.node]; a < G.OFF[n.node + 1]; a++) {
       var e = G.ARC[a] & 0x7fffffff, nm = G.names[G.NM[e]] || "";
+      if (!edgeOk(G, e, mask)) continue;
       if (!nm || nm === currentName || seen[nm]) continue;
       if (/[巷弄]$/.test(nm) || (G.F[e] & 4)) continue;
       seen[nm] = 1; out.push(nm);
@@ -401,8 +431,9 @@
      { side: "left"|"right"（要走的這條在另一條的哪一邊）,
        otherName, otherRamp, otherLevel }；不是分岔回傳 null。
      這種地方即使同路名、小偏轉也要播「靠左／靠右」 */
-  function forkAt(G, lat, lng, inBearing, outBearing) {
-    var n = nearest(G, lat, lng);
+  function forkAt(G, lat, lng, inBearing, outBearing, mode) {
+    var mask = modeMask(mode);
+    var n = nearest(G, lat, lng, mode);
     if (!n || n.distM > 25) return null;
     function diff(a, b) { return ((a - b) % 360 + 540) % 360 - 180; }
     var mine = null, others = [];
@@ -413,8 +444,10 @@
       if (inBearing != null && Math.abs(diff(b, inBearing)) >= 150) continue;  /* 回頭方向 */
       var d = diff(b, outBearing);
       if (Math.abs(d) > 35) continue;
-      var item = { d: d, e: e };
-      if (!mine || Math.abs(d) < Math.abs(mine.d)) { if (mine) others.push(mine); mine = item; }
+      var item = { d: d, e: e, ok: edgeOk(G, e, mask) };
+      /* 要走的那條只從可通行的邊挑；不可通行的（例如重機模式下的國道
+         匝道）只當「另一條」，App 應該提醒別走錯 */
+      if (item.ok && (!mine || Math.abs(d) < Math.abs(mine.d))) { if (mine) others.push(mine); mine = item; }
       else others.push(item);
     }
     if (!mine || !others.length) return null;
@@ -422,7 +455,8 @@
     for (var k = 1; k < others.length; k++) if (Math.abs(others[k].d - mine.d) < Math.abs(o.d - mine.d)) o = others[k];
     return { side: (o.d - mine.d) > 0 ? "left" : "right",
              otherName: G.names[G.NM[o.e]] || "", otherRamp: !!(G.F[o.e] & 4),
-             otherLevel: (G.F[o.e] >> 5) & 3 };
+             otherLevel: (G.F[o.e] >> 5) & 3,
+             otherForbidden: !o.ok };
   }
   root.LK = { loadGraph: loadGraph, plan: plan, nearest: nearest, roadAt: roadAt, junctionNames: junctionNames, forkAt: forkAt,
               edgeShape: edgeShape, tm2Fwd: tm2Fwd, tm2Inv: tm2Inv };
