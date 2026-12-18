@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.91";
+      window.__APP_VERSION = "2026-12-14.92";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2575,7 +2575,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.91"></script>
+    <script src="lkroute.js?v=2026-12-14.92"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -20324,7 +20324,9 @@
             var camOver = cams.filter(function (c) { return c[3] > 0 && c[4] > c[3]; }).length;
             html +=
               rideCell(dv.stopN + " 次", "停車（1 分鐘以上）") +
-              rideCell(dv.stopN ? fmtDuration(dv.stopSec) : "—", "停車總時間") +
+              /* 14.92：停車總時間＝總時間－移動時間（紅燈、等車都算進去），
+                 舊紀錄重開也照這個算；停車次數與地圖停車點仍是 1 分鐘以上 */
+              rideCell(fmtDuration(Math.max(0, totalSec - (rd.moving || 0))), "停車總時間") +
               rideCell(fmtDuration(dv.longest), "最長連續騎乘") +
               rideCell(rd.moving > 60 ? Math.round((rd.nightS || 0) / rd.moving * 100) + "%" : "—", "夜騎比例") +
               rideCell(dv.hasAlt ? "↑" + Math.round(dv.gain) + " ↓" + Math.round(dv.loss) : "—", "爬升／下降 m") +
