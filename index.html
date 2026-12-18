@@ -1919,6 +1919,9 @@
       .ride-legend .rl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #fff;
         box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
       .ride-charts { margin-top: 6px; }
+      /* 14.92：圖表預設收起，按標題展開 */
+      .ride-cd { margin-top: 6px; border: 1px solid rgba(100, 116, 139, 0.3); border-radius: 8px; padding: 2px 8px; }
+      .ride-cd > summary { cursor: pointer; font-size: 14px; font-weight: 700; padding: 6px 0; color: var(--ink); }
       .ride-chart { display: block; width: 100%; height: auto; margin-top: 4px; color: var(--ink); }
       .ride-chart .rc-t { font-size: 13px; font-weight: 700; fill: currentColor; }
       .ride-chart .rc-l { font-size: 11px; fill: currentColor; opacity: 0.7; text-anchor: end; }
@@ -20391,7 +20394,7 @@
         /* 簡單折線圖（SVG，不用外部函式庫）：x＝里程（公里） */
         function rideChartSvg(title, xs, ys, opt) {
           opt = opt || {};
-          var W = 600, H = 128, L = 46, R = 10, T = 22, B = opt.xAxis ? 22 : 8;
+          var W = 600, H = 128, L = 46, R = 10, T = opt.noTitle ? 10 : 22, B = opt.xAxis ? 22 : 8;
           var xmax = xs.length ? xs[xs.length - 1] : 0;
           if (!(xmax > 0)) return "";
           var lo = Infinity, hi = -Infinity, n = 0, i;
@@ -20400,6 +20403,11 @@
           if (opt.extra) for (i = 0; i < opt.extra.length; i++) if (opt.extra[i] != null && opt.extra[i] > hi) hi = opt.extra[i];
           if (opt.min != null) lo = Math.min(lo, opt.min);
           if (opt.sym) { var m = Math.max(10, Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
+          /* 14.92：海拔圖刻度至少 50 公尺，以資料中點撐開，平路就是平線 */
+          if (opt.minSpan && hi - lo < opt.minSpan) {
+            var mid = (hi + lo) / 2;
+            lo = mid - opt.minSpan / 2; hi = mid + opt.minSpan / 2;
+          }
           if (hi - lo < 10) hi = lo + 10;
           function X(x) { return (L + (W - L - R) * x / xmax).toFixed(1); }
           function Y(y) { return (T + (H - T - B) * (1 - (y - lo) / (hi - lo))).toFixed(1); }
@@ -20413,7 +20421,7 @@
             return d;
           }
           var s = '<svg class="ride-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + escapeHtml(title) + '">' +
-            '<text x="' + L + '" y="14" class="rc-t">' + escapeHtml(title) + "</text>" +
+            (opt.noTitle ? "" : '<text x="' + L + '" y="14" class="rc-t">' + escapeHtml(title) + "</text>") +
             '<line x1="' + L + '" y1="' + Y(hi) + '" x2="' + (W - R) + '" y2="' + Y(hi) + '" class="rc-g"/>' +
             '<line x1="' + L + '" y1="' + Y(lo) + '" x2="' + (W - R) + '" y2="' + Y(lo) + '" class="rc-g"/>' +
             '<text x="' + (L - 6) + '" y="' + (+Y(hi) + 4) + '" class="rc-l">' + Math.round(hi) + "</text>" +
@@ -20441,15 +20449,19 @@
           var parts = [];
           parts.push({ t: "速度 km/h" + (hasLim ? "（紅虛線＝速限）" : ""), y: spd,
                        o: { color: "#1d4ed8", min: 0, extra: hasLim ? lim : null } });
-          if (dv.hasAlt) parts.push({ t: "海拔 m", y: dv.alt, o: { color: "#15803d" } });
+          if (dv.hasAlt) parts.push({ t: "海拔 m", y: dv.alt, o: { color: "#15803d", minSpan: 50 } });
           if (dv.hasLean) {
             parts.push({ t: "傾角 °（估算，左負右正）",
                          y: pts.map(function (p) { return p.length > 8 && p[8] > 0 ? p[6] : null; }),
                          o: { color: "#9333ea", sym: true } });
           }
-          return parts.map(function (pt, i) {
-            pt.o.xAxis = i === parts.length - 1;
-            return rideChartSvg(pt.t, xs, pt.y, pt.o);
+          /* 14.92：每張圖各自收起（<details>），按標題才展開；
+             各自展開時都要看得到里程，所以每張都畫 x 軸 */
+          return parts.map(function (pt) {
+            pt.o.xAxis = true;
+            pt.o.noTitle = true;
+            var svg = rideChartSvg(pt.t, xs, pt.y, pt.o);
+            return svg ? '<details class="ride-cd"><summary>' + escapeHtml(pt.t) + "</summary>" + svg + "</details>" : "";
           }).join("");
         }
         function drawRideMap(rd) {
