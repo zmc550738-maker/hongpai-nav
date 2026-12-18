@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.78";
+      window.__APP_VERSION = "2026-12-14.79";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1169,9 +1169,9 @@
       /* ---------- 全螢幕騎乘介面（開始導航後） ---------- */
       #rideMenuBtn {
         appearance: none; font: inherit; cursor: pointer;
-        font-weight: 900; font-size: 30px; line-height: 1;
-        width: 58px; height: 58px; min-height: 58px;
-        padding: 0; border-radius: 18px;
+        font-weight: 900; font-size: 25px; line-height: 1;
+        width: 48px; height: 48px; min-height: 48px;
+        padding: 0; border-radius: 14px;
         display: inline-flex; align-items: center; justify-content: center;
         border: 2px solid rgba(255, 255, 255, 0.85);
         background: #101820; color: #fff;
@@ -1240,25 +1240,25 @@
       body.ride-mode #rideZoom button { box-shadow: none !important; }
       body.ride-mode #statSpeedSub:empty { display: none; }
       #statSpeedSub.warn { color: #ffb020; font-weight: 700; }
-      /* 14.78：騎乘縮放鈕移到右下，與 ☰ 並列同一橫列（＋／自動／－／☰），
-         設定會記住並疊加在依速度的自動縮放上 */
+      /* 14.79：＋／自動／－／☰ 改右邊直列一柱（＋在上、☰ 在最下靠拇指），
+         整組再縮小一點；設定會記住並疊加在依速度的自動縮放上 */
       #rideZoom { display: none; }
       body.ride-mode #rideZoom {
-        display: flex; flex-direction: row; gap: 8px;
+        display: flex; flex-direction: column; gap: 6px;
         position: fixed; z-index: 1140; /* 測速／警示橫幅（1150 以上）要蓋在縮放鈕上面 */
-        right: calc(max(var(--sa-right), 12px) + 66px); /* ☰ 58px＋間距 8px */
-        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 12px);
+        right: max(var(--sa-right), 12px); /* 與 ☰ 同一右緣、疊在 ☰ 正上方 */
+        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 66px); /* ☰ 底距 12＋高 48＋間距 6 */
       }
       body.ride-mode #rideZoom button {
         appearance: none; font: inherit; cursor: pointer;
-        width: 56px; height: 56px; padding: 0;
-        border-radius: 16px; border: 2px solid rgba(255, 255, 255, 0.85);
+        width: 48px; height: 48px; padding: 0;
+        border-radius: 14px; border: 2px solid rgba(255, 255, 255, 0.85);
         background: #101820; color: #fff;
-        font-size: 30px; font-weight: 900; line-height: 1;
+        font-size: 26px; font-weight: 900; line-height: 1;
         touch-action: manipulation;
       }
       body.ride-mode #rideZoom #rideZoomAuto {
-        width: 56px; height: 56px; font-size: 15px; font-weight: 900;
+        width: 48px; height: 48px; font-size: 13px; font-weight: 900;
       }
       body.ride-mode #rideZoom #rideZoomAuto.biased { background: #ffb020; color: #231600; border-color: #fff; }
       :root[data-theme="night"] body.ride-mode #rideZoom button:not(.biased) {
@@ -1352,7 +1352,7 @@
       }
       body.ride-mode #ridePanel {
         position: fixed; z-index: 1200; right: 12px;
-        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 82px);
+        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 72px); /* ☰ 底距 12＋高 48＋間距 12 */
         width: min(300px, calc(100vw - 24px));
         pointer-events: none;
       }
@@ -1490,12 +1490,12 @@
         /* 騎乘全螢幕：橫幅與底部列變矮，路線不被遮住 */
         body.ride-mode { --ride-bottom-h: 68px; }
         body.ride-mode #rideZoom {
-          gap: 6px;
-          right: calc(max(var(--sa-right), 12px) + 58px); /* ☰ 52px＋間距 6px */
-          bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 10px);
+          gap: 5px;
+          right: max(var(--sa-right), 12px); /* 與 ☰ 同一右緣直列 */
+          bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 59px); /* ☰ 底距 10＋高 44＋間距 5 */
         }
-        body.ride-mode #rideZoom button { width: 52px; height: 52px; font-size: 26px; }
-        body.ride-mode #rideZoom #rideZoomAuto { width: 52px; height: 52px; font-size: 13px; }
+        body.ride-mode #rideZoom button { width: 44px; height: 44px; font-size: 23px; border-radius: 12px; }
+        body.ride-mode #rideZoom #rideZoomAuto { width: 44px; height: 44px; font-size: 12px; }
         body.ride-mode .nav-banner {
           top: calc(var(--sa-top) + 8px);
           left: max(var(--sa-left), 10px);
@@ -1540,11 +1540,11 @@
         body.ride-mode #rideMenuBtn {
           right: max(var(--sa-right), 12px);
           bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 10px);
-          width: 52px; height: 52px; min-height: 52px; padding: 0; font-size: 27px;
+          width: 44px; height: 44px; min-height: 44px; padding: 0; font-size: 23px; border-radius: 12px;
         }
         body.ride-mode #ridePanel {
           right: max(var(--sa-right), 12px);
-          bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 72px);
+          bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 64px); /* ☰ 底距 10＋高 44＋間距 10 */
           width: min(330px, calc(100dvw - 24px));
         }
         body.ride-mode.ride-menu-open #ridePanel {
@@ -1745,18 +1745,18 @@
       body.force-landscape.ride-mode #rideMenuBtn {
         right: max(var(--sa-right), 12px);
         bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 10px);
-        width: 52px; height: 52px; min-height: 52px; padding: 0; font-size: 27px;
+        width: 44px; height: 44px; min-height: 44px; padding: 0; font-size: 23px; border-radius: 12px;
       }
       body.force-landscape.ride-mode #rideZoom {
-        gap: 6px;
-        right: calc(max(var(--sa-right), 12px) + 58px);
-        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 10px);
+        gap: 5px;
+        right: max(var(--sa-right), 12px); /* 與 ☰ 同一右緣直列 */
+        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 59px); /* ☰ 底距 10＋高 44＋間距 5 */
       }
-      body.force-landscape.ride-mode #rideZoom button { width: 52px; height: 52px; font-size: 26px; }
-      body.force-landscape.ride-mode #rideZoom #rideZoomAuto { width: 52px; height: 52px; font-size: 13px; }
+      body.force-landscape.ride-mode #rideZoom button { width: 44px; height: 44px; font-size: 23px; border-radius: 12px; }
+      body.force-landscape.ride-mode #rideZoom #rideZoomAuto { width: 44px; height: 44px; font-size: 12px; }
       body.force-landscape.ride-mode #ridePanel {
         right: max(var(--sa-right), 12px);
-        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 72px);
+        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 64px); /* ☰ 底距 10＋高 44＋間距 10 */
         width: min(330px, calc(100dvh - 24px));
       }
       body.force-landscape.ride-mode.ride-menu-open #ridePanel {
@@ -2543,7 +2543,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.78"></script>
+    <script src="lkroute.js?v=2026-12-14.79"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
