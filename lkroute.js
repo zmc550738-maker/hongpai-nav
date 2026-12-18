@@ -74,6 +74,22 @@
     e = 0;
     for (i = 0; i < N; i++) for (var d = 0; d < DEG[i]; d++, e++) { EU[e] = i; EV[e] = i + EVd[e]; }
     for (e = 0; e < K; e++) SOFF[e + 1] = SOFF[e] + SC[e];
+    /* 每邊頭尾方位（度，Uint16）：A* 轉彎罰分用。取頭／尾約 30 公尺 */
+    var BS = new Uint16Array(K), BE = new Uint16Array(K);
+    for (e = 0; e < K; e++) {
+      var sx0 = XY[2 * EU[e]], sy0 = XY[2 * EU[e] + 1], ex0 = XY[2 * EV[e]], ey0 = XY[2 * EV[e] + 1];
+      var so = SOFF[e], sc = SOFF[e + 1] - so;
+      /* 頭：起點往第一個距離 ≥30 公尺的形狀點 */
+      var hx = ex0, hy = ey0, px = sx0, py = sy0, q;
+      for (q = 0; q < sc; q++) { px += SP[2 * (so + q)]; py += SP[2 * (so + q) + 1];
+        if (Math.hypot(px - sx0, py - sy0) >= 30) { hx = px; hy = py; break; } }
+      BS[e] = Math.round((Math.atan2(hx - sx0, hy - sy0) / R + 360) % 360) % 360;
+      /* 尾：最後一個距終點 ≥30 公尺的形狀點往終點 */
+      var tx2 = sx0, ty2 = sy0; px = sx0; py = sy0;
+      for (q = 0; q < sc; q++) { px += SP[2 * (so + q)]; py += SP[2 * (so + q) + 1];
+        if (Math.hypot(ex0 - px, ey0 - py) >= 30) { tx2 = px; ty2 = py; } }
+      BE[e] = Math.round((Math.atan2(ex0 - tx2, ey0 - ty2) / R + 360) % 360) % 360;
+    }
     /* CSR：正向弧 u→v，非單行再加反向弧 v→u；ARC 記邊號，最高位元表示反向 */
     var outDeg = new Uint32Array(N + 1);
     for (e = 0; e < K; e++) { outDeg[EU[e]]++; if (!(F[e] & 16)) outDeg[EV[e]]++; }
@@ -140,7 +156,7 @@
       return { items: idx.items, from: idx.start[c], to: idx.start[c + 1] };
     }
     return { N: N, K: K, M: M, XY: XY, EU: EU, EV: EV, W: W, F: F, NM: NM, SOFF: SOFF, SP: SP,
-             names: names, OFF: OFF, TGT: TGT, ARC: ARC, SPL: SPL,
+             names: names, OFF: OFF, TGT: TGT, ARC: ARC, BS: BS, BE: BE, SPL: SPL,
              nodeCell: function (cx, cy) { return cellList(nodeIdx, cx, cy); },
              edgeCell: function (cx, cy) { return cellList(edgeIdx, cx, cy); } };
   }
@@ -209,11 +225,26 @@
     return { name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM, limit: limit,
              mtn: !!(G.F[best.edge] & 1) };
   }
+  /* 弧為狀態的 A*（含轉彎罰分）：導航王資料沒有路口禁止轉向，
+     至少讓路線不隨便迴轉、少繞彎。罰分（秒）：
+     夾角 ≥150° 迴轉 60（同一條邊原路折返只在死巷允許）、
+     100～150° 急轉 15、45～100° 一般轉彎 左 10／右 6、20～45° 偏轉 2 */
+  function arcStartBrg(G, a) { var e = G.ARC[a] & 0x7fffffff; return (G.ARC[a] & 0x80000000) ? (G.BE[e] + 180) % 360 : G.BS[e]; }
+  function arcEndBrg(G, a) { var e = G.ARC[a] & 0x7fffffff; return (G.ARC[a] & 0x80000000) ? (G.BS[e] + 180) % 360 : G.BE[e]; }
+  function turnCost(inB, outB) {
+    var d = ((outB - inB) % 360 + 540) % 360 - 180, ad = Math.abs(d);   /* d>0 右轉 */
+    if (ad >= 150) return 600;
+    if (ad >= 100) return 150;
+    if (ad >= 45) return d > 0 ? 60 : 100;
+    if (ad >= 20) return 20;
+    return 0;
+  }
   function astar(G, s, t, avoidMountain) {
-    var N = G.N, g = new Float64Array(N), prevNode = new Int32Array(N), prevArc = new Int32Array(N);
-    g.fill(Infinity); prevNode.fill(-1);
+    var M = G.M, g = new Float64Array(M), prevArc = new Int32Array(M);
+    g.fill(Infinity); prevArc.fill(-1);
     var tx = G.XY[2 * t], ty = G.XY[2 * t + 1];
     function H(i) { var a = G.XY[2 * i] - tx, b = G.XY[2 * i + 1] - ty; return Math.sqrt(a * a + b * b) / (110 / 3.6) * 10; }
+    function W(a) { var e = G.ARC[a] & 0x7fffffff, f = G.F[e]; if (f & 8) return -1; var w = G.W[e]; if (avoidMountain && (f & 1)) w *= 8; return w; }
     var hk = new Float64Array(1 << 16), hv = new Int32Array(1 << 16), hn = 0;
     function push(k, v) {
       if (hn >= hk.length) { var a = new Float64Array(hk.length * 2); a.set(hk); hk = a; var c = new Int32Array(hv.length * 2); c.set(hv); hv = c; }
@@ -226,23 +257,32 @@
       for (;;) { var c = 2 * i + 1; if (c >= hn) break; if (c + 1 < hn && hk[c + 1] < hk[c]) c++; if (hk[c] >= k) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; }
       hk[i] = k; hv[i] = vv; return v;
     }
-    g[s] = 0; push(H(s), s);
+    if (s === t) return null;
+    for (var a0 = G.OFF[s]; a0 < G.OFF[s + 1]; a0++) {
+      var w0 = W(a0); if (w0 < 0) continue;
+      if (w0 < g[a0]) { g[a0] = w0; push(w0 + H(G.TGT[a0]), a0); }
+    }
+    var best = -1;
     while (hn) {
-      var u = pop(); if (u === t) break;
-      var gu = g[u];
-      for (var a = G.OFF[u]; a < G.OFF[u + 1]; a++) {
-        var e = G.ARC[a] & 0x7fffffff, f = G.F[e];
-        if (f & 8) continue;
-        var w = G.W[e]; if (avoidMountain && (f & 1)) w *= 8;
-        var v = G.TGT[a], ng = gu + w;
-        if (ng < g[v]) { g[v] = ng; prevNode[v] = u; prevArc[v] = a; push(ng + H(v), v); }
+      var a = pop(), u = G.TGT[a], ga = g[a];
+      if (u === t) { best = a; break; }
+      var inB = arcEndBrg(G, a), eA = G.ARC[a] & 0x7fffffff, deg = G.OFF[u + 1] - G.OFF[u];
+      for (var b = G.OFF[u]; b < G.OFF[u + 1]; b++) {
+        var wb = W(b); if (wb < 0) continue;
+        if ((G.ARC[b] & 0x7fffffff) === eA && deg > 1) continue;   /* 原路折返只在死巷 */
+        var ng = ga + wb + turnCost(inB, arcStartBrg(G, b));
+        if (ng < g[b]) { g[b] = ng; prevArc[b] = a; push(ng + H(G.TGT[b]), b); }
       }
     }
-    if (!isFinite(g[t])) return null;
-    var arcs = [], seq = [t];
-    for (var x = t; x !== s; x = prevNode[x]) { arcs.push(prevArc[x]); seq.push(prevNode[x]); }
-    arcs.reverse(); seq.reverse();
-    return { sec: g[t] / 10, arcs: arcs, nodes: seq };
+    if (best < 0) return null;
+    var arcs = [];
+    for (var x = best; x >= 0; x = prevArc[x]) arcs.push(x);
+    arcs.reverse();
+    var seq = [s];
+    for (var k2 = 0; k2 < arcs.length; k2++) seq.push(G.TGT[arcs[k2]]);
+    var sec = 0;
+    for (k2 = 0; k2 < arcs.length; k2++) sec += G.W[G.ARC[arcs[k2]] & 0x7fffffff];
+    return { sec: sec / 10, cost: g[best] / 10, arcs: arcs, nodes: seq };
   }
   /* 沿路線每 spacing 公尺挑一條可放導引點的邊（直路、非匝道），放在中點並附行進方位 */
   function vias(G, path, spacing) {
