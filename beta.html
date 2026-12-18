@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.87";
+      window.__APP_VERSION = "2026-12-14.88";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2575,7 +2575,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.87"></script>
+    <script src="lkroute.js?v=2026-12-14.88"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -6613,12 +6613,17 @@
             /* 14.87：兩個轉彎合成一步時，第一個轉進去的路名也不當路口名 */
             var viaBase = String(st.lkViaName || "")
               .replace(/[一二三四五六七八九十0-9]+段$/, "");
+            /* 14.88：同一條路不同段合成一步後，前一步路名可能是較前面
+               的段，目前所在的路（不分段）也不當路口名 */
+            var curBase = String(curName || "")
+              .replace(/[一二三四五六七八九十0-9]+段$/, "");
             var seenBase = {};
             names = names.filter(function (n) {
               if (!n) return false;
               var b0 = String(n).replace(/[一二三四五六七八九十0-9]+段$/, "");
               if ((intoBase && b0 === intoBase) ||
-                  (viaBase && b0 === viaBase) || seenBase[b0]) return false;
+                  (viaBase && b0 === viaBase) ||
+                  (curBase && b0 === curBase) || seenBase[b0]) return false;
               seenBase[b0] = 1;
               return true;
             }).slice(0, 2);
@@ -11387,7 +11392,9 @@
                14.86 起隧道、高架橋、大橋也比照合併。
            (3) <30 公尺、前後路名相同的左右轉（路口偏移折線）合併。
            14.87：主線橋後直接下交流道時橋併進主線；連續同路名、
-           方向沒轉的步驟合併；50 公尺內兩個轉彎合成一步。 */
+           方向沒轉的步驟合併；50 公尺內兩個轉彎合成一步。
+           14.88：連續幾座橋／隧道後下交流道一起併；只差段別的
+           同一條路也合併。 */
         /* 14.85：導航王路網的資料沒有路口禁止轉向，卡片與開始導航
            都提醒一次 */
         var LK_NO_TURN_BAN_TEXT =
@@ -11632,15 +11639,23 @@
           var o4 = mergeBridges(o3);
           /* ---- (4) 14.87：主線上的橋（隧道）後面直接下交流道：
              橋併進前一步的主線，不播「直行進入○○橋」 ---- */
+          /* 14.88：連續兩座以上的橋／隧道再下交流道也一起併 */
+          function isPassSeg(g) {
+            return !!g && !g.first && !g.ramp && !g.lkType &&
+              LK_PASS_RE.test(g.name || "") && !/快速/.test(g.name) &&
+              Math.abs(g.delta) < 20;
+          }
           var o5 = [];
           for (var r4 = 0; r4 < o4.length; r4++) {
-            var g4 = o4[r4], p4 = o5[o5.length - 1], n4 = o4[r4 + 1];
-            if (p4 && n4 && !g4.first && !g4.ramp && !g4.lkType &&
-                LK_PASS_RE.test(g4.name || "") && !/快速/.test(g4.name) &&
-                Math.abs(g4.delta) < 20 && !p4.ramp &&
+            var g4 = o4[r4], p4 = o5[o5.length - 1];
+            var e4 = r4;
+            while (isPassSeg(o4[e4])) e4++;
+            var n4 = o4[e4];
+            if (e4 > r4 && p4 && n4 && !p4.ramp &&
                 (p4.lkType === "merge" || lkGroupMainState(p4) === 1) &&
                 n4.lkType === "off ramp") {
-              absorb(p4, g4);
+              for (var q4 = r4; q4 < e4; q4++) absorb(p4, o4[q4]);
+              r4 = e4 - 1;
               continue;
             }
             o5.push(g4);
@@ -11650,8 +11665,11 @@
           var o6 = [];
           for (var r5 = 0; r5 < o5.length; r5++) {
             var g5 = o5[r5], p5 = o6[o6.length - 1];
+            /* 14.88：同一條路只差段別（中山路一段→二段）也算同路名；
+               畫面上的「目前道路」照即時位置顯示所在段名 */
             if (p5 && !g5.first && !g5.ramp && !g5.lkType && !p5.ramp &&
-                g5.name && g5.name === p5.name &&
+                g5.name && p5.name &&
+                lkBaseName(g5.name) === lkBaseName(p5.name) &&
                 Math.abs(g5.delta) < 20) {
               absorb(p5, g5);
               continue;
