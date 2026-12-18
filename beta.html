@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.73";
+      window.__APP_VERSION = "2026-12-14.74";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1474,7 +1474,8 @@
         body.ride-mode .nav-stat { padding: 1px 8px; }
         body.ride-mode .nav-stat .k { font-size: 11.5px; }
         body.ride-mode .nav-stat .v { font-size: 24px; }
-        body.ride-mode .nav-stat .v-sub { font-size: 11px; min-height: 14px; }
+        body.ride-mode .nav-stat .v-sub { font-size: 15px; min-height: 18px; font-weight: 700; }
+        body.ride-mode #statEtaSub { font-size: 20px; font-weight: 900; color: #ffd23f; min-height: 24px; }
         body.ride-mode #rideMenuBtn {
           right: max(var(--sa-right), 12px);
           bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 10px);
@@ -1678,7 +1679,8 @@
       body.force-landscape.ride-mode .nav-stat { padding: 1px 8px; }
       body.force-landscape.ride-mode .nav-stat .k { font-size: 11.5px; }
       body.force-landscape.ride-mode .nav-stat .v { font-size: 24px; }
-      body.force-landscape.ride-mode .nav-stat .v-sub { font-size: 11px; min-height: 14px; }
+      body.force-landscape.ride-mode .nav-stat .v-sub { font-size: 15px; min-height: 18px; font-weight: 700; }
+      body.force-landscape.ride-mode #statEtaSub { font-size: 20px; font-weight: 900; color: #ffd23f; min-height: 24px; }
       body.force-landscape.ride-mode #rideMenuBtn {
         right: max(var(--sa-right), 12px);
         bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 10px);
@@ -2467,7 +2469,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.73"></script>
+    <script src="lkroute.js?v=2026-12-14.74"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
