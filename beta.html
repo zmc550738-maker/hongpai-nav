@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.76";
+      window.__APP_VERSION = "2026-12-14.77";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1082,6 +1082,61 @@
         right: max(var(--sa-right), 10px);
         top: calc(var(--sa-top) + var(--nav-banner-h, 154px) + 20px);
       }
+      /* 14.77：下一支測速改右上（轉彎卡下方）三角警告標誌＋大字距離／速限，
+         取代底部預計到達下方小字；近距離測速橫幅／入口警告出現時先讓位 */
+      #nextCamSign { display: none; }
+      body.ride-mode #nextCamSign:not([hidden]) {
+        display: flex; flex-direction: column; align-items: center;
+        position: fixed; z-index: 1145; margin: 0; pointer-events: none;
+        right: max(var(--sa-right), 10px);
+        top: calc(var(--sa-top) + var(--nav-banner-h, 154px) + 20px);
+        width: 150px; padding: 8px 6px 10px; box-sizing: border-box;
+        background: rgba(255, 255, 255, 0.97); color: #111;
+        border: 3px solid #111; border-radius: 16px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); text-align: center;
+      }
+      body.ride-mode.car-mode #nextCamSign:not([hidden]) {
+        top: calc(var(--sa-top) + var(--nav-banner-h, 154px) + 64px);
+      }
+      body.ride-mode:has(#camBanner:not([hidden])) #nextCamSign,
+      body.ride-mode:has(#auxWarn:not([hidden])) #nextCamSign,
+      body.ride-mode.ride-menu-open #nextCamSign { display: none !important; }
+      #nextCamSign svg { display: block; width: 84px; height: 74px; }
+      .next-cam-kind { font-size: 16px; font-weight: 900; line-height: 1.25; }
+      #nextCamSign.interval .next-cam-kind { color: #5b21b6; }
+      .next-cam-dist {
+        font-size: 32px; font-weight: 900; line-height: 1.08; white-space: nowrap;
+      }
+      .next-cam-limit {
+        font-size: 22px; font-weight: 900; line-height: 1.2; white-space: nowrap;
+      }
+      .next-cam-limit b { color: #d90429; font-size: 26px; }
+      @media (orientation: landscape) and (max-height: 540px) {
+        body.ride-mode #nextCamSign:not([hidden]) {
+          top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 16px);
+          width: 122px; padding: 5px 4px 7px; border-radius: 13px;
+        }
+        body.ride-mode.car-mode #nextCamSign:not([hidden]) {
+          top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 58px);
+        }
+        #nextCamSign svg { width: 58px; height: 51px; }
+        .next-cam-kind { font-size: 13.5px; }
+        .next-cam-dist { font-size: 25px; }
+        .next-cam-limit { font-size: 18px; }
+        .next-cam-limit b { font-size: 21px; }
+      }
+      body.force-landscape.ride-mode #nextCamSign:not([hidden]) {
+        top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 16px);
+        width: 122px; padding: 5px 4px 7px; border-radius: 13px;
+      }
+      body.force-landscape.ride-mode.car-mode #nextCamSign:not([hidden]) {
+        top: calc(var(--sa-top) + var(--nav-banner-h, 84px) + 58px);
+      }
+      body.force-landscape.ride-mode #nextCamSign svg { width: 58px; height: 51px; }
+      body.force-landscape.ride-mode .next-cam-kind { font-size: 13.5px; }
+      body.force-landscape.ride-mode .next-cam-dist { font-size: 25px; }
+      body.force-landscape.ride-mode .next-cam-limit { font-size: 18px; }
+      body.force-landscape.ride-mode .next-cam-limit b { font-size: 21px; }
       .suggest-approx { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: #a15c00; line-height: 1.4; }
       :root[data-theme="night"] .suggest-approx { color: #ffc861; }
       .suggest-precise { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 700; color: #0f6b3e; line-height: 1.4; }
@@ -1114,8 +1169,10 @@
       /* ---------- 全螢幕騎乘介面（開始導航後） ---------- */
       #rideMenuBtn {
         appearance: none; font: inherit; cursor: pointer;
-        font-weight: 900; font-size: 16px; min-height: 52px;
-        padding: 10px 18px; border-radius: 999px;
+        font-weight: 900; font-size: 30px; line-height: 1;
+        width: 58px; height: 58px; min-height: 58px;
+        padding: 0; border-radius: 18px;
+        display: inline-flex; align-items: center; justify-content: center;
         border: 2px solid rgba(255, 255, 255, 0.85);
         background: #101820; color: #fff;
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
@@ -1295,7 +1352,7 @@
       }
       body.ride-mode #ridePanel {
         position: fixed; z-index: 1200; right: 12px;
-        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 76px);
+        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 82px);
         width: min(300px, calc(100vw - 24px));
         pointer-events: none;
       }
@@ -1479,11 +1536,11 @@
         body.ride-mode #rideMenuBtn {
           right: max(var(--sa-right), 12px);
           bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 10px);
-          min-height: 46px; padding: 8px 15px; font-size: 15px;
+          width: 52px; height: 52px; min-height: 52px; padding: 0; font-size: 27px;
         }
         body.ride-mode #ridePanel {
           right: max(var(--sa-right), 12px);
-          bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 64px);
+          bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 72px);
           width: min(330px, calc(100dvw - 24px));
         }
         body.ride-mode.ride-menu-open #ridePanel {
@@ -1684,11 +1741,11 @@
       body.force-landscape.ride-mode #rideMenuBtn {
         right: max(var(--sa-right), 12px);
         bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 10px);
-        min-height: 46px; padding: 8px 15px; font-size: 15px;
+        width: 52px; height: 52px; min-height: 52px; padding: 0; font-size: 27px;
       }
       body.force-landscape.ride-mode #ridePanel {
         right: max(var(--sa-right), 12px);
-        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 64px);
+        bottom: calc(var(--ride-bottom-h) + var(--ride-sa) + 72px);
         width: min(330px, calc(100dvh - 24px));
       }
       body.force-landscape.ride-mode.ride-menu-open #ridePanel {
@@ -2174,6 +2231,12 @@
                 <div id="camBannerSub"></div>
               </div>
             </div>
+            <div id="nextCamSign" hidden role="status" aria-label="">
+              <svg viewBox="0 0 100 88" aria-hidden="true"><polygon points="50,5 95,83 5,83" fill="#fff" stroke="#e30613" stroke-width="9" stroke-linejoin="round"/><g stroke="#111" stroke-width="3.5" stroke-linecap="round"><path d="M50 29v7M37 34l4 6M63 34l-4 6"/></g><rect x="43" y="43" width="14" height="8" rx="2" fill="#111"/><rect x="30" y="52" width="40" height="24" rx="3" fill="#111"/><circle cx="50" cy="64" r="8" fill="#fff"/></svg>
+              <div class="next-cam-dist" id="nextCamDist"></div>
+              <div class="next-cam-kind" id="nextCamKind">測速照相</div>
+              <div class="next-cam-limit" id="nextCamLimit"></div>
+            </div>
             <div id="detectBadge" hidden role="status">⚠ 國道偵測暫停（無網路）</div>
             <div id="navMap" role="img" aria-label="路線地圖"></div>
             <div class="nav-stats" id="navStats" hidden>
@@ -2225,7 +2288,7 @@
                 <span class="wake-status" id="wakeLockStatus" role="status">螢幕常亮：按開始導航後自動啟用，防止螢幕自動熄滅</span>
               </div>
             </div>
-            <button type="button" id="rideMenuBtn" hidden aria-expanded="false" aria-controls="ridePanel">☰ 選單・結束</button>
+            <button type="button" id="rideMenuBtn" hidden aria-expanded="false" aria-controls="ridePanel" aria-label="選單・結束" title="選單・結束">☰</button>
             <div id="rideZoom" role="group" aria-label="地圖縮放">
               <button type="button" id="rideZoomIn" aria-label="拉近地圖">＋</button>
               <button type="button" id="rideZoomAuto" aria-label="縮放：自動，點一下回到自動縮放">自動</button>
@@ -2469,7 +2532,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.76"></script>
+    <script src="lkroute.js?v=2026-12-14.77"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -4375,6 +4438,10 @@
         var statRemainingSubEl = document.getElementById("statRemainingSub");
         var statEtaEl = document.getElementById("statEta");
         var statEtaSubEl = document.getElementById("statEtaSub");
+        var nextCamSignEl = document.getElementById("nextCamSign");
+        var nextCamKindEl = document.getElementById("nextCamKind");
+        var nextCamDistEl = document.getElementById("nextCamDist");
+        var nextCamLimitEl = document.getElementById("nextCamLimit");
         var statSpeedEl = document.getElementById("statSpeed");
         var statSpeedSubEl = document.getElementById("statSpeedSub");
         var powerHintEl = document.getElementById("powerHint");
@@ -7732,7 +7799,7 @@
 
         function fmtDist(m) {
           if (m == null || isNaN(m)) return "—";
-          if (m < 950) return Math.max(10, Math.round(m / 10) * 10) + " 公尺";
+          if (m < 1000) return Math.max(10, Math.round(m / 10) * 10) + " 公尺";
           return (m / 1000).toFixed(m < 10000 ? 1 : 0) + " 公里";
         }
         function fmtDuration(sec) {
@@ -8648,16 +8715,17 @@
           speak(cam.interval ? "已通過區間測速" : "已通過測速照相",
                 false, VP.CAM, "cam");
         }
-        /* 14.70：騎乘畫面「下一支測速」常駐小字（預計到達下方）：
-           沿線清單找前方下一支（20 公里內），偏離路線時用目前
-           位置＋行進方向找前方 1.5 公里內；測速提醒關閉或前方
-           沒有就不顯示 */
+        /* 14.77：騎乘畫面「下一支測速」改右上三角警告標誌（轉彎卡下方，
+           取代 14.70 底部預計到達下方小字）：沿線清單找前方下一支
+           （20 公里內），偏離路線時用目前位置＋行進方向找前方
+           1.5 公里內；測速提醒關閉或前方沒有就不顯示。
+           標誌下方大字：剩餘距離（公里／公尺自動切換）＋速限 */
         function nextCamShortDist(m) {
-          if (m < 950) return Math.max(10, Math.round(m / 10) * 10) + "m";
-          return (m / 1000).toFixed(m < 10000 ? 1 : 0) + "km";
+          if (m < 1000) return Math.max(10, Math.round(m / 10) * 10) + "公尺";
+          return (m / 1000).toFixed(m < 10000 ? 1 : 0) + "公里";
         }
         function updateNextCamReadout(s, speedKmh, projDist) {
-          var text = "";
+          var camFound = null, camDist = null;
           if (nav.camAlert && nav.navigating && !nav.arrived && nav.route) {
             var cam = null, dist = null;
             if (projDist > 120 || nav.offRoute) {
@@ -8674,14 +8742,33 @@
                 break;
               }
             }
-            if (cam) {
-              text = (cam.interval ? "區間 " : "測速 ") +
-                nextCamShortDist(dist) + "・" + cam.limit;
+            if (cam) { camFound = cam; camDist = dist; }
+          }
+          /* 底部小字移除，避免與右上標誌重複 */
+          if (statEtaSubEl && statEtaSubEl.textContent) {
+            statEtaSubEl.textContent = "";
+          }
+          if (!nextCamSignEl) return;
+          if (!camFound) { nextCamSignEl.hidden = true; return; }
+          var kind = camFound.interval ? "區間測速" : "測速照相";
+          var distText = nextCamShortDist(camDist);
+          var key = kind + "|" + distText + "|" + camFound.limit;
+          if (nextCamSignEl.getAttribute("data-key") !== key) {
+            nextCamSignEl.setAttribute("data-key", key);
+            nextCamSignEl.className = camFound.interval ? "interval" : "";
+            if (nextCamKindEl) nextCamKindEl.textContent = kind;
+            if (nextCamDistEl) nextCamDistEl.textContent = distText;
+            if (nextCamLimitEl) {
+              nextCamLimitEl.textContent = "";
+              nextCamLimitEl.appendChild(document.createTextNode("速限 "));
+              var b = document.createElement("b");
+              b.textContent = String(camFound.limit);
+              nextCamLimitEl.appendChild(b);
             }
+            nextCamSignEl.setAttribute("aria-label",
+              "下一支" + kind + " " + distText + "，速限 " + camFound.limit);
           }
-          if (statEtaSubEl && statEtaSubEl.textContent !== text) {
-            statEtaSubEl.textContent = text;
-          }
+          nextCamSignEl.hidden = false;
         }
         function updateCameraAlert(s, speedKmh, projDist) {
           if (!nav.camAlert || !nav.navigating || nav.arrived ||
@@ -16002,7 +16089,8 @@
             fb.setAttribute("aria-expanded", "false");
           }
           rideMenuBtn.setAttribute("aria-expanded", "false");
-          rideMenuBtn.textContent = "☰ 選單・結束";
+          rideMenuBtn.textContent = "☰";
+          rideMenuBtn.setAttribute("aria-label", "選單・結束");
         }
 
         /* ---------- 順暢度／省電核心 ----------
@@ -17266,6 +17354,10 @@
           nav.navigating = false;
           updateSpeedLimitSign(null);
           if (statEtaSubEl) statEtaSubEl.textContent = "";
+          if (nextCamSignEl) {
+            nextCamSignEl.hidden = true;
+            nextCamSignEl.removeAttribute("data-key");
+          }
           nav.displayBearing = null;
           nav.glZoomTarget = null;
           if (nav.gl) {
@@ -17331,7 +17423,8 @@
         rideMenuBtn.addEventListener("click", function () {
           var open = document.body.classList.toggle("ride-menu-open");
           rideMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
-          rideMenuBtn.textContent = open ? "✕ 關閉選單" : "☰ 選單・結束";
+          rideMenuBtn.textContent = open ? "✕" : "☰";
+          rideMenuBtn.setAttribute("aria-label", open ? "關閉選單" : "選單・結束");
         });
         /* 橫直切換／視窗尺寸變化：先依偏好與系統實際方向決定強制旋轉
            開關（系統成功轉橫式就拿掉強制旋轉、轉回直式而偏好橫式就
