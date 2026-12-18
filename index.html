@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.83";
+      window.__APP_VERSION = "2026-12-14.84";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -902,7 +902,10 @@
         appearance: none; font: inherit; cursor: pointer;
         flex: 1 1 200px; min-height: 64px; border: 0; border-radius: 16px;
         background: var(--red-solid); color: #fff;
-        font-size: 20px; font-weight: 900;
+        font-size: 20px; font-weight: 900; line-height: 1.2;
+        /* 14.84：開始鈕上下留白平均，文字垂直／水平置中 */
+        display: flex; align-items: center; justify-content: center;
+        text-align: center; padding: 18px 20px; box-sizing: border-box;
         box-shadow: 0 8px 20px rgba(200, 16, 46, 0.32);
       }
       .btn-start:active { background: var(--red-solid-dark); }
@@ -1174,6 +1177,10 @@
         top: calc(var(--sa-top) + 278px);
       }
       /* ---------- 全螢幕騎乘介面（開始導航後） ---------- */
+      /* 14.84：☰ 只在騎乘導航模式顯示；規劃頁隱藏
+         （display:inline-flex 會蓋掉 hidden 屬性，須明確擋下） */
+      body:not(.ride-mode) #rideMenuBtn,
+      #rideMenuBtn[hidden] { display: none !important; }
       #rideMenuBtn {
         appearance: none; font: inherit; cursor: pointer;
         font-weight: 900; font-size: 25px; line-height: 1;
@@ -1417,7 +1424,7 @@
         max-height: calc(100dvh - var(--ride-bottom-h) - 240px);
       }
       body.ride-mode.ride-menu-open #ridePanel .nav-controls { pointer-events: auto; }
-      body.ride-mode.ride-menu-open #navStartBtn { display: block; width: 100%; flex: none; }
+      body.ride-mode.ride-menu-open #navStartBtn { display: flex; width: 100%; flex: none; }
       body.ride-mode.ride-menu-open #navToolControls {
         margin-top: 10px; flex-direction: column; flex-wrap: nowrap;
       }
@@ -2560,7 +2567,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.83"></script>
+    <script src="lkroute.js?v=2026-12-14.84"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
