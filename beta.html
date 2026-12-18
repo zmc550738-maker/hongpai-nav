@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.85";
+      window.__APP_VERSION = "2026-12-14.86";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2575,7 +2575,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.85"></script>
+    <script src="lkroute.js?v=2026-12-14.86"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -11380,12 +11380,15 @@
                主線→匝道→一般道路：匝道「下交流道往○○」；
                主線→匝道→主線（系統交流道）：「往○○」再「匯入○○」。
            (2) 同路名中間夾「○○橋／陸橋」且方向沒轉（<20°）合併。
+               14.86 起隧道、高架橋、大橋也比照合併。
            (3) <30 公尺、前後路名相同的左右轉（路口偏移折線）合併。 */
         /* 14.85：導航王路網的資料沒有路口禁止轉向，卡片與開始導航
            都提醒一次 */
         var LK_NO_TURN_BAN_TEXT =
           "導航王路網未含路口禁止轉向（禁左轉、禁迴轉），請依現場標誌";
         var LK_MAIN_RE = /快速(公路|道路)|高架|聯絡線|外環|環快/;
+        /* 14.86：路中間的橋、隧道（含高架橋、大橋、陸橋） */
+        var LK_PASS_RE = /(橋|隧道)$/;
         function lkBaseName(n) {
           return String(n || "").replace(/[一二三四五六七八九十0-9]+段$/, "");
         }
@@ -11402,6 +11405,7 @@
           var nm = g.name || "";
           if (nm && LK_MAIN_RE.test(nm)) return 1;
           if (/橋$/.test(nm) && !/高架/.test(nm)) return -1;
+          if (/隧道$/.test(nm)) return -1;
           if (!nm) return (e.level <= 1 && g.len >= 200) ? 0 : -1;
           if (e.level >= 2) return g.len >= 300 ? 1 : -1;
           return 0;
@@ -11437,7 +11441,8 @@
             }
             return lkEdgeIsMain(edgeFallback) &&
               !(/橋$/.test(edgeFallback.name) &&
-                !/高架/.test(edgeFallback.name));
+                !/高架/.test(edgeFallback.name)) &&
+              !/隧道$/.test(edgeFallback.name);
           }
           /* ---- (1) 匝道 ---- */
           var out = [], i = 0;
@@ -11503,6 +11508,29 @@
                 if (gs[la].name) { postName = gs[la].name; break; }
               }
             }
+            /* 14.86：上匝道／系統匝道後接到的第一段是橋或隧道
+               （例：鳳山溪橋），改用後面主線的路名；方向沒轉
+               （<20°）就把橋、隧道和主線併成「匯入」一步 */
+            if (post && post.name && (dir === "up" || dir === "sys") &&
+                LK_PASS_RE.test(post.name)) {
+              var mIdx = -1, straight = true;
+              for (var la2 = j + 1, acc3 = post.len;
+                   la2 < gs.length && la2 <= j + 5 && acc3 < 5000;
+                   acc3 += gs[la2].len, la2++) {
+                var gx = gs[la2];
+                if (gx.ramp || !gx.name) break;
+                if (Math.abs(gx.delta) >= 20) straight = false;
+                if (!LK_PASS_RE.test(gx.name)) { mIdx = la2; break; }
+              }
+              if (mIdx >= 0) {
+                postName = gs[mIdx].name;
+                if (straight) {
+                  for (var ab = j + 1; ab <= mIdx; ab++) absorb(post, gs[ab]);
+                  post.name = gs[mIdx].name; post.ref = gs[mIdx].ref;
+                  gs.splice(j + 1, mIdx - j);
+                }
+              }
+            }
             if (dir === "up") {
               rs.lkType = "on ramp"; rs.lkText = "{side}上匝道";
             } else if (dir === "down") {
@@ -11528,7 +11556,7 @@
           var o2 = [];
           function isPlainBridge(g) {
             return !!g && !g.first && !g.ramp && !g.lkType &&
-              /橋$/.test(g.name || "") && !/高架|快速/.test(g.name) &&
+              LK_PASS_RE.test(g.name || "") && !/快速/.test(g.name) &&
               Math.abs(g.delta) < 20;
           }
           for (var k = 0; k < out.length; k++) {
