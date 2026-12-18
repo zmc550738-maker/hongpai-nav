@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.82";
+      window.__APP_VERSION = "2026-12-14.83";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1353,7 +1353,7 @@
         padding: 2px 10px; text-align: center;
       }
       body.ride-mode .nav-stat + .nav-stat { border-left: 1px solid rgba(255, 255, 255, 0.18); }
-      /* 14.81：底部小字列（還要／天氣／海拔傾角）放大對齊 */
+      /* 14.81：底部小字列（剩餘時間／天氣／海拔傾角）放大對齊 */
       body.ride-mode .nav-stat { padding: 2px 4px; }
       body.ride-mode .nav-stat .v-sub {
         font-size: clamp(13px, 4.1vw, 16.5px); min-height: 22px; line-height: 1.3;
@@ -2560,7 +2560,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.82"></script>
+    <script src="lkroute.js?v=2026-12-14.83"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -7835,7 +7835,7 @@
           if (min < 60) return min + " 分鐘";
           return Math.floor(min / 60) + " 小時 " + (min % 60) + " 分";
         }
-        /* 14.82：底部小字短格式，還要 4:26／還要 35分，不截斷 */
+        /* 14.82：底部小字短格式，剩餘時間 4:26／剩餘時間 35分，不截斷 */
         function fmtDurationShort(sec) {
           var min = Math.max(0, Math.round(sec / 60));
           if (min < 60) return min + "分";
@@ -16417,7 +16417,7 @@
             fmtDist(r.next.type === "arrive" ? r.remaining : r.distToNext));
           if (navStatsEl.hidden) navStatsEl.hidden = false;
           setText(statRemainingEl, fmtDist(r.remaining));
-          setText(statRemainingSubEl, "還要" + fmtDurationShort(r.remainSec));
+          setText(statRemainingSubEl, "剩餘時間" + fmtDurationShort(r.remainSec));
           var etaDate = new Date(Date.now() + r.remainSec * 1000);
           setText(statEtaEl,
             ("0" + etaDate.getHours()).slice(-2) + ":" +
@@ -17278,7 +17278,7 @@
             (nav.route.distance ? remaining0 / nav.route.distance : 0);
           navDistanceEl.textContent = resuming ? fmtDist(remaining0) : "定位中…";
           setText(statRemainingEl, fmtDist(remaining0));
-          setText(statRemainingSubEl, "還要" + fmtDurationShort(remainSec0));
+          setText(statRemainingSubEl, "剩餘時間" + fmtDurationShort(remainSec0));
           var eta0 = new Date(Date.now() + remainSec0 * 1000);
           setText(statEtaEl,
             ("0" + eta0.getHours()).slice(-2) + ":" + ("0" + eta0.getMinutes()).slice(-2));
@@ -19076,12 +19076,7 @@
           var alt = (nav.altitudeM != null &&
               Date.now() - (nav.altitudeAt || 0) < 30000)
             ? Math.round(nav.altitudeM) + "m" : "—";
-          if (isCarMode()) return "海拔" + alt;
-          var deg = liveLeanDeg();
-          var leanTxt = deg == null ? "傾—"
-            : Math.abs(deg) < 1 ? "左0°"
-            : (deg < 0 ? "左" : "右") + Math.abs(deg) + "°";
-          return "海拔" + alt + " " + leanTxt;
+          return "海拔" + alt;
         }
         function updateLiveReadout() {
           if (!nav.navigating) return;
