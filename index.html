@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.79";
+      window.__APP_VERSION = "2026-12-14.80";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1046,7 +1046,7 @@
       #statSpeedCell.has-limit .speed-limit-sign { grid-column: 1; grid-row: 1 / span 3; }
       #statSpeedCell.has-limit .k,
       #statSpeedCell.has-limit .v,
-      #statSpeedCell.has-limit .v-sub { grid-column: 2; }
+      #statSpeedCell { text-align: center; } #statSpeedCell.has-limit .v-sub { grid-column: 2; }
       #statSpeedCell.has-limit .v { font-size: clamp(20px, 5.6vw, 28px); }
       body.cam-overspeed #statSpeedCell.has-limit #statSpeed { font-size: clamp(20px, 5.6vw, 28px); }
       #statSpeed .spd-u { font-size: inherit; }
@@ -2543,7 +2543,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.79"></script>
+    <script src="lkroute.js?v=2026-12-14.80"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -15466,7 +15466,7 @@
             a.onended = null; a.onerror = null; clipPlayNext();
           };
           a.onended = done; a.onerror = done;
-          try { a.currentTime = 0; var pr = a.play(); if (pr && pr.catch) pr.catch(done); } catch (e) { done(); }
+          try { a.playbackRate = 1.1; a.currentTime = 0; var pr = a.play(); if (pr && pr.catch) pr.catch(done); } catch (e) { done(); }
           setTimeout(function () {
             if (gen === clipGen && clipPlaying && !a.ended) {
               try { a.pause(); } catch(e){} done();
@@ -15571,7 +15571,7 @@
           item.startedAt = now;
           var u = new SpeechSynthesisUtterance(item.text);
           u.lang = "zh-TW";
-          u.rate = item.prio === VP.DANGER ? 1.0 : 1.05;
+          u.rate = 1.1;
           u.volume = 1;
           voicePickZh(u);
           voiceQ.cur = item;
