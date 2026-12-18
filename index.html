@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.74";
+      window.__APP_VERSION = "2026-12-14.75";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -823,23 +823,23 @@
       .nav-banner {
         display: flex; align-items: center; gap: 16px;
         background: #07332f; color: #fff;
-        border-radius: 18px; padding: 16px 18px; margin-top: 12px;
+        border-radius: 18px; padding: 10px 14px; margin-top: 8px;
         box-shadow: 0 10px 28px rgba(4, 32, 28, 0.35);
       }
-      .nav-arrow { flex: none; width: 64px; height: 64px; color: #fff; }
+      .nav-arrow { flex: none; width: 48px; height: 48px; color: #fff; }
       .nav-arrow svg, .turn-arrow-svg { display: block; width: 100%; height: 100%; }
       .nav-lane .turn-arrow-svg { width: 26px; height: 26px; margin: 0 auto; }
       li .turn-arrow-svg { display: inline-block; width: 20px; height: 20px; vertical-align: -4px; margin-right: 6px; }
       .nav-banner-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
       .nav-distance {
         order: -1;
-        font-size: clamp(34px, 9vw, 44px); font-weight: 900; line-height: 1.08;
+        font-size: clamp(26px, 7vw, 34px); font-weight: 900; line-height: 1.08;
       }
       .nav-instruction {
-        font-size: clamp(20px, 5.4vw, 25px); font-weight: 700; line-height: 1.3; margin-top: 3px;
+        font-size: clamp(17px, 4.6vw, 21px); font-weight: 700; line-height: 1.3; margin-top: 3px;
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
-      .current-road { font-size: clamp(16px, 4.4vw, 20px); font-weight: 800;
+      .current-road { display: none !important; } .current-road-x { font-size: clamp(16px, 4.4vw, 20px); font-weight: 800;
         line-height: 1.25; margin-top: 2px; color: #bfe8df;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .current-road[hidden] { display: none !important; }
@@ -2469,7 +2469,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.74"></script>
+    <script src="lkroute.js?v=2026-12-14.75"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
