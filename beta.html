@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.92";
+      window.__APP_VERSION = "2026-12-14.93";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -729,6 +729,10 @@
         white-space: pre-line; line-height: 1.4;
       }
       .route-mode-note { margin: 10px 0 0; color: var(--muted); font-size: 14px; line-height: 1.7; }
+      /* 14.93：汽車模式有導航王路網卡時四張卡排兩排 */
+      .segmented.mode-toggle.route-mode-toggle.rm-four {
+        grid-template-columns: repeat(2, 1fr);
+      }
       .route-mode-mountain { margin-top: 7px; }
       .route-mode-mountain button {
         display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -2578,7 +2582,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.92"></script>
+    <script src="lkroute.js?v=2026-12-14.93"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -6157,7 +6161,9 @@
         }
         function lkGraphValidate(g) {
           if (!g) return null;
-          if ((g.format !== "LKG4" && g.format !== "LKG5") || g.encoding !== "gzip+base64" ||
+          /* 14.93：接受 LKG6（多每條邊的汽車／重機通行權 ACC） */
+          if ((g.format !== "LKG4" && g.format !== "LKG5" &&
+               g.format !== "LKG6") || g.encoding !== "gzip+base64" ||
               !/^[0-9a-f]{64}$/i.test(g.sha256 || "")) return null;
           /* 存回 IndexedDB 的 bundle 只留中繼資料，gzip 本體在
              獨立 store；無 data 視為已儲存參照，不算未載入 */
@@ -6275,15 +6281,30 @@
                   ph = forbiddenSegmentHit(nm, posCand[ni], lls) ||
                     guguanDejiHit(nm, posCand[ni].join(";"), lls);
                 } catch (err3) {}
-                if (ph) { G.F[e] |= 8; marked++; lkMarkForbiddenEdges.extra++; }
+                if (ph) {
+                  lkBanEdge(G, e, nm, posCand[ni], lls);
+                  marked++; lkMarkForbiddenEdges.extra++;
+                }
               }
               continue;
             }
             var u = G.EU[e], ll = LK.tm2Inv(G.XY[2 * u], G.XY[2 * u + 1]), c1 = null;
             try { c1 = classifyForbiddenRoad(nm, "", "", "", "", { lat: ll.lat, lng: ll.lng }); } catch (err2) {}
-            if (c1 && c1.blocked) { G.F[e] |= 8; marked++; }
+            if (c1 && c1.blocked) {
+              lkBanEdge(G, e, nm, lkRefsOfName(nm), lkEdgeLatLngs(G, e));
+              marked++;
+            }
           }
           return marked;
+        }
+        /* 14.93：重機禁行的邊怎麼標。有 ACC（LKG6）時只清掉重機
+           通行位元（bit1），汽車照樣能走國道；沒有 ACC（LKG4／5）
+           才照舊設旗標 8。谷關～德基一律旗標 8，汽車重機都不走。 */
+        function lkBanEdge(G, e, nm, refs, lls) {
+          var gg = null;
+          try { gg = guguanDejiHit(nm, (refs || []).join(";"), lls); } catch (err) {}
+          if (gg || !G.ACC) G.F[e] |= 8;
+          else G.ACC[e] &= ~2;
         }
         function lkGraphLoadFromGzip(bytes, meta) {
           if (!lkGraphSupported()) return Promise.resolve(false);
@@ -6529,9 +6550,13 @@
         nav.lkRoad = null; nav.lkRoadAtMs = 0;
         nav.fuelReminded = false; nav.fuelCheckAtMs = 0;
         nav.fuelWaypoint = null; nav.fuelList = [];
+        /* 14.93：LK 呼叫依模式傳 mode（汽車 "car"，重機不傳） */
+        function lkModeArg() { return isCarMode() ? "car" : undefined; }
+        /* 汽車模式要有 LKG6 通行權（ACC）才用導航王路網 */
+        function lkCarReady() { return !!(LK_GRAPH && LK_GRAPH.ACC); }
         function lkRoadAt(lat, lng, heading) {
           if (!LK_GRAPH || !window.LK || !LK.roadAt) return null;
-          try { return LK.roadAt(LK_GRAPH, lat, lng, heading); }
+          try { return LK.roadAt(LK_GRAPH, lat, lng, heading, lkModeArg()); }
           catch (e) { return null; }
         }
         function renderCurrentRoad() {
@@ -6607,7 +6632,8 @@
             var curName = prev ? (prev.name || roadLabel(prev)) : "";
             var names = [];
             try {
-              names = LK.junctionNames(LK_GRAPH, st.lat, st.lng, curName) || [];
+              names = LK.junctionNames(LK_GRAPH, st.lat, st.lng, curName,
+                                       lkModeArg()) || [];
             } catch (e) { names = []; }
             /* 14.85：路口名跟要轉進去的路名相同（不分段）就不加；
                同名不同段只留一個 */
@@ -11312,6 +11338,103 @@
           });
         }
 
+        /* ===== 14.93：汽車模式的導航王路網卡 =====
+           有 LKG6（含汽車／重機通行權 ACC）時，汽車候選照舊
+           （Google 路況或 OSRM）算完，再加導航王路網卡：
+           LK.plan mode "car"、avoidMountain true，steps 跟重機
+           導航王卡同一套產生（合併、匝道說法、岔路判斷）；
+           不做重機禁行掃描，只擋谷關～德基。山路卡用
+           avoidMountain false 的導航王路線（Google 有路況的
+           山路候選優先）。卡片順序：Google 有即時路況時
+           Google 最佳第一、導航王第二（註明無即時路況）；
+           沒有金鑰、金鑰失效或 Google 失敗（退回 OSRM）時
+           導航王第一、預設選用（lkFirst）。沒有 LKG6 時
+           直接回傳原本的汽車候選，行為不變。
+           騎乘中重新規劃 onlyMode "lk"：先只算導航王，
+           算不出來才退回原本的汽車候選。 */
+        function carWithLkCandidates(fetchCar, origin, dest, onlyMode) {
+          if (!lkCarReady() || !window.LK) return fetchCar();
+          var wantMain = !onlyMode || onlyMode === "lk";
+          var wantMtn = !onlyMode || onlyMode === "mountain";
+          function lkPart(avoid, want) {
+            if (!want) return Promise.resolve(null);
+            return lkCandidateRoutes(origin, dest, avoid)
+              .then(function (rs) {
+                var ok = (rs || []).filter(function (r) {
+                  return !r.blocked.length;
+                });
+                return ok.length ? ok[0] : null;
+              }).catch(function () { return null; });
+          }
+          /* 先發出 Google／OSRM 查詢，再算導航王（同步運算），
+             兩邊同時進行 */
+          var carErr = null;
+          function carCall() {
+            return fetchCar().catch(function (err) {
+              carErr = err; return null;
+            });
+          }
+          var carP0 = onlyMode === "lk" ? null : carCall();
+          var lkMainP = lkPart(true, wantMain);
+          var lkMtnP = lkPart(false, wantMtn);
+          return Promise.all([lkMainP, lkMtnP]).then(function (lks) {
+            var lkMain = lks[0], lkMtn = lks[1];
+            var carP = carP0 ||
+              (lkMain ? Promise.resolve(null) : carCall());
+            return carP.then(function (c) {
+              if (!c && !lkMain && !lkMtn && carErr) throw carErr;
+              if (!c) {
+                c = buildCandidatesFromPools([[], [], [], []],
+                  onlyMode === "lk" ? "best" : onlyMode);
+                c.vhState = "car";
+                c._vhDone = true;
+                c.googleTraffic = false;
+                c.googleFallback = true;
+              }
+              c.lkApplicable = true;
+              if (lkMain) {
+                c.lk = lkMain;
+                lkMain.lkNoTraffic = true;
+              } else if (wantMain) {
+                c.lkNote = "導航王路網算不出路線（起訖點可能不在路網涵蓋範圍）";
+              }
+              var googleLive = !!(c.googleTraffic && c.best &&
+                                  c.best.source === "google");
+              c.lkFirst = !!c.lk && !googleLive;
+              if (c.lk) {
+                c.lkNote = "導航王路網規劃（" +
+                  fmtDist(c.lk.distance) + "・約 " +
+                  fmtDuration(c.lk.duration) + "），無即時路況" +
+                  (c.lkFirst ? "；排第一格、預設選用。"
+                             : "；Google 有即時路況，排第二格。");
+              }
+              /* 山路卡：Google 有路況的山路候選優先，否則用
+                 導航王 avoidMountain false 的路線（真的經山區
+                 管制段、跨山脈才放） */
+              var keepGoogleMtn = c.mountain && c.googleTraffic &&
+                c.mountain.source === "google";
+              if (lkMtn && !keepGoogleMtn &&
+                  routeMountainControl(lkMtn).length &&
+                  (onlyMode === "mountain" ||
+                   mountainCardApplicable(lkMtn))) {
+                lkMtn.lkNoTraffic = true;
+                c.mountain = lkMtn;
+                c.mountainApplicable = true;
+                var lkSegs = routeMountainControl(lkMtn);
+                c.mountainNote = "導航王路網・無即時路況・" +
+                  "⚠ 山區管制路段（" + lkSegs.join("、") + "）" +
+                  (routeHasZhonghengEast(lkMtn)
+                    ? "・" + zhonghengControlNote(lkMtn) : "") +
+                  (lkSegs.some(function (x) {
+                     return x.indexOf("14甲") !== -1 ||
+                            x.indexOf("台8") !== -1;
+                   }) ? "・" + MOUNTAIN_SNOW_TEXT : "");
+              }
+              return c;
+            });
+          });
+        }
+
         /* ===== 導航王路網候選（.51，重機模式）=====
            有匯入 v4 路網（LK_GRAPH）時，用 LK.plan 在導航王路網
            上算最快合法路線，直接用回傳的完整 geometry 與每邊
@@ -11326,7 +11449,10 @@
            導航王卡（.56 起第一格、.57 起有路線就預設選用）只放
            這裡產生的路線（source "lk"），不放其他引擎的路線。 */
         function lkPlanDirect(origin, dest, avoidMountain) {
-          if (!LK_GRAPH || !window.LK || isCarMode()) return null;
+          /* 14.93：汽車模式要有 LKG6 通行權才算（lkroute 無 ACC 時
+             mode car 本來就回 null，這裡先擋掉省事） */
+          if (!LK_GRAPH || !window.LK ||
+              (isCarMode() && !lkCarReady())) return null;
           if (nav.fuelWaypoint && nav.navigating &&
               haversineKm(dest, nav.fuelWaypoint) > 0.01) {
             var fw = nav.fuelWaypoint;
@@ -11368,7 +11494,9 @@
           var plan = null;
           try {
             plan = LK.plan(LK_GRAPH, origin, dest,
-                           { avoidMountain: avoidMountain });
+                           isCarMode()
+                             ? { mode: "car", avoidMountain: avoidMountain }
+                             : { avoidMountain: avoidMountain });
           } catch (e) { return null; }
           if (!plan || !plan.geometry || plan.geometry.length < 2 ||
               !plan.edges || !plan.edges.length) return null;
@@ -11765,6 +11893,13 @@
           if (!fk) return "";
           var os = fk.side === "left" ? "右側" : "左側";
           var on = String(fk.otherName || "");
+          /* 14.93：重機模式另一條是重機禁行的邊（LKG6 通行權，
+             例如國道匝道）：一定加註「勿走」 */
+          if (fk.otherForbidden && !isCarMode()) {
+            var fbn = (!on || /國道|高速公路|^國\d/.test(on)) ? "國道"
+              : (fk.otherRamp && !/(匝道|交流道)$/.test(on) ? on + "匝道" : on);
+            return "（" + os + "為" + fbn + "，勿走）";
+          }
           /* 14.91：另一條跟要繼續走的路同名（不分段）：不重複路名，
              是匝道寫「匝道」，高度層不同的高架寫「高架」，其他不加註 */
           if (on && myName && lkBaseName(on) === lkBaseName(myName)) {
@@ -11828,12 +11963,14 @@
               var jp = plan.geometry[e.startIdx];
               try {
                 fk = jp ? LK.forkAt(LK_GRAPH, jp.lat, jp.lng,
-                                    prev.bearingOut, e.bearingIn) : null;
+                                    prev.bearingOut, e.bearingIn,
+                                    lkModeArg()) : null;
               } catch (err) { fk = null; }
               /* 14.90：主線直行（前後都不是匝道）經過出口匝道不播，
                  照樣合併；兩條都不是匝道、高架／平面分岔、匝道裡面
                  的分岔照播 */
-              if (fk && fk.otherRamp && !prev.ramp && !e.ramp) fk = null;
+              if (fk && fk.otherRamp && !prev.ramp && !e.ramp &&
+                  !(fk.otherForbidden && !isCarMode())) fk = null;
             }
             var breakHere = !cur || Math.abs(delta) >= 30 ||
               nameChange || rampChange || !!fk ||
@@ -11946,7 +12083,7 @@
             distance: cum[cum.length - 1], duration: duration,
             rawDuration: duration,
             latlngs: latlngs, cum: cum, steps: steps, blocked: [],
-            vehicleMode: "motorcycle", source: "lk",
+            vehicleMode: isCarMode() ? "car" : "motorcycle", source: "lk",
             viaLabel: "導航王路網",
             direction: avoidMountain ? "lk" : "mountain",
             directionLabel: avoidMountain
@@ -12012,16 +12149,23 @@
               nav.candidates.shortestLabel === "國3優先";
             /* .67：騎乘中加入加油站：經加油站（＋原路線剩下的
                走廊點）規劃，舊版只拿起訖，加油站被丟掉 */
+            /* 14.93：有 LKG6 通行權時另加導航王路網卡
+               （carWithLkCandidates）；沒有就跟以前一樣 */
+            var carOnly = onlyMode === "lk" ? "best" : onlyMode;
             if (directPts.slice(1, -1).some(function (p) {
                   return p.kind === "fuel"; })) {
-              return fetchCarFuelCandidates(carOrigin, carDest,
-                directPts.slice(1, -1), onlyMode);
+              return carWithLkCandidates(function () {
+                return fetchCarFuelCandidates(carOrigin, carDest,
+                  directPts.slice(1, -1), carOnly);
+              }, carOrigin, carDest, onlyMode);
             }
             /* .25：汽車改用 Google 路況路線（無金鑰／失敗／
                重新規劃間隔未滿 60 秒時自動退回 OSRM，
                見 fetchCarCandidates）；重機不進此分支 */
-            return fetchCarCandidates(
-              carOrigin, carDest, onlyMode, forceGuo3);
+            return carWithLkCandidates(function () {
+              return fetchCarCandidates(
+                carOrigin, carDest, carOnly, forceGuo3);
+            }, carOrigin, carDest, onlyMode);
           }
           vhWarmup();
           var modes = ["best", "express", "shortest"];
@@ -12969,8 +13113,38 @@
             !!(LK_GRAPH || cl.lk || cl.lkApplicable);
           if (routeModeShortestLabelEl) routeModeShortestLabelEl.textContent =
               lkThird ? "導航王路網" : (cl.shortestLabel || "最短路線");
+          /* 14.93：汽車模式有 LKG6 時，導航王卡併進同一組四張卡：
+             Google 有即時路況時排第二（最佳在前），否則排第一
+             （cl.lkFirst）。其他情況把導航王按鈕放回原位（隱藏） */
+          var lkCar = isCarMode() &&
+            !!(cl.lk || cl.lkApplicable || lkCarReady());
+          if (routeModeLkBtn && routeModeShortestBtn &&
+              routeModeShortestBtn.parentNode) {
+            var rmGrp = routeModeShortestBtn.parentNode;
+            if (lkCar) {
+              rmGrp.classList.add("rm-four");
+              (cl.lkFirst || (!nav.candidates && !gmaps.key)
+                ? [routeModeLkBtn, routeModeBestBtn]
+                : [routeModeBestBtn, routeModeLkBtn])
+                .concat([routeModeExpressBtn, routeModeShortestBtn])
+                .forEach(function (b) { rmGrp.appendChild(b); });
+              rmGrp.setAttribute("aria-label",
+                "選擇導航王路網、最佳路線、國道優先或最短路線");
+            } else {
+              rmGrp.classList.remove("rm-four");
+              if (routeModeLkWrap &&
+                  routeModeLkBtn.parentNode !== routeModeLkWrap)
+                routeModeLkWrap.appendChild(routeModeLkBtn);
+              if (isCarMode())
+                [routeModeBestBtn, routeModeExpressBtn,
+                 routeModeShortestBtn].forEach(function (b) {
+                  rmGrp.appendChild(b);
+                });
+            }
+          }
           /* 使用者要求（2026-12-17）：有導航王路網卡時擺第一個 */
-          if (routeModeShortestBtn && routeModeShortestBtn.parentNode) {
+          if (!lkCar && routeModeShortestBtn &&
+              routeModeShortestBtn.parentNode) {
             var rmGroup = routeModeShortestBtn.parentNode;
             rmGroup.setAttribute("aria-label", lkThird
               ? "選擇導航王路網、最佳路線或快速道路路線"
@@ -13102,6 +13276,8 @@
                 (isCarMode()
                   ? (c[mode].source === "google"
                       ? "\n含即時路況"
+                      : c[mode].source === "lk"
+                      ? "\n無即時路況"
                       : cl.googleFallback
                         ? "\n路況資料無法取得，改用一般路線" : "")
                   : "") +
@@ -13198,6 +13374,14 @@
                 : "<strong>最短路線</strong>依距離挑選，") +
               "卡片已標國道里程。" +
               "汽車模式會規劃國道，騎重機請勿使用。" +
+              (c.lk || c.lkApplicable
+                ? "<br><strong>導航王路網</strong>卡用你匯入的導航王路網" +
+                  "（汽車通行權）規劃，無即時路況；" +
+                  (c.lk ? (c.lkFirst
+                      ? "這次 Google 路況查不到，排第一格、預設選用。"
+                      : "Google 有即時路況，排第二格。")
+                    : escapeHtml(c.lkNote || "這次算不出路線。"))
+                : "") +
               (c.mountain
                 ? "<br>另有<strong>⛰ 山路路線</strong>卡（經山區管制路段），" +
                   "不會自動變預設，要走山路請自己點選" +
@@ -13456,6 +13640,7 @@
             mountain: ser(c.mountain),
             lk: ser(c.lk), lkNote: c.lkNote || "",
             lkApplicable: !!c.lkApplicable,
+            lkFirst: !!c.lkFirst,
             mountainLabel: c.mountainLabel ||
               (c.vehicleMode === "car" ? "⛰ 山路路線"
                                        : "⛰ 山路（中橫）"),
@@ -13499,6 +13684,7 @@
             lk: data.lk === undefined ? null : deser(data.lk),
             lkNote: data.lkNote || "",
             lkApplicable: !!data.lkApplicable,
+            lkFirst: !!data.lkFirst,
             mountainLabel: data.mountainLabel ||
               (data.vehicleMode === "car" ? "⛰ 山路路線"
                                           : "⛰ 山路（中橫）"),
@@ -15564,7 +15750,7 @@
             return fetchAllCandidates(toPoints(plans)).then(function (c) {
               /* 主方向三種都沒有安全路線，才改算另一方向 */
               if (c && (c.best || c.express || c.shortest ||
-                        c.mountain)) return c;
+                        c.mountain || c.lk)) return c;
               if (!plans.fallback || !plans.fallback.length || nav.key !== key) return c;
               nav.planStage = "主方向全被擋下，改算另一方向";
               return fetchAllCandidates(toPoints(plans.fallback)).then(function (c2) {
@@ -15587,7 +15773,10 @@
                選山路） */
             /* 使用者要求（2026-12-17）：重機模式有導航王路網路線時
                預設選導航王卡；沒有才照原本選最佳路線 */
-            if (!isCarMode() && candidates.lk) {
+            /* 14.93：汽車模式沒有 Google 即時路況時（無金鑰、
+               金鑰失效、查詢失敗）導航王卡排第一、預設選用 */
+            if (candidates.lk &&
+                (!isCarMode() || candidates.lkFirst)) {
               nav.routeMode = "lk";
             } else if (candidates.best) {
               nav.routeMode = "best";
@@ -16655,7 +16844,9 @@
           var cell = document.getElementById("statSpeedCell");
           if (!sign || !cell) return;
           var now = Date.now(), lim = 0;
-          if (nav.navigating && !isCarMode() && LK_GRAPH && LK_GRAPH.SPL) {
+          /* 14.93：汽車模式有 LKG6（含通行權）時也顯示 */
+          if (nav.navigating && LK_GRAPH && LK_GRAPH.SPL &&
+              (!isCarMode() || lkCarReady())) {
             var road = nav.lkRoad;
             if (road && road.limit > 0) { nav.spLimit = road.limit; nav.spLimitAt = now; }
             else if (road) nav.spLimit = 0;
@@ -16693,7 +16884,8 @@
         }
         function lkOverspeedVoice(speedKmh, lim, now) {
           var road = nav.lkRoad;
-          if (!nav.overVoice || !nav.navigating || isCarMode() ||
+          if (!nav.overVoice || !nav.navigating ||
+              (isCarMode() && !lkCarReady()) ||
               speedKmh == null || !lim || !road || road.level === -1 ||
               !(road.limit > 0) || road.limit !== lim) {
             nav.ovSince = 0;
@@ -18212,6 +18404,7 @@
           route.warn9ding = 0; route.note3jia = 0;
           route.freewayKm = 0; route.refKm = {};
           route.scannedSteps = (route.steps || []).length;
+          var carScan = isCarMode();
           (route.steps || []).forEach(function (st, i) {
             (st.ref || "").split(";").forEach(function (r) {
               r = r.trim();
@@ -18230,6 +18423,9 @@
               var gl = gg + "（" + fmtDist(st.distance) + "）";
               if (route.blocked.indexOf(gl) === -1) route.blocked.push(gl);
             }
+            /* 14.93：汽車模式不做重機禁行掃描（國道、快速道路都能走），
+               只留上面的谷關～德基 */
+            if (carScan) return;
             var cls = classifyForbiddenRoad(st.name, st.ref,
               st.destinations, st.exits, st.type, pts);
             if (cls.blocked) {
