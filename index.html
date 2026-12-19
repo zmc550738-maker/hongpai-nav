@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.93";
+      window.__APP_VERSION = "2026-12-14.94";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2582,7 +2582,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.93"></script>
+    <script src="lkroute.js?v=2026-12-14.94"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -11918,6 +11918,29 @@
           }
           return "";
         }
+        /* 14.94：汽車模式國道／快速公路主線上的岔路，這兩種不播、
+           照樣合併：(1) 在國道主線上，另一條路名含服務區／休息站／
+           停車區；(2) 在國道或快速公路主線上直行（前後同一條路），
+           另一條沒有路名。另一條是別的國道或快速公路（系統交流道）
+           照樣播。重機模式不受影響。 */
+        function lkMainlineKind(name) {
+          if (!name) return "";
+          if (isFreewayStepName(name, "")) return "freeway";
+          if (/快速公路|快速道路/.test(name)) return "express";
+          return "";
+        }
+        function lkCarForkSilent(fk, prev, e) {
+          if (!fk || !isCarMode() || !prev || !e ||
+              prev.ramp || e.ramp) return false;
+          var on = String(fk.otherName || "");
+          var mk = lkMainlineKind(prev.name || "");
+          if (mk === "freeway" && /服務區|休息站|停車區/.test(on))
+            return true;
+          if (!on && mk && prev.name && e.name &&
+              lkBaseName(prev.name) === lkBaseName(e.name))
+            return true;
+          return false;
+        }
         /* LK plan → 與 parseOsrmRoute 相同格式的 route 物件 */
         function lkRouteFromPlan(plan, origin, dest, avoidMountain) {
           var geo = plan.geometry;
@@ -11971,6 +11994,7 @@
                  的分岔照播 */
               if (fk && fk.otherRamp && !prev.ramp && !e.ramp &&
                   !(fk.otherForbidden && !isCarMode())) fk = null;
+              if (fk && lkCarForkSilent(fk, prev, e)) fk = null;
             }
             var breakHere = !cur || Math.abs(delta) >= 30 ||
               nameChange || rampChange || !!fk ||
