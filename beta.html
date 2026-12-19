@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.94";
+      window.__APP_VERSION = "2026-12-14.95";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2582,7 +2582,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.94"></script>
+    <script src="lkroute.js?v=2026-12-14.95"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -7453,11 +7453,97 @@
           if (!ref && /路$|街$|大道$/.test(st.name || "")) return false;
           return !ref;
         }
+        /* 14.95：匯入含通行權的導航王資料包（LKG6）時，非導航王
+           路線的可疑路段先用導航王路網判定：沿這一段每 100 公尺
+           找最近的路網邊（30 公尺內、方向相符），每一點都落在
+           重機可走（ACC 重機位元有、沒有旗標 8）的邊上、旁邊
+           10 公尺內沒有重機不能走的邊（上下層分不出來）、路名
+           也對得上，才算導航王判定可走，不送 Valhalla；有一點
+           查不到或不確定就照舊送查。LKG4／LKG5 沒有國道邊，
+           旁邊的平面路會被誤認成可走，所以不用這個判定。 */
+        function lkMotoEdgeAt(G, lat, lng, heading) {
+          var xy = LK.tm2Fwd(lat, lng);
+          var cx = Math.floor(xy[0] / 1000), cy = Math.floor(xy[1] / 1000);
+          var bestOk = null, bestBad = null, seen = {};
+          for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
+            var lst = G.edgeCell(cx + dx, cy + dy); if (!lst) continue;
+            for (var j = lst.from; j < lst.to; j++) {
+              var e = lst.items[j];
+              if (seen[e]) continue;
+              seen[e] = 1;
+              var pts = LK.edgeShape(G, e);
+              for (var q = 0; q + 1 < pts.length; q++) {
+                var ax = pts[q][0], ay = pts[q][1];
+                var vx = pts[q + 1][0] - ax, vy = pts[q + 1][1] - ay;
+                var L2 = vx * vx + vy * vy;
+                var t = L2 ? Math.max(0, Math.min(1,
+                  ((xy[0] - ax) * vx + (xy[1] - ay) * vy) / L2)) : 0;
+                var d = Math.hypot(xy[0] - ax - t * vx, xy[1] - ay - t * vy);
+                if (d > 30) continue;
+                if (heading != null && L2) {
+                  var brg = (Math.atan2(vx, vy) * 180 / Math.PI + 360) % 360;
+                  var df = Math.abs(((heading - brg) % 360 + 540) % 360 - 180);
+                  if (!(df <= 45 || (!(G.F[e] & 16) && df >= 135))) continue;
+                }
+                var ok = !(G.F[e] & 8) && !!(G.ACC[e] & 2);
+                if (ok) { if (!bestOk || d < bestOk.d) bestOk = { e: e, d: d }; }
+                else if (!bestBad || d < bestBad.d) bestBad = { e: e, d: d };
+              }
+            }
+          }
+          if (!bestOk) return null;
+          if (bestBad && bestBad.d <= bestOk.d + 10) return null;
+          return { name: G.names[G.NM[bestOk.e]] || "", d: bestOk.d };
+        }
+        function lkStepMotoOk(route, st) {
+          if (st._lkMotoOk !== undefined) return st._lkMotoOk;
+          st._lkMotoOk = false;
+          var G = LK_GRAPH;
+          if (!G || !G.ACC || !G.edgeCell || !window.LK || !LK.edgeShape ||
+              isCarMode() || !route || route.source === "lk") return false;
+          var a = st.cum || 0, b = a + (st.distance || 0);
+          var pts = stepGeometryPoints(route.latlngs, route.cum, a, b);
+          if (!pts || pts.length < 2) return false;
+          var samples = [], acc = 1e9;
+          for (var i = 0; i + 1 < pts.length; i++) {
+            var seg = haversineKm(pts[i], pts[i + 1]) * 1000;
+            if (seg < 1) continue;
+            if (acc >= 100) {
+              samples.push({ lat: (pts[i].lat + pts[i + 1].lat) / 2,
+                             lng: (pts[i].lng + pts[i + 1].lng) / 2,
+                             hd: bearingDeg(pts[i], pts[i + 1]) });
+              acc = 0;
+            }
+            acc += seg;
+          }
+          if (!samples.length || samples.length > 300) return false;
+          var stName = String(st.name || "").trim();
+          var nameHit = !stName;
+          for (var k = 0; k < samples.length; k++) {
+            var hit = lkMotoEdgeAt(G, samples[k].lat, samples[k].lng,
+                                   samples[k].hd);
+            if (!hit) return false;
+            /* 沒有路名的段（常是匝道）要貼得更近才算 */
+            if (!stName && hit.d > 15) return false;
+            if (stName && hit.name &&
+                (hit.name.indexOf(lkBaseName(stName)) !== -1 ||
+                 stName.indexOf(lkBaseName(hit.name)) !== -1))
+              nameHit = true;
+          }
+          if (!nameHit) return false;
+          st._lkMotoOk = true;
+          return true;
+        }
+        /* 可疑路段：路名／類別看起來可疑，而且導航王判定不了 */
+        function vhStepNeedsCheck(route, st) {
+          if (!vhStepSuspect(st)) return false;
+          return !lkStepMotoOk(route, st);
+        }
         /* 可疑路段里程區間（公尺），前後各擴 300m 看銜接，合併重疊 */
         function vhSuspectRanges(route) {
           var ranges = [];
           (route.steps || []).forEach(function (st) {
-            if (!vhStepSuspect(st)) return;
+            if (!vhStepNeedsCheck(route, st)) return;
             var a = Math.max(0, (st.cum || 0) - 300);
             var b = (st.cum || 0) + (st.distance || 0) + 300;
             var last = ranges[ranges.length - 1];
@@ -7492,7 +7578,7 @@
           if (!rg) return "未知路段";
           var names = [];
           (route.steps || []).forEach(function (st) {
-            if (!vhStepSuspect(st)) return;
+            if (!vhStepNeedsCheck(route, st)) return;
             var a = st.cum || 0, b = a + (st.distance || 0);
             if (b < rg[0] || a > rg[1]) return;
             var nm = (st.name || "").trim() || (st.ref || "").trim() ||
@@ -7698,6 +7784,8 @@
           var deadlineAt = Date.now() + (opts.deadlineMs || 22000);
           var settled = {};
           route._vhVerifying = true;
+          /* 14.95：從第一次複查開始計時，失敗次數另計 */
+          if (!route._vhFirstAt) route._vhFirstAt = Date.now();
           var allPromise = Promise.all(idxs.map(function (idx) {
             var pts = rangePts[idx];
             var key = vhRangeKey(pts), hit = vhRangeCacheGet(key);
@@ -7786,13 +7874,36 @@
                         failedIdx: failedIdx, failedLabels: failedLabels,
                         rangeBad: rangeBad };
             route._vh = res;
-            if (res.ok) vhCachePut(route._vhKey, res);
+            if (res.ok) {
+              vhCachePut(route._vhKey, res);
+              route._vhFailCount = 0;
+            } else {
+              route._vhFailCount = (route._vhFailCount || 0) + 1;
+              /* 14.95：出發前失敗：更新開始按鈕、還沒到門檻就再補查 */
+              if (!nav.navigating && nav.route === route)
+                setTimeout(function () { vhAfterFailPreNav(route); }, 0);
+            }
             return res;
           }, function (err) {
             route._vhVerifying = false;
             throw err;
           });
           return route._vhPromise;
+        }
+        /* 14.95：出發前複查失敗：更新判定與開始按鈕（到 60 秒或
+           3 次就開放），還沒到門檻就 3 秒後再補查一次 */
+        function vhAfterFailPreNav(route) {
+          if (nav.navigating || nav.route !== route) return;
+          if (route._vh && route._vh.bad && route._vh.bad.length) return;
+          vhRefreshStartState(route);
+          if ((route._vhFailCount || 0) < VH_GIVEUP_TRIES &&
+              !route._vhRetryTimer && !route._vhVerifying) {
+            route._vhRetryTimer = setTimeout(function () {
+              route._vhRetryTimer = 0;
+              if (!nav.navigating && nav.route === route)
+                vhBackgroundRecheck(route);
+            }, 3000);
+          }
         }
         /* 背景補查未完成段：開始導航後（或重規劃換上新路線後）呼叫。
            初查還在跑就等它結束再看缺哪段；補查抓到禁行路段就用
@@ -7832,6 +7943,17 @@
                 showVhState("ok");
                 applyPlannedRoute(route);
               }
+              return;
+            }
+            /* 14.95：出發前（導航王路線已開放開始時）背景複查抓到
+               禁行路段：記進 blocked 重新套用，擋下開始並顯示原因 */
+            if (res.bad && res.bad.length && !nav.navigating &&
+                nav.route === route) {
+              route.blocked = route.blocked || [];
+              res.bad.forEach(function (l) {
+                if (route.blocked.indexOf(l) === -1) route.blocked.push(l);
+              });
+              applyPlannedRoute(route);
               return;
             }
             /* 已抓到禁行段也要繼續補查剩下的未查段 */
@@ -15447,6 +15569,63 @@
           return isCarMode() || !!(route && route._vh && route._vh.ok &&
             !(route._vh.bad && route._vh.bad.length));
         }
+        /* 14.95：導航王路網路線（source "lk"）規劃時已用 LK 的重機
+           通行位元與禁行旗標排除禁行邊，又過了完整禁行掃描，
+           不等 Valhalla 就開放開始導航；Valhalla 背景照查，
+           查到禁行照樣警告並換線（查到時 blocked 有值就不算）。 */
+        function routeLkChecked(route) {
+          return !isCarMode() && !!route && route.source === "lk" &&
+            !(route.blocked && route.blocked.length) &&
+            !(route._vh && route._vh.bad && route._vh.bad.length);
+        }
+        /* 14.95：非導航王路線，Valhalla 從開始複查起連續失敗超過
+           60 秒、或失敗滿 3 次，開放開始按鈕（按下要再確認） */
+        var VH_GIVEUP_MS = 60000, VH_GIVEUP_TRIES = 3;
+        function routeVhGaveUp(route) {
+          if (isCarMode() || !route || route.source === "lk") return false;
+          if (routeVhConfirmed(route)) return false;
+          if (route.blocked && route.blocked.length) return false;
+          var vh = route._vh;
+          /* 至少失敗過一次才算；補查進行中也照算（60 秒門檻） */
+          if (!vh || vh.ok || (vh.bad && vh.bad.length)) return false;
+          return (route._vhFailCount || 0) >= VH_GIVEUP_TRIES ||
+            (!!route._vhFirstAt &&
+             Date.now() - route._vhFirstAt >= VH_GIVEUP_MS);
+        }
+        function routeStartReady(route) {
+          return routeVhConfirmed(route) || routeLkChecked(route) ||
+            routeVhGaveUp(route);
+        }
+        var VH_GIVEUP_CONFIRM_TEXT =
+          "道路等級複查未完成，已通過路名掃描，請出發前確認轉彎步驟沒有國道。仍要出發？";
+        /* 只更新判定標題與開始按鈕（不重畫地圖），複查失敗重試、
+           到 60 秒時用；導航中或路線已換掉就不動 */
+        function vhRefreshStartState(route) {
+          if (!route || nav.navigating || nav.route !== route) return;
+          if (route.blocked && route.blocked.length) return;
+          verdictFromRoute(route);
+          setStartBtnForRoute(route);
+        }
+        function setStartBtnForRoute(route) {
+          var vhOk = routeVhConfirmed(route);
+          var ready = routeStartReady(route);
+          navStartBtn.disabled = !ready;
+          navStartBtn.textContent = vhOk || routeLkChecked(route)
+            ? "開始全螢幕導航"
+            : ready ? "開始全螢幕導航（道路等級複查未完成）"
+            : "道路等級複查未完成，請稍候";
+          /* 還在等 60 秒門檻：時間到再更新一次按鈕 */
+          if (!ready && !isCarMode() && route._vhFirstAt &&
+              route._vh && !route._vh.ok && !route._vhGiveUpTimer) {
+            var wait = VH_GIVEUP_MS - (Date.now() - route._vhFirstAt);
+            if (wait > 0) {
+              route._vhGiveUpTimer = setTimeout(function () {
+                route._vhGiveUpTimer = 0;
+                vhRefreshStartState(route);
+              }, wait + 200);
+            }
+          }
+        }
         function replanDoneHtml(route) {
           if (isCarMode()) return "<strong>✅ 已換新路線</strong>";
           if (!routeVhConfirmed(route))
@@ -15488,6 +15667,10 @@
             verdictBox.className = "verdict bad";
             verdictBox.innerHTML =
               '<div class="verdict-title">✕ 路線含禁行路段，已擋下</div>';
+          } else if (!routeVhConfirmed(route) && routeLkChecked(route)) {
+            verdictBox.className = "verdict ok";
+            verdictBox.innerHTML =
+              '<div class="verdict-title">✓ 導航王路網已檢查重機可走（道路等級複查背景進行）</div>';
           } else if (!routeVhConfirmed(route)) {
             verdictBox.className = "verdict wait";
             verdictBox.innerHTML =
@@ -15547,12 +15730,15 @@
             navBanner.hidden = true;
           } else {
             var vhOk = routeVhConfirmed(route);
-            verdictBox.className = vhOk ? "verdict ok" : "verdict wait";
+            var lkOk = routeLkChecked(route);
+            verdictBox.className = vhOk || lkOk ? "verdict ok" : "verdict wait";
             verdictBox.innerHTML = isCarMode()
               ? '<div class="verdict-title">🚗 汽車模式（會走國道）</div>'
               : vhOk
                 ? '<div class="verdict-title">✓ 已確認全程無國道</div>'
-                : '<div class="verdict-title">⏳ 路名掃描通過，道路等級複查未完成</div>';
+                : lkOk
+                  ? '<div class="verdict-title">✓ 導航王路網已檢查重機可走（道路等級複查背景進行）</div>'
+                  : '<div class="verdict-title">⏳ 路名掃描通過，道路等級複查未完成</div>';
             /* 14.60 畫面簡潔：上方標題已寫「已確認全程無國道」，
                重機只留國3甲、台9丁的額外提醒；汽車模式維持原說明 */
             var confirm = isCarMode() ? safeConfirmHtml(route) : "";
@@ -15564,16 +15750,21 @@
               confirm += "提醒：本路線含約 " + fmtDist(route.warn9ding) +
                 " 的台9丁舊蘇花路段（紅牌合法可走，但彎道多、路幅較窄），其餘走台9線蘇花改。隧道速限與施工管制以公路局公告為準。";
             }
-            showNavAlert(confirm, vhOk ? "ok" : false);
-            /* .73：複查未完成不宣稱已確認，也不開放開始；
-               複查完成後 applyPlannedRoute 會重新開放。 */
+            showNavAlert(confirm, vhOk || lkOk ? "ok" : false);
+            /* .73：複查未完成不宣稱已確認；14.95：導航王路線直接
+               開放開始，其他路線複查失敗 60 秒或 3 次後開放（按下
+               要確認）。出發前最多補查到放棄門檻為止，之後等開始
+               導航再背景補查。 */
             if (!vhOk && route._vh && !route._vh.ok &&
-                !route._vhVerifying && !nav.navigating) {
-              setTimeout(function () { vhBackgroundRecheck(route); }, 3000);
+                !route._vhVerifying && !nav.navigating &&
+                (route._vhFailCount || 0) < VH_GIVEUP_TRIES &&
+                !route._vhRetryTimer) {
+              route._vhRetryTimer = setTimeout(function () {
+                route._vhRetryTimer = 0;
+                vhBackgroundRecheck(route);
+              }, 3000);
             }
-            navStartBtn.disabled = !vhOk;
-            navStartBtn.textContent = vhOk
-              ? "開始全螢幕導航" : "道路等級複查未完成，請稍候";
+            setStartBtnForRoute(route);
             var first = route.steps[0];
             navBanner.hidden = false;
             setNavArrow(first ? first.arrow : "straight");
@@ -17946,11 +18137,16 @@
             applyPlannedRoute(nav.route);
             return;
           }
-          if (!resumeState && !routeVhConfirmed(nav.route)) {
-            applyPlannedRoute(nav.route);
-            showNavAlert("<strong>道路等級複查未完成</strong>，完成後才能開始導航。", true);
-            vhBackgroundRecheck(nav.route);
-            return;
+          if (!resumeState && !routeVhConfirmed(nav.route) &&
+              !routeLkChecked(nav.route)) {
+            if (!routeVhGaveUp(nav.route)) {
+              applyPlannedRoute(nav.route);
+              showNavAlert("<strong>道路等級複查未完成</strong>，完成後才能開始導航。", true);
+              vhBackgroundRecheck(nav.route);
+              return;
+            }
+            /* 14.95：複查連續失敗：確認後才出發，出發後背景補查 */
+            if (!window.confirm(VH_GIVEUP_CONFIRM_TEXT)) return;
           }
           hideDangerOverlay();
           nav.danger.suppressedUntil = 0;
@@ -18077,7 +18273,9 @@
                     ? "汽車模式開始導航，會走國道，" + fmtDist(nav.route.distance)
                     : routeVhConfirmed(nav.route)
                       ? "開始導航，全程無國道，" + fmtDist(nav.route.distance)
-                      : "開始導航，道路等級複查未完成，" + fmtDist(nav.route.distance)) +
+                      : routeLkChecked(nav.route)
+                        ? "開始導航，導航王路網已檢查，" + fmtDist(nav.route.distance)
+                        : "開始導航，道路等級複查未完成，" + fmtDist(nav.route.distance)) +
                   (routeMountainControl(nav.route).length
                     ? "。" + MOUNTAIN_CONTROL_TEXT +
                       (routeHasZhonghengEast(nav.route)
