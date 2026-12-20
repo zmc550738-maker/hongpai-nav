@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.95";
+      window.__APP_VERSION = "2026-12-14.96";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2582,7 +2582,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.95"></script>
+    <script src="lkroute.js?v=2026-12-14.96"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -3746,9 +3746,52 @@
             (place.preciseNote ? '<span class="suggest-precise">✓ ' + escapeHtml(place.preciseNote) + "</span>" : "") +
             (place.approxNote ? '<span class="suggest-approx">⚠ ' + escapeHtml(place.approxNote) + "</span>" : "");
         }
+        /* 14.96：iPhone 跳鍵盤時 dvh 不會變小，候選清單下半部被
+           鍵盤蓋住、滑不到最後幾筆。清單顯示時、visualViewport
+           resize／scroll 時，用 visualViewport.height＋offsetTop
+           減清單頂端位置再減 12px 算出看得到的高度，設成清單的
+           max-height（最小 160px，最大照舊 460px）。看得到的高度
+           不到 240px 時，先把輸入框捲到畫面上方（每次顯示只捲
+           一次）再算。沒有 visualViewport 時維持原本 CSS。 */
+        function fitSuggestBox(target, allowScroll) {
+          var els = placeEls[target];
+          var vv = window.visualViewport;
+          if (!els || !els.box || els.box.hidden || !vv) return;
+          var box = els.box;
+          function avail() {
+            return vv.height + vv.offsetTop -
+              box.getBoundingClientRect().top - 12;
+          }
+          var h = avail();
+          if (allowScroll && h < 240 && !box._vvScrolled &&
+              els.input && els.input.scrollIntoView) {
+            box._vvScrolled = true;
+            try { els.input.scrollIntoView({ block: "start" }); }
+            catch (e) { els.input.scrollIntoView(true); }
+            h = avail();
+          }
+          box.style.maxHeight = Math.min(460, Math.max(160, Math.floor(h))) + "px";
+        }
+        /* 清單已開著才跳鍵盤（resize）也可以捲一次輸入框；
+           使用者自己捲畫面（scroll）只重算高度、不捲 */
+        function fitVisibleSuggestBoxes(allowScroll) {
+          ["origin", "destination"].forEach(function (t) {
+            fitSuggestBox(t, allowScroll === true);
+          });
+        }
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener("resize", function () {
+            fitVisibleSuggestBoxes(true);
+          });
+          window.visualViewport.addEventListener("scroll", function () {
+            fitVisibleSuggestBoxes(false);
+          });
+        }
         function hideSuggest(target) {
           var els = placeEls[target];
           els.box.hidden = true;
+          els.box._vvScrolled = false;
+          els.box.style.maxHeight = "";
           els.input.setAttribute("aria-expanded", "false");
           placeSearchState[target].active = -1;
         }
@@ -3839,6 +3882,7 @@
           els.box.innerHTML = html;
           els.box.hidden = false;
           els.input.setAttribute("aria-expanded", "true");
+          fitSuggestBox(target, true);
           els.box.querySelectorAll(".suggest-item").forEach(function (btn) {
             var idx = Number(btn.getAttribute("data-idx"));
             bindSuggestTap(btn, function () {
@@ -3873,6 +3917,7 @@
             "";
           els.box.hidden = false;
           els.input.setAttribute("aria-expanded", "true");
+          fitSuggestBox(target, true);
         }
         function showRecentPlaces(target) {
           var recent = loadRecentPlaces();
