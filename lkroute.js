@@ -13,6 +13,7 @@
        opts.avoidMountain（預設 true）：山區管制框內路段權重 ×8（山路卡設 false）
        opts.spacing：導引點間距（公尺，預設 6000）
        谷關～德基（旗標 8）一律不走
+   - v7：forkAt 左右改看分開後的實際路形（多一個選填參數 ahead）
    - LK.forkAt(G, lat, lng, inBearing, outBearing)：分岔時回傳 {side, otherName, otherRamp, otherLevel}，否則 null
    - LK.roadAt(G, lat, lng, heading)：目前所在路段 {name, level, distM, limit, mtn}（mtn＝山區管制框內）
        limit：速限 km/h，0＝未知（LKG4 或上下層重疊且速限不同時為 0）
@@ -431,7 +432,72 @@
      { side: "left"|"right"（要走的這條在另一條的哪一邊）,
        otherName, otherRamp, otherLevel }；不是分岔回傳 null。
      這種地方即使同路名、小偏轉也要播「靠左／靠右」 */
-  function forkAt(G, lat, lng, inBearing, outBearing, mode) {
+  /* v7：從節點沿弧往前走 len 公尺的取樣點（每 STEP 公尺一點，TM2）；
+     弧太短就接偏轉最小的下一條 */
+  var FK_STEP = 20, FK_N = 10;
+  function arcAhead(G, a0, mask) {
+    var out = [], a = a0, px = null, py = null, acc = 0, want = FK_STEP;
+    for (var hop = 0; hop < 12 && out.length < FK_N; hop++) {
+      var ar = G.ARC[a], e = ar & 0x7fffffff, rev = !!(ar & 0x80000000);
+      var pts = edgeShape(G, e); if (rev) pts = pts.slice().reverse();
+      for (var i = 0; i < pts.length && out.length < FK_N; i++) {
+        var x = pts[i][0], y = pts[i][1];
+        if (px != null) {
+          var L = Math.sqrt((x - px) * (x - px) + (y - py) * (y - py));
+          while (L > 0 && acc + L >= want && out.length < FK_N) {
+            var t = (want - acc) / L;
+            out.push([px + (x - px) * t, py + (y - py) * t]); want += FK_STEP;
+          }
+          acc += L;
+        }
+        px = x; py = y;
+      }
+      if (out.length >= FK_N) break;
+      var node = rev ? G.EU[e] : G.EV[e], ib = arcEndBrg(G, a), best = -1, bd = 60;
+      for (var b = G.OFF[node]; b < G.OFF[node + 1]; b++) {
+        var eb = G.ARC[b] & 0x7fffffff;
+        if (eb === e || !edgeOk(G, eb, mask)) continue;
+        var dd = Math.abs(((arcStartBrg(G, b) - ib) % 360 + 540) % 360 - 180);
+        if (dd < bd) { bd = dd; best = b; }
+      }
+      if (best < 0) break;
+      a = best;
+    }
+    return out;
+  }
+  /* 兩條路真正分開（≥6 公尺）的第一點，看哪條在左哪條在右；
+     起點方向幾乎平行的匝道口只看方位會判反。判不出回 "" */
+  function sideByShape(G, node, pm, po) {
+    var x0 = G.XY[2 * node], y0 = G.XY[2 * node + 1];
+    for (var i = 0; i < pm.length && i < po.length; i++) {
+      var dx = pm[i][0] - po[i][0], dy = pm[i][1] - po[i][1];
+      if (dx * dx + dy * dy < 36) continue;
+      /* 前進方向 × 相對位移：正為左 */
+      var fx = (pm[i][0] + po[i][0]) / 2 - x0, fy = (pm[i][1] + po[i][1]) / 2 - y0;
+      return fx * dy - fy * dx > 0 ? "left" : "right";
+    }
+    return "";
+  }
+  /* ahead（可省略）：要走的路線往前約 200 公尺的 {lat,lng} 點，
+     用來確認哪一條才是要走的 */
+  function resampleAhead(ahead) {
+    var out = [], px = null, py = null, acc = 0, want = FK_STEP;
+    for (var i = 0; i < ahead.length && out.length < FK_N; i++) {
+      var q = tm2Fwd(ahead[i].lat, ahead[i].lng);
+      var x = q[0] !== undefined ? q[0] : q.x, y = q[1] !== undefined ? q[1] : q.y;
+      if (px != null) {
+        var L = Math.sqrt((x - px) * (x - px) + (y - py) * (y - py));
+        while (L > 0 && acc + L >= want && out.length < FK_N) {
+          var t = (want - acc) / L;
+          out.push([px + (x - px) * t, py + (y - py) * t]); want += FK_STEP;
+        }
+        acc += L;
+      }
+      px = x; py = y;
+    }
+    return out;
+  }
+  function forkAt(G, lat, lng, inBearing, outBearing, mode, ahead) {
     var mask = modeMask(mode);
     var n = nearest(G, lat, lng, mode);
     if (!n || n.distM > 25) return null;
@@ -444,16 +510,30 @@
       if (inBearing != null && Math.abs(diff(b, inBearing)) >= 150) continue;  /* 回頭方向 */
       var d = diff(b, outBearing);
       if (Math.abs(d) > 35) continue;
-      var item = { d: d, e: e, ok: edgeOk(G, e, mask) };
+      var item = { d: d, e: e, a: a, ok: edgeOk(G, e, mask) };
       /* 要走的那條只從可通行的邊挑；不可通行的（例如重機模式下的國道
          匝道）只當「另一條」，App 應該提醒別走錯 */
       if (item.ok && (!mine || Math.abs(d) < Math.abs(mine.d))) { if (mine) others.push(mine); mine = item; }
       else others.push(item);
     }
     if (!mine || !others.length) return null;
+    var pre = ahead && ahead.length > 1 ? resampleAhead(ahead) : null;
+    if (pre && pre.length) {
+      var all = [mine].concat(others), bs = Infinity, bi = 0;
+      all.forEach(function (it, i) {
+        if (!it.ok) return;
+        var pa = arcAhead(G, it.a, mask), m = Math.min(pa.length, pre.length), sum = 0;
+        if (!m) return;
+        for (var q = 0; q < m; q++) sum += Math.sqrt(Math.pow(pa[q][0] - pre[q][0], 2) + Math.pow(pa[q][1] - pre[q][1], 2));
+        if (sum / m < bs - 0.5) { bs = sum / m; bi = i; }
+      });
+      mine = all[bi]; others = all.filter(function (x, i) { return i !== bi; });
+    }
     var o = others[0];
     for (var k = 1; k < others.length; k++) if (Math.abs(others[k].d - mine.d) < Math.abs(o.d - mine.d)) o = others[k];
-    return { side: (o.d - mine.d) > 0 ? "left" : "right",
+    var shaped = sideByShape(G, n.node, pre && pre.length ? pre : arcAhead(G, mine.a, mask),
+                             arcAhead(G, o.a, o.ok ? mask : 3));
+    return { side: shaped ? shaped : (o.d - mine.d) > 0 ? "left" : "right",
              otherName: G.names[G.NM[o.e]] || "", otherRamp: !!(G.F[o.e] & 4),
              otherLevel: (G.F[o.e] >> 5) & 3,
              otherForbidden: !o.ok };
