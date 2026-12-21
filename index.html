@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.96";
+      window.__APP_VERSION = "2026-12-14.97";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1028,7 +1028,8 @@
       @media (prefers-reduced-motion: reduce) {
         #camBanner.overspeed { animation: none; }
       }
-      #camBanner .cam-speed { font-weight: 900; }
+      /* 14.97：目前車速（數字＋km/h）不拆成兩行；放不下時 JS 縮小整行字 */
+      #camBanner .cam-speed { font-weight: 900; white-space: nowrap; }
       #camBanner.overspeed .cam-speed { font-size: 1.55em; }
       body.cam-overspeed #statSpeed { font-size: 1.45em; color: #ff5c73; }
       /* 14.64：速限圓牌（導航王路網 LKG5 才有速限），放在目前速度左邊 */
@@ -2582,7 +2583,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.96"></script>
+    <script src="lkroute.js?v=2026-12-14.97"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -8681,6 +8682,18 @@
           route._camDataVersion = camDataVersion;
           return out;
         }
+        /* 14.97：測速地點文字開頭重複（約 240 筆，例：「國道三號
+           國道三號南向342.1公里」「花蓮縣吉安鄉花蓮縣吉安鄉中央路
+           與稻香路口」）只在顯示時去掉，不改 BUILTIN_CAMERAS 本身。
+           開頭一段（至少 2 字）緊接著原樣重複一次才去掉。目前語音
+           不念地點，所以只有畫面用到。 */
+        function camAddrText(addr) {
+          var t = String(addr || "");
+          for (var L = Math.floor(t.length / 2); L >= 2; L--) {
+            if (t.substr(0, L) === t.substr(L, L)) return t.substr(L);
+          }
+          return t;
+        }
         function cameraVoiceText(cam, dist, speedKmh, stage) {
           var kind = cam.interval ? "區間測速" : "測速照相";
           var text;
@@ -8695,6 +8708,18 @@
         }
         /* CAMERA-ALERT-END */
 
+        /* 14.97：車速放不下一行時，整行字逐步縮小（最小 65%） */
+        function fitCamSpeedLine() {
+          var el = camBannerSubEl;
+          if (!el) return;
+          el.style.fontSize = "";
+          var sp = el.querySelector ? el.querySelector(".cam-speed") : null;
+          if (!sp || !el.clientWidth) return;
+          var base = parseFloat(window.getComputedStyle(el).fontSize) || 18;
+          for (var k = 1; k <= 7 && sp.offsetWidth > el.clientWidth; k++) {
+            el.style.fontSize = (base * (1 - 0.05 * k)).toFixed(1) + "px";
+          }
+        }
         function hideCamBanner() {
           nav.camActiveId = null;
           nav.camBannerKey = "";
@@ -9151,7 +9176,7 @@
             (speedKmh != null ? "・目前 <span class=\"cam-speed\">" +
               Math.round(speedKmh) + " km/h</span>" : "") +
             (over ? "・超速！請減速" : cam.interval ? "・請保持速限內" : "") +
-            (cam.addr ? "・" + escapeHtml(cam.addr) : "");
+            (cam.addr ? "・" + escapeHtml(camAddrText(cam.addr)) : "");
           var key = cam.id + "|" + title + "|" + sub + "|" + level;
           if (key !== nav.camBannerKey) {
             nav.camBannerKey = key;
@@ -9161,6 +9186,9 @@
             camBannerEl.className = (cam.interval ? "interval " : "") +
               (over ? "overspeed" : "level-" + level);
             document.body.classList.toggle("cam-overspeed", !!over);
+            camBannerEl.hidden = false;
+            /* 顯示、套上超速字級之後才量得到寬度 */
+            fitCamSpeedLine();
           }
           camBannerEl.hidden = false;
         }
@@ -9216,6 +9244,14 @@
         }
 
         /* 14.89：畫面上的指示＝語音指示＋岔路加註（加註不播） */
+        function forkStraightText(step) {
+          var names = signDestinations(step);
+          var road = roadLabel(step);
+          if (names.length) return "保持直行，往" + names.join("、");
+          if (road) return "保持直行，往" + road;
+          var ex = String((step && step.exits) || "").split(/[;,、]/)[0].trim();
+          return ex ? "保持直行，出口" + ex : "保持直行";
+        }
         function stepScreenText(step) {
           if (!step) return "";
           return (step.instruction || "") + (step.lkNote || "");
@@ -9260,7 +9296,8 @@
             case "fork":
               if (side === "left") return "靠左走" + (sign || toward);
               if (side === "right") return "靠右走" + (sign || toward);
-              return "直行" + (sign || toward);
+              /* 14.97：岔路沒有左右方向：「保持直行，往○○」 */
+              return forkStraightText(step);
             case "end of road":
               if (mod.indexOf("left") !== -1) return "路口左轉" + into;
               if (mod.indexOf("right") !== -1) return "路口右轉" + into;
@@ -9481,6 +9518,14 @@
                 lat: s.maneuver.location ? s.maneuver.location[1] : null,
                 lng: s.maneuver.location ? s.maneuver.location[0] : null
               };
+              /* 14.97：岔路示意圖判斷另一條分支在哪一側用：留機動點
+                 路口的各方向方位（bearings／entry／in／out） */
+              var ix0 = s.intersections && s.intersections[0];
+              if (st.type === "fork" && ix0 && ix0.bearings) {
+                st.ix = { bearings: ix0.bearings.slice(),
+                          entry: (ix0.entry || []).slice(),
+                          "in": ix0["in"], out: ix0.out };
+              }
               st.instruction = instructionFor(st);
               st.arrow = arrowFor(st);
               steps.push(st);
@@ -14247,6 +14292,26 @@
         var POS_MARKER_HTML = '<div class="pos-marker bike">' +
           '<svg class="pos-bike" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 46" width="39" height="64" aria-hidden="true"><rect x="11.6" y="0.8" width="4.8" height="10" rx="2.4" fill="#1b1f24" stroke="#0b1118" stroke-width="1"/><rect x="11.2" y="34.4" width="5.6" height="11" rx="2.8" fill="#1b1f24" stroke="#0b1118" stroke-width="1"/><path d="M5.2 14.4H22.8" stroke="#0b1118" stroke-width="2.4" stroke-linecap="round"/><ellipse cx="5.6" cy="12.4" rx="1.9" ry="1.1" fill="#0b1118"/><ellipse cx="22.4" cy="12.4" rx="1.9" ry="1.1" fill="#0b1118"/><path d="M14 4.4C16.8 5.4 19.2 8.4 20 12.4L20.5 17C20.5 19 19 20.6 18.6 23L18.2 31C18 34.5 16.4 38.4 14 39.4C11.6 38.4 10 34.5 9.8 31L9.4 23C9 20.6 7.5 19 7.5 17L8 12.4C8.8 8.4 11.2 5.4 14 4.4Z" fill="#e3242b" stroke="#0b1118" stroke-width="1.2" stroke-linejoin="round"/><path d="M14 6.4C15.8 7.2 17.2 9.1 17.6 11.5H10.4C10.8 9.1 12.2 7.2 14 6.4Z" fill="#e6ecf2"/><path d="M11.6 28H16.4L16 33.2C15.7 35 14.9 36.1 14 36.3C13.1 36.1 12.3 35 12 33.2Z" fill="#20262e"/><rect x="12.5" y="37.3" width="3" height="1.3" rx="0.6" fill="#ffe1e3" stroke="#0b1118" stroke-width="0.4"/><path d="M10.6 22.6L7.4 15.6M17.4 22.6L20.6 15.6" stroke="#2b3440" stroke-width="2.3" stroke-linecap="round"/><ellipse cx="14" cy="25.6" rx="4.1" ry="4.4" fill="#2b3440" stroke="#0b1118" stroke-width="0.8"/><circle cx="14" cy="20.4" r="3.5" fill="#39444f" stroke="#fff" stroke-width="1"/><path d="M11.8 19.2C12.6 18 15.4 18 16.2 19.2" stroke="#9fd0ff" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg>' +
           '</div>';
+        /* 14.97：汽車模式的位置圖示（原創通用俯視轎車，車頭朝上），
+           重機模式維持上面的重機圖示 */
+        var POS_MARKER_CAR_HTML = '<div class="pos-marker bike car">' +
+          '<svg class="pos-bike" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 46" width="39" height="64" aria-hidden="true">' +
+          '<rect x="2.6" y="8.5" width="4.2" height="8.4" rx="1.6" fill="#1b1f24"/>' +
+          '<rect x="21.2" y="8.5" width="4.2" height="8.4" rx="1.6" fill="#1b1f24"/>' +
+          '<rect x="2.6" y="29.5" width="4.2" height="8.4" rx="1.6" fill="#1b1f24"/>' +
+          '<rect x="21.2" y="29.5" width="4.2" height="8.4" rx="1.6" fill="#1b1f24"/>' +
+          '<rect x="5" y="2.6" width="18" height="40.8" rx="7.5" fill="#1a73e8" stroke="#0b1118" stroke-width="1.2"/>' +
+          '<path d="M8.2 14.6C11.8 12.4 16.2 12.4 19.8 14.6L18.8 19.6H9.2Z" fill="#d6ebff" stroke="#0b1118" stroke-width="0.7" stroke-linejoin="round"/>' +
+          '<rect x="8.8" y="20.4" width="10.4" height="10.2" rx="2" fill="#155fc0" stroke="#0b1118" stroke-width="0.5"/>' +
+          '<path d="M9.2 31.4H18.8L19.6 35.4C16 37.4 12 37.4 8.4 35.4Z" fill="#d6ebff" stroke="#0b1118" stroke-width="0.7" stroke-linejoin="round"/>' +
+          '<ellipse cx="9" cy="5.2" rx="2.1" ry="1.1" fill="#fff6c2" stroke="#0b1118" stroke-width="0.4"/>' +
+          '<ellipse cx="19" cy="5.2" rx="2.1" ry="1.1" fill="#fff6c2" stroke="#0b1118" stroke-width="0.4"/>' +
+          '<rect x="7.4" y="40.6" width="3.4" height="1.3" rx="0.6" fill="#ff4d4f"/>' +
+          '<rect x="17.2" y="40.6" width="3.4" height="1.3" rx="0.6" fill="#ff4d4f"/>' +
+          '</svg></div>';
+        function posMarkerHtml() {
+          return isCarMode() ? POS_MARKER_CAR_HTML : POS_MARKER_HTML;
+        }
         /* 位置標記：向量地圖用貼地的標記，箭頭角度＝行進方向減地圖
            旋轉角（車頭朝上時箭頭固定朝上） */
         function makePosMarker(pos) {
@@ -14255,7 +14320,7 @@
             var el = document.createElement("div");
             el.style.width = "50px";
             el.style.height = "50px";
-            el.innerHTML = POS_MARKER_HTML;
+            el.innerHTML = posMarkerHtml();
             var mk = new maplibregl.Marker({ element: el, rotationAlignment: "map",
                                              pitchAlignment: "map" })
               .setLngLat([pos.lng, pos.lat]).addTo(nav.gl);
@@ -14267,7 +14332,7 @@
           }
           return L.marker([pos.lat, pos.lng], {
             icon: L.divIcon({ className: "",
-                              html: POS_MARKER_HTML,
+                              html: posMarkerHtml(),
                               iconSize: [50, 50], iconAnchor: [25, 25] })
           }).addTo(nav.map);
         }
@@ -14633,7 +14698,7 @@
           var el = document.createElement("div");
           el.style.width = "50px";
           el.style.height = "50px";
-          el.innerHTML = POS_MARKER_HTML;
+          el.innerHTML = posMarkerHtml();
           wrap.appendChild(el);
           var outer = document.createElement("div");
           outer.style.cssText = "transform:translateY(50%);";
@@ -15459,7 +15524,7 @@
               var popupHtml = '<div class="cam-popup"><b>' +
                   (cam.interval ? "區間測速" : "測速照相") +
                   "・速限 " + cam.limit + " km/h</b><br>" +
-                  escapeHtml(cam.addr) + "<br>拍攝方向：" +
+                  escapeHtml(camAddrText(cam.addr)) + "<br>拍攝方向：" +
                   cameraDirLabel(cam.dir) +
                   (cam.interval ? "<br>區間測速請全程保持速限內（資料僅標示單點，起訖以現場標誌為準）" : "") +
                   "</div>";
@@ -15867,6 +15932,8 @@
           }
           nav.vehicleMode = next;
           syncVehicleModeUi();
+          /* 14.97：位置圖示跟著換（下一個定位點重建） */
+          if (nav.posMarker) { nav.posMarker.remove(); nav.posMarker = null; }
           camGrid = null;
           clearInAppRoute();
           renderRouteModeInfo();
@@ -17271,6 +17338,64 @@
            下方；主線灰色車道、要走的路徑藍色加箭頭，上方
            出口方向（最多兩地名），下方剩餘距離進度條；
            通過分岔點後下一步驟接手、自然收起。 */
+        /* 14.97：岔路沒有左右方向（modifier 空或 straight）時，判斷
+           另一條分支在哪一側：(1) 有匯入導航王資料包時用 LK.forkAt
+           （它回的 side 是我們走的那側，另一條在反側）；(2) 沒有或
+           查不到時用 step 機動點路口的方位（OSRM intersections，
+           跟出去方向差 60° 內、可進入的另一條）；(3) 都判斷不出來
+           回空字串，示意圖只畫藍色直行。結果存在 step 上不重算。 */
+        function forkOtherSide(step) {
+          if (!step) return "";
+          if (step._forkOther !== undefined) return step._forkOther;
+          var res = "";
+          var m = step.maneuver || {};
+          var inB = m.bearing_before != null ? m.bearing_before : null;
+          var outBs = m.bearing_after != null ? [m.bearing_after] : [];
+          var route = nav.route;
+          if ((inB == null || !outBs.length) && route && route.latlngs &&
+              route.steps && route.steps.indexOf(step) !== -1 &&
+              step.cum != null) {
+            /* 沒有機動點方位：用路線幾何量；出去方向量 15 與 40 公尺
+               兩次，兩次判斷要一致才採用（兩條分支貼很近時常不一致） */
+            var pa = routePointAtCum(route, step.cum - 30);
+            var pc = routePointAtCum(route, step.cum);
+            if (pa && pc && inB == null) inB = bearingDeg(pa, pc);
+            if (pc && !outBs.length) {
+              [15, 40].forEach(function (dm) {
+                var pd = routePointAtCum(route, step.cum + dm);
+                if (pd) outBs.push(bearingDeg(pc, pd));
+              });
+            }
+          }
+          if (LK_GRAPH && window.LK && LK.forkAt && step.lat != null &&
+              step.lng != null && outBs.length) {
+            try {
+              var sides = outBs.map(function (ob) {
+                var fk = LK.forkAt(LK_GRAPH, step.lat, step.lng, inB, ob,
+                                   lkModeArg());
+                return fk && fk.side ? (fk.side === "left" ? "right" : "left") : "";
+              });
+              if (sides.every(function (x) { return x && x === sides[0]; }))
+                res = sides[0];
+            } catch (e) { res = ""; }
+          }
+          var ix = step.ix;
+          if (!res && ix && ix.bearings && ix.out != null &&
+              ix.bearings[ix.out] != null) {
+            var ob = ix.bearings[ix.out], best = null;
+            ix.bearings.forEach(function (b, i) {
+              if (i === ix.out || i === ix["in"]) return;
+              if (ix.entry && ix.entry[i] === false) return;
+              var dd = ((b - ob) % 360 + 540) % 360 - 180;
+              if (Math.abs(dd) <= 60 &&
+                  (best == null || Math.abs(dd) < Math.abs(best))) best = dd;
+            });
+            if (best != null && Math.abs(best) >= 3)
+              res = best > 0 ? "right" : "left";
+          }
+          step._forkOther = res;
+          return res;
+        }
         function rampDiagramHtml(step, distToNext, prevStep) {
           if (!isRampStep(step) || distToNext == null) return "";
           var cls = roadClassOfStep(prevStep);
@@ -17313,6 +17438,18 @@
               (cx + branchSide * 18) + " 52," + cx + " 26", blue);
             svg += path("M" + cx + " 30 L" + cx + " 6", blue);
             svg += head(cx, 8);
+          } else if (step.type === "fork" && !side) {
+            /* 14.97：沒有左右方向的岔路：藍色直行；判斷得出另一條
+               在哪側才在那一側畫一條灰色分支，判斷不出就不畫 */
+            var oSide = forkOtherSide(step);
+            if (oSide) {
+              var bxo = cx + (oSide === "left" ? -1 : 1) *
+                (lanes * laneW / 2 + 52);
+              svg += path("M" + cx + " " + H + " C" + cx + " 58," +
+                bxo + " 48," + bxo + " 10", gray);
+            }
+            svg += path("M" + cx + " " + H + " L" + cx + " 8", blue);
+            svg += head(cx, 8);
           } else if (step.type === "fork") {
             /* 岔路兩條都畫：要走的藍色加箭頭，另一條灰色 */
             var bxL = cx - (lanes * laneW / 2 + 52);
@@ -17342,7 +17479,8 @@
           }
           svg += "</svg>";
           var names = signDestinations(step);
-          var sign = names.length ? "往" + names.join("、")
+          var sign = (step.type === "fork" && !side) ? forkStraightText(step)
+            : names.length ? "往" + names.join("、")
             : (step.exits ? "出口" + String(step.exits).split(/[;,、]/)[0]
                : turnActionText(step));
           var pct = Math.max(0, Math.min(100,
@@ -20538,7 +20676,7 @@
           }
           list.push([+nav.currentPos.lat.toFixed(5), +nav.currentPos.lng.toFixed(5), t,
                      cam.limit || 0, speedKmh == null ? -1 : Math.round(speedKmh),
-                     cam.interval ? 1 : 0, String(cam.addr || "").slice(0, 40), cam.id]);
+                     cam.interval ? 1 : 0, camAddrText(cam.addr).slice(0, 40), cam.id]);
           rideSaveCurrent();
         }
         function rideEvent(type, text, force) {
@@ -20839,7 +20977,7 @@
                 var over = c[3] > 0 && c[4] > c[3];
                 return "<li>" + (c[5] ? "區間測速" : "測速") + "・速限 " + c[3] +
                   "・通過時 " + (c[4] >= 0 ? (over ? '<b class="ri-over">' + c[4] + " km/h</b>" : c[4] + " km/h") : "—") +
-                  (c[6] ? "・" + escapeHtml(c[6]) : "") + "</li>";
+                  (c[6] ? "・" + escapeHtml(camAddrText(c[6])) : "") + "</li>";
               }).join("") + "</ol></details>";
           }
           if (dv.hasLean || rd.leanL || rd.leanR) {
