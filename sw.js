@@ -30,7 +30,7 @@ function currentCache() {
       return caches.open(k).then(function (c) {
         return c.match(abs(DONE)).then(function (r) {
           return r ? r.text().then(function (t) {
-            return { cache: c, at: Number(t) || 0 };
+            return { cache: c, at: Number(t) || 0, v: k.slice(PREFIX.length) };
           }) : null;
         });
       });
@@ -38,7 +38,7 @@ function currentCache() {
   }).then(function (list) {
     var best = null;
     list.forEach(function (x) { if (x && (!best || x.at > best.at)) best = x; });
-    return best ? best.cache : null;
+    return best;
   });
 }
 
@@ -97,16 +97,21 @@ self.addEventListener("message", function (e) {
   }));
 });
 
-/* 先網路；失敗、伺服器錯誤或太久沒回應才用存檔 */
-function networkFirst(req, saved) {
+/* 先網路；失敗、伺服器錯誤、太久、或只收到一半就斷，都改用存檔 */
+function networkFirst(req, saved, ms) {
   if (!saved) return fetch(req);
   return new Promise(function (resolve) {
     var done = false;
     function use(r) { if (!done) { done = true; clearTimeout(t); resolve(r); } }
-    var t = setTimeout(function () { use(saved); }, WAIT_MS);
+    var t = setTimeout(function () { use(saved); }, ms || WAIT_MS);
     fetch(req).then(function (r) {
-      use(r.status >= 400 ? saved : r);
-    }, function () { use(saved); });
+      if (r.status >= 400) { use(saved); return null; }
+      if (r.status !== 200) { use(r); return null; }
+      return r.arrayBuffer().then(function (buf) {
+        use(new Response(buf, { headers: {
+          "Content-Type": r.headers.get("Content-Type") || "" } }));
+      });
+    }).catch(function () { use(saved); });
   });
 }
 self.addEventListener("fetch", function (e) {
@@ -119,11 +124,15 @@ self.addEventListener("fetch", function (e) {
   var page = rel === "" || rel === "index.html" || rel === "beta.html";
   if (!page && rel !== "lkroute.js" && FILES.indexOf(rel) === -1) return;
   e.respondWith(currentCache().catch(function () { return null; })
-    .then(function (c) {
-      if (!c) return fetch(req);
+    .then(function (best) {
+      if (!best) return fetch(req);
+      var c = best.cache;
       if (page) {
+        /* 正在換新版（?v= 跟存檔版號不同）多等一會，一般重開只等 5 秒 */
+        var v = url.searchParams.get("v");
+        var ms = v && v !== best.v ? 30000 : WAIT_MS;
         return c.match(abs("index.html")).then(function (r) {
-          return networkFirst(req, r);
+          return networkFirst(req, r, ms);
         });
       }
       if (rel === "lkroute.js") {

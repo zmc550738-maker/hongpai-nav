@@ -6682,13 +6682,18 @@
           renderCurrentRoad();
           return nav.lkRoad;
         }
-        function cameraLevelMismatch(level, aheadPos, heading) {
+        function cameraLevelMismatch(level, aheadPos, heading, addr) {
           if (level == null || level === -1) return false;
           /* .73：用測速點前方位置的道路層級比對，不用目前位置
              （目前在平面、前方上高架時遠距播報曾被吃掉）。
              前方層級不明（-1）寧可多報。 */
           var road = aheadPos ? lkRoadAt(aheadPos.lat, aheadPos.lng,
                                          heading) : nav.lkRoad;
+          /* 14.99：隧道裡、或相機和目前道路都是國道時不比層級（路網層級
+             標法不一，觀音隧道兩支曾因此完全不報） */
+          if (road && (/隧道$/.test(road.name || "") ||
+              (/^國道/.test(addr || "") && isFreewayStepName(road.name, ""))))
+            return false;
           return !!(road && road.level != null && road.level !== -1 &&
             level !== road.level);
         }
@@ -8884,7 +8889,7 @@
                 if (cameraLevelMismatch(
                       PERSONAL_CAMERA_LEVELS[list[n]] != null
                         ? PERSONAL_CAMERA_LEVELS[list[n]] : -1,
-                      { lat: c[0], lng: c[1] }, heading)) continue;
+                      { lat: c[0], lng: c[1] }, heading, c[5])) continue;
                 /* 偏離模式沒有路線 step 資訊，無法做橋上／橋下
                    立體配對，保守列入（寧可多報橋上測速，也不
                    漏報平面測速）；回到路線上後由沿線清單把關 */
@@ -9017,7 +9022,8 @@
                         (z.startPt && pointSegDistM(pos, z.startPt, z.endPt) > 500))
                     : z.lenM ? z.traveled >= z.lenM
                     : z.traveled >= 3000;
-          if (ended) { endIntervalZone(false); return; }
+          /* 隧道內是推算位置：不說「結束」，免得還沒出區間就加速 */
+          if (ended) { endIntervalZone(!!nav.dr); return; }
           var nowMs = Date.now();
           if (z.avg != null && z.avg > z.limit && z.traveled >= 300 &&
               !nav.dr && nowMs - z.lastWarnAt > 60000) {
@@ -9064,7 +9070,7 @@
            已通過區間測速」；提示音、語音片段模式只響通過提示音。
            區間測速剛開始或剛結束（15 秒內）已有區間播報，不再重複。 */
         function camPassedNotify(cam, st) {
-          if (st.passedSaid) return;
+          if (nav.dr || st.passedSaid) return;
           st.passedSaid = true;
           var wasOver = !!st.overActive;
           st.overActive = false;
@@ -9182,7 +9188,7 @@
               /* 高架／平面分層：相機與目前 level 都確定且不同就不提醒 */
               if (cameraLevelMismatch(cams[i].level,
                     routePointAtCum(nav.route, cams[i].s) || cams[i],
-                    cams[i].bearing)) continue;
+                    cams[i].bearing, cams[i].addr)) continue;
               cam = cams[i]; dist = d;
               break;
             }
@@ -14180,13 +14186,19 @@
               rq.onupgradeneeded = function () {
                 rq.result.createObjectStore("kv");
               };
-              rq.onsuccess = function () { resolve(rq.result); };
-              rq.onerror = rq.onblocked = function () { resolve(null); };
-            } catch (e) { resolve(null); }
+              rq.onsuccess = function () {
+                /* iPhone 切背景後連線可能被系統關掉：下次重開 */
+                rq.result.onclose = function () { navDiskDbP = null; };
+                resolve(rq.result);
+              };
+              rq.onerror = rq.onblocked = function () {
+                navDiskDbP = null; resolve(null);
+              };
+            } catch (e) { navDiskDbP = null; resolve(null); }
           });
           return navDiskDbP;
         }
-        function navDiskTx(mode, fn) {
+        function navDiskTx(mode, fn, retried) {
           return navDiskDb().then(function (db) {
             if (!db) return null;
             return new Promise(function (resolve) {
@@ -14195,7 +14207,11 @@
                 var rq = fn(tx.objectStore("kv"));
                 tx.oncomplete = function () { resolve(rq ? rq.result : null); };
                 tx.onerror = tx.onabort = function () { resolve(null); };
-              } catch (e) { resolve(null); }
+              } catch (e) {
+                navDiskDbP = null;
+                if (retried) { resolve(null); return; }
+                navDiskTx(mode, fn, true).then(resolve);
+              }
             });
           });
         }
@@ -14271,7 +14287,9 @@
               document.getElementById("resumeText").textContent =
                 (min < 60 ? min + " 分鐘前" : "約 " + Math.round(min / 60) +
                   " 小時前") + "的導航還沒結束：往 " + to +
-                (left != null ? "，剩 " + fmtDist(left) : "");
+                (left != null ? "，剩 " + fmtDist(left) : "") +
+                (full.vehicleMode === "car"
+                  ? "。🚗 這是汽車模式的路線，會走國道" : "。🏍 重機模式");
               bar.hidden = false;
             });
         }
@@ -14281,6 +14299,7 @@
           var snap = navDiskPending;
           navDiskPending = null;
           if (!snap || nav.navigating) return;
+          if (nav.timer) { clearTimeout(nav.timer); nav.timer = 0; }
           primeTone(); leanAskPermission(false);
           nav.savedSnapshot = snap;
           if (!tryRestoreSavedNavigation()) {
@@ -18137,13 +18156,14 @@
           if (!p) return false;
           var a = routePointAtCum(route, s - 15), b = routePointAtCum(route, s + 15);
           var rd = lkRoadAt(p.lat, p.lng, a && b ? bearingDeg(a, b) : null);
-          if (rd) return /(隧道|地下道|雪隧)/.test(rd.name || "") || rd.level === 0;
+          if (rd) return /(隧道|地下道|雪隧)(?!路|街)/.test(rd.name || "") &&
+            !/綠色隧道/.test(rd.name) || rd.level === 0;
           var nm = "";
           for (var i = 0; i < route.steps.length; i++) {
             if (route.steps[i].cum > s) break;
             nm = route.steps[i].name || "";
           }
-          return /(隧道|地下道)/.test(nm);
+          return /(隧道|地下道)(?!路|街)/.test(nm) && !/綠色隧道/.test(nm);
         }
         /* 從 s 附近開始的隧道出口里程；附近沒有隧道回 null。
            兩座隧道相隔 300 公尺內當作連續 */
@@ -18196,7 +18216,9 @@
            基地台等級（幾百公尺）的位置，會把進度拉走，也不收 */
         function drRejectFix(acc) {
           if (!nav.navigating) return false;
-          if (nav.dr) return !nav.dr.capAt && acc > 50;
+          /* 推到出口後等定位：太粗的還是不收，等超過 5 分鐘才放寬 */
+          if (nav.dr) return nav.dr.capAt
+            ? acc > 100 && Date.now() - nav.dr.capAt < 300000 : acc > 50;
           return acc > 100 && nav.fixOn && nav.drSpeed >= 15 &&
             Date.now() - (nav.goodFixAt || 0) <= DR_MAX_START_MS &&
             drTunnelEnd(nav.route, nav.lastS) != null;
@@ -18221,7 +18243,18 @@
           var c = position.coords;
           var isDr = !!position.dr, wasDr = false;
           if (!isDr) {
+            /* 重新啟動定位時，手機會先給「上一次的舊位置」（時間沒變、
+               精度很好）；隧道內收到會被拉回入口，所以要比時間。
+               推到出口後等超過 1 分鐘就不比，避免時間異常的手機卡住 */
+            var fixTs = position.timestamp || 0;
+            if (nav.dr && fixTs && fixTs <= (nav.goodFixTs || 0) &&
+                !(nav.dr.capAt && Date.now() - nav.dr.capAt > 60000)) return;
             if (drRejectFix(c.accuracy || 0)) return;
+            nav.goodFixTs = fixTs;
+            /* 接續後第一個準的定位：里程以實際位置為準（可以退回） */
+            if (nav.resync && (c.accuracy || 0) <= 50) {
+              nav.resync = false; wasDr = true;
+            }
             if (nav.dr) {
               wasDr = true; drStop();
               nav.lastFix = null; nav.rideLastFix = null;
@@ -18472,7 +18505,10 @@
           if (err && err.code === 1) {
             /* 權限被拒：無法追蹤，結束導航並清除保存狀態 */
             showNavAlert("<strong>定位失敗：</strong>定位權限被拒絕。請在瀏覽器／系統設定允許此頁面定位，再按開始。沒有定位就無法追蹤進度與播報轉彎。", true);
-            if (nav.navigating) stopNavigation(false);
+            /* 手機裡的接續資料留著，開好權限重開 App 還能接續 */
+            if (nav.navigating) {
+              nav.diskReady = false; stopNavigation(false); nav.diskReady = true;
+            }
             return;
           }
           /* 逾時／暫時取不到位置：切到背景、縮小或隧道遮蔽都常見。
@@ -18811,13 +18847,16 @@
             nav.follow = resumeState.follow !== false;
             nav.announced = progress.announced || {};
             nav.lastS = progress.lastS || 0;
-            nav.lastSeg = progress.lastSeg || 0;
+            /* 存檔的路線點有疏化，點的編號要依里程重算 */
+            nav.lastSeg = 0; nav.resync = true;
+            while (nav.lastSeg < nav.route.cum.length - 2 &&
+                   nav.route.cum[nav.lastSeg + 1] <= nav.lastS) nav.lastSeg++;
             nav.currentPos = progress.currentPos || null;
             nav.speedKmh = progress.speedKmh != null ? progress.speedKmh : null;
             nav.heading = progress.heading != null ? progress.heading : null;
             nav.lastAccuracy = progress.lastAccuracy || 0;
           } else {
-            nav.follow = true;
+            nav.follow = true; nav.resync = false;
             nav.announced = {};
             nav.camAnnounced = {}; hideCamBanner();
             nav.zone = null; nav.zoneDone = {};
@@ -18878,7 +18917,8 @@
             }
           }
           if (resuming) {
-            speak("已接續導航，剩餘" + fmtDist(remaining0) +
+            speak((isCarMode() ? "已接續汽車模式導航，會走國道，剩餘"
+                               : "已接續導航，剩餘") + fmtDist(remaining0) +
                   (next0 && next0.step.type !== "arrive"
                     ? "。前方" + fmtDist(next0.dist) + "，" + next0.step.instruction : ""), true, VP.INFO, "start");
             if (resumeState.autoRestored) {
@@ -18922,7 +18962,7 @@
           startWatch();
           nav.lastPositionAt = Date.now();
           nav.gpsStaleWarned = false;
-          nav.dr = null; nav.goodFixAt = 0; nav.drSpeed = null;
+          nav.dr = null; nav.goodFixAt = 0; nav.goodFixTs = 0; nav.drSpeed = null;
           if (nav.drTimer) clearInterval(nav.drTimer);
           nav.drTimer = setInterval(drTick, 1000);
           if (nav.gpsStaleTimer) clearInterval(nav.gpsStaleTimer);
@@ -21125,7 +21165,8 @@
         /* 經過測速照相（每支記一次）：位置、速限、當時車速 */
         function rideCamera(cam, speedKmh) {
           var rd = nav.ride;
-          if (!rd || !(rd.v >= 2) || !nav.navigating || !nav.currentPos || !cam) return;
+          if (!rd || !(rd.v >= 2) || !nav.navigating || !nav.currentPos || !cam ||
+              nav.dr) return;
           var t = Math.round((Date.now() - rd.start) / 1000);
           var list = rd.cams || (rd.cams = []);
           for (var i = list.length - 1; i >= 0 && i >= list.length - 10; i--) {
