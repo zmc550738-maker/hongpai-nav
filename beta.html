@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.100";
+      window.__APP_VERSION = "2026-12-14.101";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2645,7 +2645,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.100"></script>
+    <script src="lkroute.js?v=2026-12-14.101"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -6697,7 +6697,7 @@
           renderCurrentRoad();
           return nav.lkRoad;
         }
-        function cameraLevelMismatch(level, aheadPos, heading, addr) {
+        function cameraLevelMismatch(level, aheadPos, heading, addr, limit) {
           if (level == null || level === -1) return false;
           /* .73：用測速點前方位置的道路層級比對，不用目前位置
              （目前在平面、前方上高架時遠距播報曾被吃掉）。
@@ -6707,7 +6707,10 @@
           /* 14.99：隧道裡、或相機和目前道路都是國道時不比層級（路網層級
              標法不一，觀音隧道兩支曾因此完全不報） */
           if (road && (/隧道$/.test(road.name || "") ||
-              (/^國道/.test(addr || "") && isFreewayStepName(road.name, ""))))
+              ((/^國道/.test(addr || "") ||
+                /* 14.101：雙層國道旁，導航王標的層級和座標對不起來就照報 */
+                (isCarMode() && addr === "導航王固定測速" && limit >= 80)) &&
+               isFreewayStepName(road.name, ""))))
             return false;
           return !!(road && road.level != null && road.level !== -1 &&
             level !== road.level);
@@ -8651,6 +8654,32 @@
            漏報比誤報嚴重；橋上橋下改靠地址關鍵字配對區分），
            依沿路線距離
            s 排序。結果快取在 route._camList，騎乘中只查前方數支。 */
+        /* 14.101：路名沒有「高架」不代表在橋下（例：市民大道高架在路網裡
+           就叫市民大道）。用路網的實際層級再確認一次，只會救回、不會多刪 */
+        function camSameLevel(addr, lv, st, pt, brg) {
+          var rd = lkRoadAt(pt.lat, pt.lng, brg);
+          var here = st && st.lkLevel != null && st.lkLevel >= 0 ? st.lkLevel
+            : rd && rd.level !== -1 ? rd.level : null;
+          if (here == null) return false;
+          if (lv != null && lv >= 0) return here === lv;
+          return cameraElevatedAddr(addr) && here >= 2;
+        }
+        /* 14.101：座標不在任何馬路 30 公尺內的測速（公開資料座標偏掉，
+           例：台9線東澳隧道北上），歸給 200 公尺內最近的路線 */
+        var camOrphan = {}, camOrphanVersion = -1;
+        function cameraIsOrphan(c) {
+          if (!LK_GRAPH || !window.LK) return false;
+          if (camOrphanVersion !== camDataVersion) {
+            camOrphan = {}; camOrphanVersion = camDataVersion;
+          }
+          if (camOrphan[c] == null) {
+            var x = CAMERAS[c], on = null;
+            try { on = LK.roadAt(LK_GRAPH, x[0], x[1], null, "car"); }
+            catch (e) { on = true; }
+            camOrphan[c] = !on;
+          }
+          return camOrphan[c];
+        }
         function camerasAlongRoute(route) {
           if (!route || !route.latlngs || route.latlngs.length < 2) return [];
           if (route._camList && route._camVehicleMode === nav.vehicleMode &&
@@ -8736,7 +8765,8 @@
                          s: cum[si] + t * (cum[si + 1] - cum[si]) };
               }
             }
-            if (!best || best.off > camOffLimit(best.s)) continue;
+            if (!best || (best.off > camOffLimit(best.s) &&
+                (best.off > 200 || !cameraIsOrphan(c)))) continue;
             var brg = routeBearingAt(best.s);
             if (!cameraDirectionOk(cam[3], brg)) continue;
             if (isCarMode() && cameraOffFreeway(cam[5], cam[2]) &&
@@ -8757,6 +8787,8 @@
                   levelOk = true; break;
                 }
               }
+              if (!levelOk && camSameLevel(cam[5], PERSONAL_CAMERA_LEVELS[c],
+                    stepAtS(best.s), routePointAt(best.s), brg)) levelOk = true;
               if (!levelOk) continue;
             }
             out.push({
@@ -8765,6 +8797,12 @@
               level: PERSONAL_CAMERA_LEVELS[c] != null
                 ? PERSONAL_CAMERA_LEVELS[c] : -1,
               s: best.s, off: best.off, bearing: brg,
+              /* 14.101：上下橋交界，前後 70 公尺內路線層級＝相機層級就算相符 */
+              sameLevelNear: PERSONAL_CAMERA_LEVELS[c] >= 0 &&
+                [-70, 0, 70].some(function (d) {
+                  var q = stepAtS(best.s + d);
+                  return !!q && q.lkLevel === PERSONAL_CAMERA_LEVELS[c];
+                }),
               roadClass: roadClassOfStep(stepAtS(best.s))
             });
           }
@@ -8904,7 +8942,7 @@
                 if (cameraLevelMismatch(
                       PERSONAL_CAMERA_LEVELS[list[n]] != null
                         ? PERSONAL_CAMERA_LEVELS[list[n]] : -1,
-                      { lat: c[0], lng: c[1] }, heading, c[5])) continue;
+                      { lat: c[0], lng: c[1] }, heading, c[5], c[2])) continue;
                 /* 偏離模式沒有路線 step 資訊，無法做橋上／橋下
                    立體配對，保守列入（寧可多報橋上測速，也不
                    漏報平面測速）；回到路線上後由沿線清單把關 */
@@ -9203,9 +9241,9 @@
               if (nav.heading != null && speedKmh != null && speedKmh > 20 &&
                   !cameraDirectionOk(cams[i].dir, nav.heading)) continue;
               /* 高架／平面分層：相機與目前 level 都確定且不同就不提醒 */
-              if (cameraLevelMismatch(cams[i].level,
+              if (!cams[i].sameLevelNear && cameraLevelMismatch(cams[i].level,
                     routePointAtCum(rt, cams[i].s) || cams[i],
-                    cams[i].bearing, cams[i].addr)) continue;
+                    cams[i].bearing, cams[i].addr, cams[i].limit)) continue;
               cam = cams[i]; dist = d;
               break;
             }
@@ -9229,8 +9267,12 @@
             /* 超速：立即語音一次，之後每 3 秒短警示音，降回速限內停 */
             if (!st.overActive) {
               st.overActive = true; st.overToneAt = nowMs;
+              /* 14.101：這支還沒報過就超速（剛起步、剛轉彎就遇到），
+                 要講明前方有測速，不能只喊超速 */
+              var firstSay = !st.far && !st.near;
               st.far = true; if (dist <= D.near) st.near = true;
-              speak("超速，速限" + cam.limit + "，請減速", true, VP.OVER, "over");
+              speak((firstSay ? "前方測速照相，" : "") + "超速，速限" +
+                    cam.limit + "，請減速", true, VP.OVER, "over");
             } else if (nowMs - (st.overToneAt || 0) >= 3000) {
               st.overToneAt = nowMs;
               if (nav.voice) playTone("over");
@@ -19117,7 +19159,17 @@
                 (camsOn ? "" : "，測速提醒目前關閉"), true, VP.INFO, "start");
           showOrientToast(!camsOn ? "測速提醒目前關閉，可從選單打開"
             : LK_GRAPH ? "只報沿目前道路直走會遇到的測速；轉彎後自動重算"
-            : "還沒載入導航王資料包：只能依行進方向找測速，彎路可能漏報", 6000);
+            : "路網載入中…", 6000);
+          /* 開 App 就按巡航時路網可能還在讀，等 12 秒仍沒有才提醒 */
+          var mine = nav.free;
+          if (!LK_GRAPH) setTimeout(function () {
+            if (nav.free !== mine || LK_GRAPH) return;
+            showNavAlert("<strong>沒有導航王資料包</strong>：測速改用行進方向判斷" +
+              (isCarMode() ? "。" : "，而且<strong>不會事先提醒禁行匝道</strong>，請看路標。") +
+              "到首頁「設定」匯入即可。", true);
+            speak("沒有導航王資料包" + (isCarMode() ? "，測速改用行進方向判斷"
+              : "，不會事先提醒禁行匝道，請看路標"), false, VP.INFO, "start");
+          }, 12000);
           startWatch();
           nav.lastPositionAt = Date.now(); nav.gpsStaleWarned = false;
           startGpsStaleTimer();
@@ -19194,7 +19246,7 @@
           f.path = toRoute(np); f.s = 0; f.builtS = 0; f.edgeMiss = 0;
           [f.path].concat(np.alts.map(toRoute)).forEach(function (rt) {
             camerasAlongRoute(rt).forEach(function (c) {
-              if (c.off > 60 || has[c.id]) return;
+              if (has[c.id] || (c.off > 60 && !cameraIsOrphan(c.id))) return;
               has[c.id] = 1; kept.push(c);
             });
           });
