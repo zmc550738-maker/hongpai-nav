@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.99";
+      window.__APP_VERSION = "2026-12-14.100";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1967,6 +1967,19 @@
       .ride-extra summary { cursor: pointer; font-weight: 700; }
       .ride-extra ol { margin: 6px 0 0; padding-left: 22px; }
       .ride-lean-note { background: rgba(147, 51, 234, 0.08); border-radius: 10px; padding: 8px 10px; }
+      .btn-free { appearance: none; font: inherit; cursor: pointer; width: 100%;
+        min-height: 60px; margin-top: 10px; border-radius: 16px; font-size: 20px;
+        font-weight: 900; color: #fff; background: #1f3a5f; border: 0; }
+      .btn-free small { display: block; font-size: 14px; font-weight: 700; opacity: .85; }
+      #inputCard .btn-free { grid-column: 1 / -1; }
+      /* 14.100 巡航：沒有路線，藏掉只跟路線有關的按鈕 */
+      body.free-mode #navArrow, body.free-mode #currentRoad,
+      body.free-mode #navTurnBtn, body.free-mode #navReplanBtn,
+      body.free-mode #navRetryBtn, body.free-mode #navClearBtn,
+      body.free-mode #fuelBtn, body.free-mode #fuelList { display: none !important; }
+      body:not(.free-mode) #freeDestBtn { display: none; }
+      body.ride-mode.free-mode .nav-distance { font-size: 28px; white-space: normal; line-height: 1.2; }
+      body.ride-mode.free-mode .nav-instruction { font-size: 17px; opacity: .9; }
       .btn-home {
         appearance: none; font: inherit; cursor: pointer; flex: 1;
         min-height: 60px; border: 0; border-radius: 16px;
@@ -2249,6 +2262,7 @@
           <span class="locate-status" id="locateStatus" role="status"></span>
         </div>
         <button type="button" class="btn-plan" id="planBtn">規劃路線</button>
+        <button type="button" class="btn-free" id="freeStartBtn">巡航（不設目的地）<small>測速、速限、禁行提醒</small></button>
         <div class="home-row">
           <button type="button" class="btn-home" id="homeGoBtn">🏠 一鍵回家</button>
           <button type="button" class="btn-ghost" id="homeSetBtn">設定家</button>
@@ -2324,8 +2338,8 @@
             <div id="detectBadge" hidden role="status">⚠ 國道偵測暫停（無網路）</div>
             <div id="navMap" role="img" aria-label="路線地圖"></div>
             <div class="nav-stats" id="navStats" hidden>
-              <div class="nav-stat"><div class="k">剩餘距離</div><div class="v" id="statRemaining">—</div><div class="v-sub" id="statRemainingSub"></div></div>
-              <div class="nav-stat"><div class="k">預計到達</div><div class="v" id="statEta">—</div><div class="v-sub" id="statEtaSub"></div></div>
+              <div class="nav-stat"><div class="k" id="statRemainingKey">剩餘距離</div><div class="v" id="statRemaining">—</div><div class="v-sub" id="statRemainingSub"></div></div>
+              <div class="nav-stat"><div class="k" id="statEtaKey">預計到達</div><div class="v" id="statEta">—</div><div class="v-sub" id="statEtaSub"></div></div>
               <div class="nav-stat" id="statSpeedCell"><div class="speed-limit-sign" id="speedLimitSign" hidden role="img" aria-label=""><span id="speedLimitNum"></span></div><div class="k">目前速度</div><div class="v" id="statSpeed">—</div><div class="v-sub" id="statSpeedSub"></div></div>
             </div>
             <div id="ridePanel">
@@ -2334,6 +2348,7 @@
               </div>
               <p class="precheck" id="preCheck" role="note">出發前：<span class="shendun-reminder">測速提醒已內建（固定式為主、區間有限），仍建議手動開啟神盾</span><span class="power-hint" id="powerHint" role="status">建議插電</span></p>
               <div class="nav-controls" id="navToolControls">
+                <button type="button" class="btn-ghost" id="freeDestBtn">🏁 設定目的地（改成導航）</button>
                 <button type="button" class="btn-ghost" id="navVoiceBtn" aria-pressed="true">播報：語音</button>
                 <button type="button" class="btn-ghost" id="navTurnBtn" aria-pressed="false">轉彎播報：簡潔</button>
                 <button type="button" class="btn-ghost" id="navCamBtn" aria-pressed="true">測速提醒：開</button>
@@ -2630,7 +2645,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.99"></script>
+    <script src="lkroute.js?v=2026-12-14.100"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -9101,17 +9116,18 @@
         }
         function updateNextCamReadout(s, speedKmh, projDist) {
           var camFound = null, camDist = null;
-          if (nav.camAlert && nav.navigating && !nav.arrived && nav.route) {
+          var rt = nav.route || (nav.free && nav.free.path);
+          if (nav.camAlert && nav.navigating && !nav.arrived && (rt || nav.free)) {
             var cam = null, dist = null;
             if (projDist > 120 || nav.offRoute) {
               var hit = cameraAheadOffRoute(nav.currentPos, nav.heading,
                                             speedKmh, 1500);
               if (hit) { cam = hit.cam; dist = hit.dist; }
             } else {
-              var cams = camerasAlongRoute(nav.route);
+              var cams = nav.free ? nav.free.cams : camerasAlongRoute(rt);
               for (var i = 0; i < cams.length; i++) {
                 var d = cams[i].s - s;
-                if (d < -40) continue;
+                if (d < (nav.free ? 0 : -40)) continue;
                 if (d > 20000) break;
                 cam = cams[i]; dist = Math.max(0, d);
                 break;
@@ -9145,7 +9161,7 @@
         }
         function updateCameraAlert(s, speedKmh, projDist) {
           if (!nav.camAlert || !nav.navigating || nav.arrived ||
-              nav.danger.active || !nav.route) {
+              nav.danger.active || (!nav.route && !nav.free)) {
             hideCamBanner();
             return;
           }
@@ -9170,7 +9186,8 @@
                                          at: Date.now() };
           } else {
             nav.camOffTrack = null;
-            var cams = camerasAlongRoute(nav.route);
+            var rt = nav.route || nav.free.path;
+            var cams = nav.free ? nav.free.cams : camerasAlongRoute(rt);
             for (var i = 0; i < cams.length; i++) {
               var d = cams[i].s - s;
               if (d < -40) {
@@ -9187,7 +9204,7 @@
                   !cameraDirectionOk(cams[i].dir, nav.heading)) continue;
               /* 高架／平面分層：相機與目前 level 都確定且不同就不提醒 */
               if (cameraLevelMismatch(cams[i].level,
-                    routePointAtCum(nav.route, cams[i].s) || cams[i],
+                    routePointAtCum(rt, cams[i].s) || cams[i],
                     cams[i].bearing, cams[i].addr)) continue;
               cam = cams[i]; dist = d;
               break;
@@ -16504,6 +16521,7 @@
         }
 
         function scheduleInAppRoute(plans, fromCity, toCity) {
+          if (nav.free) return true;
           var key = (isCarMode() ? "car|" : "") +
             originEl.value.trim() + "|" + destEl.value.trim() + "|" +
             (selectedPlaces.origin
@@ -16524,6 +16542,7 @@
         }
 
         function clearInAppRoute() {
+          if (nav.free) return;   /* 巡航中表單重算不可以把巡航停掉 */
           if (nav.timer) clearTimeout(nav.timer);
           if (nav.navigating) stopNavigation(false);
           hideCamBanner();
@@ -17137,6 +17156,11 @@
           var exitType = nav.danger.roadType;
           hideDangerOverlay();
           nav.danger.roadType = exitType;
+          if (nav.free) {
+            showNavAlert("<strong>✅ 已離開國道／禁行路段</strong>", "ok");
+            speakDanger("已離開禁行道路。");
+            return;
+          }
           nav.offRoute = true;
           nav.offSince = Date.now();
           nav.offFixes = 0;
@@ -17846,6 +17870,7 @@
           var r = nav.pendingRender;
           if (!r) return;
           nav.pendingRender = null;
+          if (r.free) { renderFree(r); return; }
           if (nav.arrived) return;
           if (navBanner.hidden) navBanner.hidden = false;
           setNavArrow(r.next.arrow);
@@ -18239,7 +18264,7 @@
           }
         }
         function onPosition(position) {
-          if (!nav.route) return;
+          if (!nav.route && !nav.free) return;
           var c = position.coords;
           var isDr = !!position.dr, wasDr = false;
           if (!isDr) {
@@ -18314,6 +18339,7 @@
             nav.heading = bearingDeg(nav.lastFix.pos, pos);
           }
           nav.lastFix = { pos: pos, t: nowMs };
+          if (nav.free) { onFreeFix(pos, c.accuracy || 0, fixDist, speedKmh); return; }
           var proj = projectOnRoute(pos);
           if (!proj) return;
           if (isDr) proj.s = position.drS;
@@ -18695,8 +18721,13 @@
             followView(nav.currentPos, autoZoom(nav.speedKmh, null), false);
           }
           if (awayMs >= 3000 || nav.resumeAnnouncePending) {
-            showOrientToast("已接續原路線");
+            showOrientToast(nav.free ? "巡航繼續" : "已接續原路線");
+            if (nav.free) {
+              nav.free.path = null; nav.free.cams = [];
+              speak("巡航繼續", true, VP.INFO, "start");
+            }
             var next = nextStepAt(nav.lastS);
+            if (!nav.free)
             speak("已接續導航" +
                   (next && next.step.type !== "arrive"
                     ? "。前方" + fmtDist(next.dist) + "，" + next.step.instruction
@@ -18965,21 +18996,7 @@
           nav.dr = null; nav.goodFixAt = 0; nav.goodFixTs = 0; nav.drSpeed = null;
           if (nav.drTimer) clearInterval(nav.drTimer);
           nav.drTimer = setInterval(drTick, 1000);
-          if (nav.gpsStaleTimer) clearInterval(nav.gpsStaleTimer);
-          nav.gpsStaleTimer = setInterval(function () {
-            if (!nav.navigating || document.visibilityState !== "visible")
-              return;
-            var staleMs = Date.now() - (nav.lastPositionAt || 0);
-            if (staleMs > 15000 && !nav.gpsStaleWarned) {
-              nav.gpsStaleWarned = true;
-              showNavAlert("<strong>⚠ GPS 定位停更 " +
-                Math.round(staleMs / 1000) +
-                " 秒</strong>，指示可能不準，請留意路況與標誌。", true);
-              speak("GPS定位停更，請留意路況", true, VP.TURN, "turn");
-              rideEvent("gps-stale", "GPS停更" +
-                Math.round(staleMs / 1000) + "秒", true);
-            }
-          }, 5000);
+          startGpsStaleTimer();
           preloadTilesAhead();
           if (!resuming) {
             showOrientToast(routeModeLabel() + "・約 " + fmtDuration(nav.route.duration) +
@@ -19003,7 +19020,311 @@
           vhBackgroundRecheck(nav.route);
         }
 
+        function startGpsStaleTimer() {
+          if (nav.gpsStaleTimer) clearInterval(nav.gpsStaleTimer);
+          nav.gpsStaleTimer = setInterval(function () {
+            if (!nav.navigating || document.visibilityState !== "visible")
+              return;
+            var staleMs = Date.now() - (nav.lastPositionAt || 0);
+            if (staleMs > 15000 && !nav.gpsStaleWarned) {
+              nav.gpsStaleWarned = true;
+              showNavAlert("<strong>⚠ GPS 定位停更 " +
+                Math.round(staleMs / 1000) +
+                " 秒</strong>，" + (nav.free ? "測速提醒暫停"
+                  : "指示可能不準") + "，請留意路況與標誌。", true);
+              speak("GPS定位停更，請留意路況", true, VP.TURN, "turn");
+              rideEvent("gps-stale", "GPS停更" +
+                Math.round(staleMs / 1000) + "秒", true);
+            }
+          }, 5000);
+        }
+
+        /* ===== 14.100 巡航模式：不設目的地 =====
+           沒有 nav.route；nav.free 有值就是巡航中。
+           有導航王路網：沿目前道路往前走一段（LK.aheadPath）當成
+           「前方路徑」，沿線測速、速限、禁行岔路都照它找；轉彎或
+           離開路徑就重算。沒有路網或查不到路：退回行進方向窄帶。
+           不存接續快照、不推算隧道位置、不判抵達。 */
+        function startFree() {
+          if (nav.navigating) return;
+          if (!navigator.geolocation) {
+            showOrientToast("這支手機／瀏覽器不支援定位", 4000); return;
+          }
+          if (nav.timer) { clearTimeout(nav.timer); nav.timer = 0; }
+          hideDangerOverlay();
+          nav.danger.suppressedUntil = 0; nav.danger.lastCheckAt = 0;
+          nav.danger.failCount = 0;
+          if (detectBadgeEl) detectBadgeEl.hidden = true;
+          resetGuo3Jia();
+          /* 已規劃的路線先收起來，結束巡航再放回去 */
+          nav.free = { t0: Date.now(), dist: 0, path: null, cams: [], s: 0,
+                       builtS: 0, warned: {}, stopAt: 0, stopSaid: false,
+                       held: { route: nav.route, key: nav.route ? nav.key : "" },
+                       cardHidden: navCardEl ? navCardEl.hidden : true,
+                       areaHidden: document.getElementById("modeArea").hidden };
+          nav.route = null;
+          nav.key = "free"; nav.fetching = false;  /* 規劃到一半的結果作廢 */
+          nav.navigating = true;
+          document.body.classList.add("free-mode");
+          if (navCardEl) navCardEl.hidden = false;
+          /* 沒規劃過路線時這層是藏著的，不打開會整片空白 */
+          document.getElementById("modeArea").hidden = false;
+          rideStart(false);
+          if (nav.ride) {
+            nav.ride.from = "巡航"; nav.ride.to = "不設目的地";
+            nav.ride.mode = "巡航"; rideSaveCurrent();
+          }
+          leanStart();
+          nav.backgroundedAt = 0; nav.resumeAnnouncePending = false;
+          nav.posErrorShown = false; nav.follow = true; nav.resync = false;
+          nav.announced = {}; nav.camAnnounced = {}; nav.camOffTrack = null;
+          hideCamBanner();
+          nav.zone = null; nav.zoneDone = {}; nav.auxWarned = {};
+          nav.fuelReminded = true; nav.fuelWaypoint = null;
+          nav.lastS = 0; nav.lastSeg = 0; nav.fixOn = false; nav.predS = null;
+          nav.speedKmh = null; nav.heading = null; nav.lastFix = null;
+          nav.offRoute = false; nav.offSince = 0; nav.offFixes = 0;
+          nav.offAnnounced = false; nav.arrived = false;
+          nav.dr = null; nav.goodFixAt = 0; nav.goodFixTs = 0; nav.drSpeed = null;
+          nav.lkRoad = null; nav.lkRoadAtMs = 0;
+          nav.lastZoomAt = 0; nav.manualZoomUntil = 0;
+          nav.powerMode = "normal"; nav.lastWatchModeAt = 0;
+          nav.latestDistToNext = null; nav.currentPos = null;
+          nav.displayPos = null; nav.lastMarkerPos = null; nav.lastCirclePos = null;
+          nav.lastFollowPos = null; nav.lastFollowAt = 0; nav.lastHeadingShown = null;
+          navFollowBtn.setAttribute("aria-pressed", "true");
+          navFollowBtn.textContent = "跟隨目前位置：開";
+          updatePowerHint(); showNavAlert("");
+          renderNavLanes(null); renderRampDiagram(null, null, null);
+          navBanner.hidden = false; navStatsEl.hidden = false;
+          navDistanceEl.textContent = "定位中…";
+          navInstructionEl.textContent = "巡航中";
+          setText(document.getElementById("statRemainingKey"), "巡航距離");
+          setText(document.getElementById("statEtaKey"), "巡航時間");
+          setText(statRemainingEl, "0 公尺"); setText(statRemainingSubEl, "");
+          setText(statEtaEl, "0分"); setText(statEtaSubEl, liveWxText());
+          setSpeedText(null); setText(statSpeedSubEl, "定位中…");
+          navStartBtn.disabled = false;
+          navStartBtn.textContent = "結束巡航";
+          navStartBtn.classList.add("stop");
+          nav.wakeLockWanted = true; nav.wakeLockAutoRetries = 0;
+          requestWakeLock();
+          /* 地圖上若畫著舊路線，重建一張乾淨的 */
+          if (nav.map && nav.free.held.route) rebuildMap(false, true);
+          enterRideMode();
+          var camsOn = nav.camAlert;
+          speak((isCarMode() ? "汽車" : "重機") + "模式開始巡航" +
+                (camsOn ? "" : "，測速提醒目前關閉"), true, VP.INFO, "start");
+          showOrientToast(!camsOn ? "測速提醒目前關閉，可從選單打開"
+            : LK_GRAPH ? "只報沿目前道路直走會遇到的測速；轉彎後自動重算"
+            : "還沒載入導航王資料包：只能依行進方向找測速，彎路可能漏報", 6000);
+          startWatch();
+          nav.lastPositionAt = Date.now(); nav.gpsStaleWarned = false;
+          startGpsStaleTimer();
+        }
+
+        /* 前方路徑：能沿用就沿用，回傳目前是否在路徑上 */
+        function freeTrack(pos, acc, speedKmh) {
+          var f = nav.free, p = f.path, near = null;
+          if (p) {
+            var kx = 111320 * Math.cos(pos.lat * Math.PI / 180), ky = 110540;
+            for (var i = 0; i < p.latlngs.length - 1; i++) {
+              if (p.cum[i + 1] < f.s - 60) continue;
+              if (p.cum[i] > f.s + 600) break;
+              var a = p.latlngs[i], b = p.latlngs[i + 1];
+              var ax = (a.lng - pos.lng) * kx, ay = (a.lat - pos.lat) * ky;
+              var dx = (b.lng - a.lng) * kx, dy = (b.lat - a.lat) * ky;
+              var L2 = dx * dx + dy * dy;
+              var t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+              var d = Math.sqrt(Math.pow(ax + dx * t, 2) + Math.pow(ay + dy * t, 2));
+              if (!near || d < near.d)
+                near = { d: d, s: p.cum[i] + (p.cum[i + 1] - p.cum[i]) * t,
+                         brg: bearingDeg(a, b) };
+            }
+          }
+          var on = !!near && near.d <= Math.max(25, Math.min(45, acc)) &&
+            (nav.heading == null || speedKmh == null || speedKmh < 10 ||
+             angleDiffDeg(near.brg, nav.heading) <= 55);
+          /* 目前道路連續 3 次不在這條路徑上（上下匝道、側車道）也重算 */
+          var onBanned = !isCarMode() && lkRideHitCount >= 3;
+          if (on && !onBanned && nav.lkRoad && nav.lkRoad.edge != null &&
+              nav.lkRoadAtMs !== f.edgeAt) {
+            f.edgeAt = nav.lkRoadAtMs;
+            var known = p.edgeSet[nav.lkRoad.edge] || nav.lkRoad.level === -1;
+            f.edgeMiss = known ? 0 : (f.edgeMiss || 0) + 1;
+            if (f.edgeMiss >= 3) { f.edgeMiss = 0; on = false; }
+          }
+          var total = p ? p.cum[p.cum.length - 1] : 0;
+          if (on && !(total - near.s < 1500 && near.s - f.builtS > 200)) {
+            f.s = near.s; return true;
+          }
+          /* 要重算：需要行進方向 */
+          var np = null;
+          if (LK_GRAPH && window.LK && LK.aheadPath && nav.heading != null) {
+            var fast = nav.lkRoad && isFreewayStepName(nav.lkRoad.name, "");
+            try {
+              np = LK.aheadPath(LK_GRAPH, pos.lat, pos.lng, nav.heading,
+                                onBanned ? "car" : lkModeArg(),
+                                fast ? 5000 : 3000, freeRoadName());
+            } catch (e) { np = null; }
+          }
+          if (!np) {
+            if (on) { f.s = near.s; return true; }
+            f.path = null; f.cams = []; return false;
+          }
+          /* 剛經過的測速帶過來，才能說「已通過」 */
+          var oldS = near && near.d < 60 ? near.s : f.s, kept = [], has = {};
+          f.cams.forEach(function (c) {
+            var back = c.s - oldS;
+            if (back < 0 && back > -400) {
+              has[c.id] = 1;
+              kept.push(Object.assign({}, c, { s: back }));
+            }
+          });
+          function toRoute(q) {
+            var set = {};
+            return { latlngs: q.geometry, cum: q.cum, forbid: q.forbid,
+              distance: q.cum[q.cum.length - 1], edgeSet: set,
+              steps: q.edges.map(function (e) {
+                set[e.edge] = 1;
+                return { cum: e.cum, name: e.name, ref: "", type: "", modifier: "",
+                         lkRamp: e.ramp, lkLevel: e.level };
+              }) };
+          }
+          f.path = toRoute(np); f.s = 0; f.builtS = 0; f.edgeMiss = 0;
+          [f.path].concat(np.alts.map(toRoute)).forEach(function (rt) {
+            camerasAlongRoute(rt).forEach(function (c) {
+              if (c.off > 60 || has[c.id]) return;
+              has[c.id] = 1; kept.push(c);
+            });
+          });
+          kept.sort(function (x, y) { return x.s - y.s; });
+          f.cams = kept;
+          return true;
+        }
+        function freeStep() {
+          var f = nav.free, p = f && f.path, st = null;
+          if (p) for (var i = 0; i < p.steps.length && p.steps[i].cum <= f.s + 1; i++)
+            st = p.steps[i];
+          return st;
+        }
+        function freeRoadName() {
+          var st = freeStep();
+          return st ? st.name : "";
+        }
+
+        /* 重機：直走會進禁行道路、或旁邊岔出國道匝道，先講 */
+        function freeForbidWarn() {
+          var f = nav.free, p = f.path;
+          if (isCarMode() || !p || !p.forbid.length || nav.danger.active) return;
+          var now = Date.now();
+          for (var i = 0; i < p.forbid.length; i++) {
+            var x = p.forbid[i], d = x.s - f.s;
+            if (d < 0) continue;
+            /* 沒路名又不是匝道的小路（社區、機關道路）不講，避免一直響 */
+            if (!x.ramp && !/國道|高速|快速|高架|環快|系統|交流道|隧道|橋/.test(x.name || "")) continue;
+            var ahead = x.kind === "ahead";
+            if (d > (ahead ? 500 : 250)) continue;
+            var nm = x.name || "";
+            var what = /國道|高速公路/.test(nm) ? "國道" : nm || "禁行匝道";
+            var k = x.node + x.kind, w = f.warned[k];
+            var text = ahead
+              ? "前方直走是" + what + (nm ? "，重機禁行" : "") + "，請提前轉出"
+              : (x.side === "left" ? "左" : "右") +
+                (x.kind === "turn" ? "轉是" : "側岔路往") + what + "，重機勿進入";
+            if (ahead || d <= 250) lkAuxShowWarn("⚠ " + text);
+            if (!w || now - w.at > 300000 || (ahead && d <= 150 && !w.near)) {
+              f.warned[k] = { at: now, near: d <= 150 };
+              speak((ahead ? "注意，" : "") + text, ahead, VP.TURN, "turn");
+            }
+            f.warnShown = now;
+            return;
+          }
+          if (f.warnShown && now - f.warnShown > 3000) {
+            f.warnShown = 0; lkAuxShowWarn("");
+          }
+        }
+
+        /* 繞回來再經過同一支要重新提醒：離開清單 2 分鐘就忘掉 */
+        function freeForgetCams() {
+          var now = Date.now(), live = {};
+          nav.free.cams.forEach(function (c) { live[c.id] = 1; });
+          Object.keys(nav.camAnnounced).forEach(function (id) {
+            var st = nav.camAnnounced[id];
+            /* 先看隔多久沒出現（含斷訊那段），再更新時間 */
+            if (st.seenAt && now - st.seenAt > 120000 && !nav.zone) {
+              delete nav.camAnnounced[id]; delete nav.zoneDone["C" + id];
+            } else if (live[id] || !st.seenAt) st.seenAt = now;
+          });
+        }
+
+        function onFreeFix(pos, acc, fixDist, speedKmh) {
+          var f = nav.free;
+          if (fixDist != null && fixDist < 400 && speedKmh != null && speedKmh > 3)
+            f.dist += fixDist;
+          maybeCheckCurrentRoad(pos, acc, 999, null);
+          updateGuo3Jia(pos, acc);
+          updateLkCurrentRoad(pos, nav.heading);
+          updateSpeedLimitSign(speedKmh);
+          updateIntervalZone(pos, fixDist);
+          var on = freeTrack(pos, acc, speedKmh);
+          freeForgetCams();
+          updateCameraAlert(f.s, speedKmh, on ? 0 : 999);
+          updateNextCamReadout(f.s, speedKmh, on ? 0 : 999);
+          updateLkAuxWarnings(pos, nav.heading, null);
+          freeForbidWarn();
+          /* 停車：10 分鐘提醒、30 分鐘自動結束，避免一直耗電 */
+          var now = Date.now();
+          if (speedKmh != null && speedKmh > 5) { f.stopAt = 0; f.stopSaid = false; }
+          else if (!f.stopAt) f.stopAt = now;
+          else if (now - f.stopAt > 1800000) {
+            stopNavigation(false);
+            showOrientToast("停車超過 30 分鐘，巡航已自動結束", 8000);
+            return;
+          } else if (now - f.stopAt > 600000 && !f.stopSaid) {
+            f.stopSaid = true;
+            showNavAlert("<strong>已停車 10 分鐘</strong>，不騎了可從選單「結束巡航」", false);
+            speak("已停車十分鐘，不騎了請結束巡航", false, VP.INFO, "start");
+          }
+          nav.pendingRender = { free: true, speedKmh: speedKmh, accuracy: acc };
+          scheduleSmooth(0);
+        }
+
+        function renderFree(r) {
+          var f = nav.free;
+          if (!f) return;
+          var rd = nav.lkRoad;
+          /* 上下層重疊時用前方路徑的路名，不跟著最近的那層跳來跳去 */
+          if (rd && freeRoadName() && (rd.level === -1 ||
+              (!isCarMode() && lkRideHitCount >= 3)))
+            rd = { name: freeRoadName(), level: -1 };
+          setText(navDistanceEl, rd && rd.name
+            ? rd.name + (rd.level >= 2 && !/橋|高架/.test(rd.name) ? "（高架）" : "")
+            : LK_GRAPH ? "未命名道路" : "巡航中");
+          setText(navInstructionEl, f.path ? "巡航中・沿目前道路找測速"
+            : "巡航中・依行進方向找測速");
+          setText(statRemainingEl, fmtDist(f.dist));
+          setText(statEtaEl, fmtDurationShort((Date.now() - f.t0) / 1000));
+          setSpeedText(r.speedKmh);
+          var poor = r.accuracy > 30;
+          statSpeedSubEl.classList.toggle("warn", poor);
+          if (poor) setText(statSpeedSubEl, "定位不準 ±" + Math.round(r.accuracy) + " 公尺");
+          else if (statSpeedSubEl.textContent === "定位中…") statSpeedSubEl.textContent = "";
+          updateLiveReadout();
+        }
+
         function stopNavigation(keepBanner) {
+          var free = nav.free;
+          if (free) {
+            nav.free = null;
+            nav.route = free.held.route; nav.key = free.held.key;
+            document.body.classList.remove("free-mode");
+            setText(document.getElementById("statRemainingKey"), "剩餘距離");
+            setText(document.getElementById("statEtaKey"), "預計到達");
+            navBanner.hidden = true;
+            if (navCardEl) navCardEl.hidden = free.cardHidden;
+            document.getElementById("modeArea").hidden = free.areaHidden;
+          }
           nav.replanGen = (nav.replanGen || 0) + 1;
           nav.replanBusy = false;
           if (nav.gpsStaleTimer) {
@@ -19071,6 +19392,13 @@
           if (nav.route && !nav.route.blocked.length) {
             navStartBtn.disabled = false;
             navStartBtn.textContent = "開始全螢幕導航";
+          } else if (free) {
+            navStartBtn.disabled = true;
+            navStartBtn.textContent = "開始全螢幕導航";
+          }
+          if (free) {
+            if (nav.map && free.held.route) rebuildMap(true, true);
+            window.scrollTo(0, 0);
           }
           navReplanBtn.hidden = true;
           nav.offRoute = false; nav.offSince = 0; nav.offFixes = 0;
@@ -19080,6 +19408,16 @@
         navStartBtn.addEventListener("click", function () {
           if (nav.navigating) stopNavigation(false);
           else { primeTone(); leanAskPermission(false); startNavigation(); }
+        });
+        document.getElementById("freeDestBtn").addEventListener("click", function () {
+          if (!nav.free) return;
+          stopNavigation(false);
+          var o = document.getElementById("origin"), d = document.getElementById("destination");
+          if (o) document.getElementById("locateBtn").click();   /* 起點＝目前位置 */
+          if (d) { d.scrollIntoView({ block: "center" }); d.focus(); }
+        });
+        document.getElementById("freeStartBtn").addEventListener("click", function () {
+          primeTone(); leanAskPermission(false); startFree();
         });
         /* 騎乘縮放鈕：＋／－各調一級並記住；「自動」回到依速度自動縮放 */
         rideZoomInBtn.addEventListener("click", function () {

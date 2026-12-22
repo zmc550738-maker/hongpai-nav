@@ -240,12 +240,13 @@
     if (!best) return null;
     var level = best.level;
     var limit = G.SPL ? G.SPL[best.edge] : 0;
+    var alts = [];
     for (var k in bestPer) if (+k !== best.level && bestPer[k].distM <= best.distM + 10) {
-      level = -1;
+      level = -1; alts.push(bestPer[k].edge);
       /* 上下層重疊分不出在哪一層：兩層速限不同就當未知 */
       if (G.SPL && G.SPL[bestPer[k].edge] !== limit) limit = 0;
     }
-    return { name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM, limit: limit,
+    return { edge: best.edge, alts: alts, name: G.names[G.NM[best.edge]] || "", level: level, distM: best.distM, limit: limit,
              mtn: !!(G.F[best.edge] & 1) };
   }
   /* 弧為狀態的 A*（含轉彎罰分）：導航王資料沒有路口禁止轉向，
@@ -538,6 +539,100 @@
              otherLevel: (G.F[o.e] >> 5) & 3,
              otherForbidden: !o.ok };
   }
-  root.LK = { loadGraph: loadGraph, plan: plan, nearest: nearest, roadAt: roadAt, junctionNames: junctionNames, forkAt: forkAt,
+  /* v8：沒有路線時，沿目前道路往前走 maxM 公尺（巡航用）。
+     每個路口選偏轉最小、同路名優先的可通行邊；最小偏轉超過 60°
+     （丁字路口）就停。途中順著走會接上、或小角度岔出的禁行道路
+     記在 forbid：kind "ahead"＝直走就會進去，"fork"＝旁邊岔出。
+     回 { geometry, cum, edges:[{cum,name,level,ramp}], forbid, stop } 或 null */
+  function aheadPath(G, lat, lng, heading, mode, maxM, prefName) {
+    if (heading == null || isNaN(heading)) return null;
+    var mask = modeMask(mode);
+    var rd = roadAtF(G, lat, lng, heading, mask);
+    if (!rd) return null;
+    /* 上下層重疊：原本那條路優先，否則取平面；另一層放 alts 一起找測速 */
+    var cand = [rd.edge].concat(rd.alts).sort(function (a, b) {
+      function rank(x) { return (prefName && (G.names[G.NM[x]] || "") === prefName ? -10 : 0) + ((G.F[x] >> 5) & 3); }
+      return rank(a) - rank(b);
+    });
+    var main = walkAhead(G, lat, lng, heading, mask, maxM, cand[0]);
+    if (main) main.alts = cand.slice(1).map(function (x) {
+      return walkAhead(G, lat, lng, heading, mask, maxM, x);
+    }).filter(Boolean);
+    return main;
+  }
+  function walkAhead(G, lat, lng, heading, mask, maxM, e) {
+    var xy = tm2Fwd(lat, lng), pts = edgeShape(G, e);
+    var bi = 0, bt = 0, bd = Infinity;
+    for (var i = 0; i + 1 < pts.length; i++) {
+      var vx = pts[i + 1][0] - pts[i][0], vy = pts[i + 1][1] - pts[i][1], L2 = vx * vx + vy * vy;
+      if (!L2) continue;
+      var t = Math.max(0, Math.min(1, ((xy[0] - pts[i][0]) * vx + (xy[1] - pts[i][1]) * vy) / L2));
+      var d = Math.hypot(xy[0] - pts[i][0] - t * vx, xy[1] - pts[i][1] - t * vy);
+      if (d < bd) { bd = d; bi = i; bt = t; }
+    }
+    if (bd === Infinity) return null;
+    function brgAt(a, b) { return (Math.atan2(b[0] - a[0], b[1] - a[1]) / R + 360) % 360; }
+    function dev(a, b) { return ((b - a) % 360 + 540) % 360 - 180; }
+    var rev = !(G.F[e] & 16) && Math.abs(dev(heading, brgAt(pts[bi], pts[bi + 1]))) > 90;
+    var start = [pts[bi][0] + (pts[bi + 1][0] - pts[bi][0]) * bt,
+                 pts[bi][1] + (pts[bi + 1][1] - pts[bi][1]) * bt];
+    var line = rev ? [start].concat(pts.slice(0, bi + 1).reverse())
+                   : [start].concat(pts.slice(bi + 1));
+    var geo = [], cum = [], edges = [], forbid = [], total = 0, last = null, seen = {}, stop = "len";
+    function add(ps, ed) {
+      edges.push({ cum: total, edge: ed, name: G.names[G.NM[ed]] || "",
+                   level: (G.F[ed] >> 5) & 3, ramp: !!(G.F[ed] & 4) });
+      for (var k = 0; k < ps.length; k++) {
+        if (last) {
+          var L = Math.hypot(ps[k][0] - last[0], ps[k][1] - last[1]);
+          if (L < 0.05) continue;
+          total += L;
+        }
+        var ll = tm2Inv(ps[k][0], ps[k][1]);
+        geo.push({ lat: ll.lat, lng: ll.lng }); cum.push(total); last = ps[k];
+      }
+    }
+    function base(n) { return n.replace(/[一二三四五六七八九十]+段$/, ""); }
+    add(line, e); seen[e] = 1;
+    for (var hop = 0; hop < 400 && total < maxM; hop++) {
+      var node = rev ? G.EU[e] : G.EV[e];
+      var ib = rev ? (G.BS[e] + 180) % 360 : G.BE[e];
+      var myName = base(G.names[G.NM[e]] || ""), best = null, all = [];
+      for (var a = G.OFF[node]; a < G.OFF[node + 1]; a++) {
+        var ar = G.ARC[a], e2 = ar & 0x7fffffff;
+        if (e2 === e) continue;
+        var dv = dev(ib, arcStartBrg(G, a)), nm = G.names[G.NM[e2]] || "";
+        var it = { a: a, e: e2, rev: !!(ar & 0x80000000), d: dv, name: nm,
+                   ok: edgeOk(G, e2, mask) && !(G.F[e2] & 8), ramp: !!(G.F[e2] & 4),
+                   score: Math.abs(dv) - (myName && base(nm) === myName ? 30 : 0) +
+                     (!(G.F[e] & 4) && (G.F[e2] & 4) ? 15 : 0) };
+        if (Math.abs(dv) > 60) {
+          /* 要轉彎才會上去的禁行匝道（例：安招路右轉上岡山交流道） */
+          if (!it.ok && it.ramp && !(G.F[e] & 4) && Math.abs(dv) <= 130)
+            forbid.push({ s: total, node: node, name: nm, ramp: true, kind: "turn",
+                          side: dv > 0 ? "right" : "left" });
+          continue;
+        }
+        all.push(it);
+        if (it.ok && (!best || it.score < best.score)) best = it;
+      }
+      for (var f = 0; f < all.length; f++) {
+        if (all[f].ok) continue;
+        var ahead = !best || (all[f].score < best.score && Math.abs(best.d) > 30);
+        if (ahead || Math.abs(all[f].d) <= 40)
+          forbid.push({ s: total, node: node, name: all[f].name, ramp: all[f].ramp,
+                        kind: ahead ? "ahead" : "fork",
+                        side: best ? (all[f].d > best.d ? "right" : "left") : "" });
+      }
+      if (!best) { stop = all.length ? "forbidden" : "end"; break; }
+      if (seen[best.e]) { stop = "loop"; break; }
+      seen[best.e] = 1;
+      var ps = edgeShape(G, best.e); if (best.rev) ps = ps.slice().reverse();
+      e = best.e; rev = best.rev;
+      add(ps, e);
+    }
+    return geo.length > 1 ? { geometry: geo, cum: cum, edges: edges, forbid: forbid, stop: stop } : null;
+  }
+  root.LK = { aheadPath: aheadPath, loadGraph: loadGraph, plan: plan, nearest: nearest, roadAt: roadAt, junctionNames: junctionNames, forkAt: forkAt,
               edgeShape: edgeShape, tm2Fwd: tm2Fwd, tm2Inv: tm2Inv };
 })(typeof window !== "undefined" ? window : globalThis);
