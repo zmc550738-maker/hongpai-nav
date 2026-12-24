@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.102";
+      window.__APP_VERSION = "2026-12-14.103";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2650,7 +2650,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.102"></script>
+    <script src="lkroute.js?v=2026-12-14.103"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -8754,7 +8754,7 @@
             var cand = grid[keyOf(cam[0], cam[1])];
             if (!cand) continue;
             var kx = 111320 * Math.cos(cam[0] * Math.PI / 180), ky = 110540;
-            var best = null;
+            var best = null, bestDir = null;
             for (var n = 0; n < cand.length; n++) {
               var si = cand[n];
               var p1 = pts[si], p2 = pts[si + 1];
@@ -8769,7 +8769,14 @@
                 best = { off: dist, seg: si,
                          s: cum[si] + t * (cum[si + 1] - cum[si]) };
               }
+              /* 14.103：去回同一條路時，取方向相符的那一趟 */
+              if (dist <= 130 && (!bestDir || dist < bestDir.off) &&
+                  cameraDirectionOk(cam[3], bearingDeg(p1, p2)))
+                bestDir = { off: dist, seg: si,
+                            s: cum[si] + t * (cum[si + 1] - cum[si]) };
             }
+            if (bestDir && best && bestDir.off <= best.off + 40 &&
+                !cameraDirectionOk(cam[3], routeBearingAt(best.s))) best = bestDir;
             if (!best || (best.off > camOffLimit(best.s) &&
                 (best.off > 200 || !cameraIsOrphan(c)))) continue;
             var brg = routeBearingAt(best.s);
@@ -10790,22 +10797,62 @@
            最佳／國道優先的主池挑選，免得國3路線同時
            佔第二、第三格；經山區管制段者不放主卡。 */
         var CAR_G3_MAINLINE_CHAIN = [
-          { label: "南港", lat: 25.04149, lng: 121.62436 },
-          { label: "新店", lat: 24.97643, lng: 121.57402 },
-          { label: "三鶯", lat: 24.93848, lng: 121.35971 },
-          { label: "關西", lat: 24.78521, lng: 121.12266 },
-          { label: "頭份", lat: 24.63028, lng: 120.81489 },
-          { label: "苑裡", lat: 24.49830, lng: 120.70556 },
-          { label: "清水", lat: 24.30767, lng: 120.61382 },
-          { label: "快官", lat: 24.09798, lng: 120.59424 },
-          { label: "草屯", lat: 23.95625, lng: 120.65930 },
-          { label: "竹山", lat: 23.77572, lng: 120.66732 },
-          { label: "斗六", lat: 23.76796, lng: 120.60721 },
-          { label: "水上", lat: 23.39298, lng: 120.42996 },
-          { label: "嘉南", lat: 23.26878, lng: 120.37735 },
-          { label: "田寮", lat: 22.93092, lng: 120.35154 },
-          { label: "燕巢", lat: 22.82197, lng: 120.41902 }
+          { label: "南港", lat: 25.04149, lng: 121.62436, nb: 14, on: "s", gap: 17 },
+          { label: "新店", lat: 24.97643, lng: 121.57402, nb: 86, on: "s", gap: 46 },
+          { label: "三鶯", lat: 24.93848, lng: 121.35971, nb: 50, on: "n", gap: 21 },
+          { label: "關西", lat: 24.78521, lng: 121.12266, nb: 32, on: "n", gap: 11 },
+          { label: "頭份", lat: 24.63028, lng: 120.81489, nb: 19, on: "n", gap: 13 },
+          { label: "苑裡", lat: 24.49830, lng: 120.70556, nb: 21, on: "s", gap: 19 },
+          { label: "清水", lat: 24.30767, lng: 120.61382, nb: 46, on: "n", gap: 22 },
+          { label: "快官", lat: 24.09798, lng: 120.59424, nb: 291, on: "n", gap: 13 },
+          { label: "草屯", lat: 23.95625, lng: 120.65930, nb: 293, on: "s", gap: 15 },
+          { label: "竹山", lat: 23.77572, lng: 120.66732, nb: 70, on: "n", gap: 13 },
+          { label: "斗六", lat: 23.76796, lng: 120.60721, nb: 24, on: "s", gap: 19 },
+          { label: "水上", lat: 23.39298, lng: 120.42996, nb: 9, on: "s", gap: 20 },
+          { label: "嘉南", lat: 23.26878, lng: 120.37735, nb: 25, on: "s", gap: 13 },
+          { label: "田寮", lat: 22.93092, lng: 120.35154, nb: 3, on: "s", gap: 13 },
+          { label: "燕巢", lat: 22.82197, lng: 120.41902, nb: 323, on: "s", gap: 20 }
         ];
+        /* 14.103：原座標只壓在南下或北上其中一側車道，走反方向時
+           Google 會為了「經過」它而下交流道迴轉。nb＝該處北上車道
+           方位，on＝原座標在哪一側，gap＝兩側車道間距（公尺）；依行進方向把點移到正確車道上 */
+        function carGuo3Side(pt, north) {
+          var onRight = (pt.on === "n") === north;
+          var h = ((north ? pt.nb : pt.nb + 180) + 90) * Math.PI / 180;
+          var m = onRight ? 2 : pt.gap + 2;
+          return { label: pt.label,
+                   lat: pt.lat + Math.cos(h) * m / 110540,
+                   lng: pt.lng + Math.sin(h) * m /
+                     (111320 * Math.cos(pt.lat * Math.PI / 180)) };
+        }
+        /* 14.103：同一條路來回走超過 1.5 公里＝中途被迫迴轉 */
+        function routeDoublesBack(r) {
+          if (r._doubles != null) return r._doubles;
+          var pts = r.latlngs || [], cum = r.cum || [], grid = {}, hit = 0;
+          var next = 0, CELL = 0.0005;
+          for (var i = 0; i + 1 < pts.length; i++) {
+            var a = pts[i], b = pts[i + 1], L = cum[i + 1] - cum[i];
+            if (!(L > 0)) continue;
+            var brg = bearingDeg(a, b);
+            for (; next <= cum[i + 1]; next += 40) {
+              var t = Math.max(0, (next - cum[i]) / L);
+              var la = a.lat + (b.lat - a.lat) * t, ln = a.lng + (b.lng - a.lng) * t;
+              var gx = Math.floor(la / CELL), gy = Math.floor(ln / CELL), found = false;
+              for (var x = -1; x <= 1 && !found; x++)
+                for (var y = -1; y <= 1 && !found; y++) {
+                  var c = grid[(gx + x) + ":" + (gy + y)];
+                  for (var k = 0; c && k < c.length; k++)
+                    if (next - c[k][0] > 400 &&
+                        angleDiffDeg(c[k][1], brg) > 150) { found = true; break; }
+                }
+              if (found) hit += 40;
+              var key = gx + ":" + gy;
+              (grid[key] = grid[key] || []).push([next, brg]);
+            }
+          }
+          r._doubles = hit > 1500;
+          return r._doubles;
+        }
         function carGuo3ChainBetween(origin, dest) {
           var lo = Math.min(origin.lat, dest.lat),
               hi = Math.max(origin.lat, dest.lat);
@@ -10816,7 +10863,9 @@
             return origin.lat > dest.lat ? b.lat - a.lat
                                          : a.lat - b.lat;
           });
-          return cand;
+          return cand.map(function (pt) {
+            return carGuo3Side(pt, dest.lat > origin.lat);
+          });
         }
         function carGuo3Applicable(origin, dest) {
           if (!origin || !dest) return false;
@@ -11854,6 +11903,12 @@
             }
             return null;
           }
+          /* 14.103：騎乘中從目前位置重算時帶車頭方向 */
+          if (nav.navigating && nav.currentPos && nav.heading != null &&
+              nav.speedKmh > 15 &&
+              haversineKm(origin, nav.currentPos) < 0.05)
+            origin = { lat: origin.lat, lng: origin.lng,
+                       heading: nav.heading };
           var plan = null;
           try {
             plan = LK.plan(LK_GRAPH, origin, dest,
@@ -12920,6 +12975,11 @@
               /* 國3優先候選先分流：不進最佳／國道優先／
                  最短的主池挑選（否則國3路線國道里程最多，
                  會同時佔第二與第三格），第三格再從此池挑 */
+              /* 14.103：中途折返的路線不給選；全部都折返才保留 */
+              var straightAll = safeAll.filter(function (r) {
+                return !routeDoublesBack(r);
+              });
+              if (straightAll.length) safeAll = straightAll;
               candidates._carGuo3Pool = safeAll.filter(
                 function (r) {
                   return r.direction === "car-g3pref";
@@ -16603,7 +16663,7 @@
         }
 
         /* 把目前位置投影到路線折線上，回傳沿路線距離 s 與偏離距離 */
-        function projectOnRoute(pos) {
+        function projectOnRoute(pos, track) {
           var pts = nav.route.latlngs, cum = nav.route.cum;
           var kx = 111320 * Math.cos(pos.lat * Math.PI / 180), ky = 110540;
           function scan(lo, hi) {
@@ -16629,6 +16689,27 @@
           if (!best || best.dist > 150) {
             var full = scan(0, n);
             if (full && (!best || full.dist < best.dist)) best = full;
+          }
+          /* 14.103：同一段路會走兩趟時（折返），選「還沒走到的最前面
+             那一趟、而且方向相符」的，不選碰巧最近的，免得進度
+             跳到後面，把前方測速和轉彎都當成已通過 */
+          if (track && best && best.dist <= 150) {
+            var first = null, lim = best.dist + 25;
+            var useDir = nav.heading != null && nav.speedKmh != null &&
+              nav.speedKmh > 10;
+            for (var j = lo; j < hi; j++) {
+              if (cum[j + 1] < nav.lastS - 60) continue;
+              if (first && cum[j] > first.from + 200) break;
+              var one = scan(j, j + 1);
+              if (!one || one.dist > lim || one.s < nav.lastS - 60) continue;
+              if (useDir && angleDiffDeg(bearingDeg(pts[j], pts[j + 1]),
+                                         nav.heading) > 75) continue;
+              if (!first) { first = one; first.from = one.s; }
+              else if (one.dist < first.dist) {
+                one.from = first.from; first = one;
+              }
+            }
+            if (first) best = first;
           }
           if (best) nav.lastSeg = best.seg;
           return best;
@@ -18389,7 +18470,7 @@
           }
           nav.lastFix = { pos: pos, t: nowMs };
           if (nav.free) { onFreeFix(pos, c.accuracy || 0, fixDist, speedKmh); return; }
-          var proj = projectOnRoute(pos);
+          var proj = projectOnRoute(pos, !isDr);
           if (!proj) return;
           if (isDr) proj.s = position.drS;
           if (!isDr) {

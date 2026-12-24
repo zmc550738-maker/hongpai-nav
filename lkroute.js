@@ -390,16 +390,65 @@
     return { geometry: geometry, edges: edges,
              distance: totalM, duration: totalSec };
   }
+  /* v9：行進中重新規劃時 from 帶 heading。人在單行車道（國道、
+     分隔道路）上時，從目前車道往前的下一個節點起算，不會抓到
+     對向車道的節點而多繞一個交流道 */
+  function headStart(G, from, mask) {
+    if (from.heading == null || isNaN(from.heading)) return null;
+    var rd = roadAtF(G, from.lat, from.lng, from.heading, mask);
+    if (!rd || !(G.F[rd.edge] & 16)) return null;
+    var e = rd.edge, xy = tm2Fwd(from.lat, from.lng), pts = edgeShape(G, e);
+    var bi = 0, bt = 0, bd = Infinity, len = 0, i;
+    for (i = 0; i + 1 < pts.length; i++) {
+      var vx = pts[i + 1][0] - pts[i][0], vy = pts[i + 1][1] - pts[i][1], L2 = vx * vx + vy * vy;
+      len += Math.sqrt(L2);
+      if (!L2) continue;
+      var t = Math.max(0, Math.min(1, ((xy[0] - pts[i][0]) * vx + (xy[1] - pts[i][1]) * vy) / L2));
+      var d = Math.hypot(xy[0] - pts[i][0] - t * vx, xy[1] - pts[i][1] - t * vy);
+      if (d < bd) { bd = d; bi = i; bt = t; }
+    }
+    if (bd === Infinity) return null;
+    var line = [[pts[bi][0] + (pts[bi + 1][0] - pts[bi][0]) * bt,
+                 pts[bi][1] + (pts[bi + 1][1] - pts[bi][1]) * bt]].concat(pts.slice(bi + 1));
+    var rest = 0;
+    for (i = 1; i < line.length; i++)
+      rest += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+    return { edge: e, node: G.EV[e], distM: bd, line: line, rest: rest,
+             sec: len ? G.W[e] / 10 * rest / len : 0 };
+  }
+  function prependHead(G, geo, h) {
+    if (h.rest < 1 || h.line.length < 2) return geo;
+    var pre = h.line.map(function (p) {
+      var ll = tm2Inv(p[0], p[1]); return { lat: ll.lat, lng: ll.lng };
+    });
+    var off = pre.length - 1, e = h.edge;
+    geo.edges.forEach(function (x) { x.startIdx += off; x.endIdx += off; });
+    geo.edges.unshift({ name: G.names[G.NM[e]] || "",
+      distance: h.rest, duration: h.sec, level: (G.F[e] >> 5) & 3,
+      ramp: !!(G.F[e] & 4), mountain: !!(G.F[e] & 1),
+      startIdx: 0, endIdx: off,
+      bearingIn: edgeBearing(h.line, true), bearingOut: edgeBearing(h.line, false) });
+    geo.geometry = pre.concat(geo.geometry.slice(1));
+    geo.distance += h.rest; geo.duration += h.sec;
+    return geo;
+  }
   function plan(G, from, to, opts) {
     opts = opts || {};
     if (opts.mode === "car" && !G.ACC) return null;   /* 舊路網（LKG4／LKG5）沒有汽車通行權 */
     var a = nearest(G, from.lat, from.lng, opts.mode), b = nearest(G, to.lat, to.lng, opts.mode);
     if (!a || !b) return null;
-    var p = astar(G, a.node, b.node, opts.avoidMountain !== false, modeMask(opts.mode));
+    var h = headStart(G, from, modeMask(opts.mode)), p = null;
+    if (h && h.node !== b.node) {
+      p = astar(G, h.node, b.node, opts.avoidMountain !== false, modeMask(opts.mode));
+      if (p && p.arcs.length) a = { node: h.node, distM: h.distM };
+      else { p = null; h = null; }
+    } else h = null;
+    if (!p) p = astar(G, a.node, b.node, opts.avoidMountain !== false, modeMask(opts.mode));
     if (!p) return null;
     var sp = opts.spacing || 6000, v = vias(G, p, sp);
     if (v.vias.length > 90) v = vias(G, p, Math.ceil(v.km * 1000 / 90));
     var geo = planGeometry(G, p);
+    if (h) geo = prependHead(G, geo, h);
     function nodeLL(n) {
       var ll = tm2Inv(G.XY[2 * n], G.XY[2 * n + 1]);
       return { lat: ll.lat, lng: ll.lng };
@@ -409,7 +458,7 @@
              geometry: geo.geometry, edges: geo.edges,
              distance: geo.distance, duration: geo.duration,
              snapFromM: a.distM, snapToM: b.distM,
-             snapFrom: nodeLL(a.node), snapTo: nodeLL(b.node) };
+             snapFrom: h ? geo.geometry[0] : nodeLL(a.node), snapTo: nodeLL(b.node) };
   }
   /* 路口名稱：轉彎點 25 公尺內最近的路網節點，列出交會的其他路名（排除目前路名、空白、巷弄）
      回傳例：["中山路", "民族路"] → App 組成「中山路口」或「中山路／民族路口」 */
