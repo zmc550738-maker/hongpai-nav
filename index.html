@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.103";
+      window.__APP_VERSION = "2026-12-14.104";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2650,7 +2650,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.103"></script>
+    <script src="lkroute.js?v=2026-12-14.104"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -18470,6 +18470,22 @@
           }
           nav.lastFix = { pos: pos, t: nowMs };
           if (nav.free) { onFreeFix(pos, c.accuracy || 0, fixDist, speedKmh); return; }
+          /* 14.104：按下開始的第一筆定位人就在終點、離起點卻很遠
+             ＝起訖設反。講清楚再結束，不要默默當成已抵達 */
+          if (nav.freshStart && !isDr) {
+            nav.freshStart = false;
+            if (nav.destCoord && nav.route.distance > 500 &&
+                haversineKm(pos, nav.destCoord) < 0.12 &&
+                haversineKm(pos, nav.route.latlngs[0]) > 0.5) {
+              stopNavigation(false);
+              showOrientToast("⚠ 你現在就在終點。起點和終點可能設反了，" +
+                "請按「交換起訖」再重新規劃", 12000);
+              if (nav.voice) voiceSay("你現在就在終點，起點和終點可能設反了，請交換後重新規劃",
+                VP.TURN, { urgent: true, tag: "turn" });
+              window.scrollTo(0, 0);
+              return;
+            }
+          }
           var proj = projectOnRoute(pos, !isDr);
           if (!proj) return;
           if (isDr) proj.s = position.drS;
@@ -19027,6 +19043,7 @@
             nav.lastS = 0; nav.lastSeg = 0; nav.fixOn = false; nav.predS = null;
             nav.speedKmh = null; nav.heading = null;
           }
+          nav.freshStart = !resuming;
           navFollowBtn.setAttribute("aria-pressed", nav.follow ? "true" : "false");
           navFollowBtn.textContent = nav.follow ? "跟隨目前位置：開" : "◎ 回到目前位置";
           nav.offCount = 0; nav.offRoute = false; nav.offAnnounced = false;
