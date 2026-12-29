@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.104";
+      window.__APP_VERSION = "2026-12-14.105";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2650,7 +2650,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.104"></script>
+    <script src="lkroute.js?v=2026-12-14.105"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -19470,7 +19470,29 @@
           updateLiveReadout();
         }
 
+        /* 14.105：結束一定要停得下來。中途任何一步出錯，都強制收掉
+           導航畫面、定位與語音 */
         function stopNavigation(keepBanner) {
+          try { stopNavigationCore(keepBanner); }
+          catch (e) {
+            if (window.console) console.error("stopNavigation", e);
+            nav.navigating = false; nav.free = null; nav.dr = null;
+            if (nav.drTimer) { clearInterval(nav.drTimer); nav.drTimer = 0; }
+            if (nav.gpsStaleTimer) { clearInterval(nav.gpsStaleTimer); nav.gpsStaleTimer = 0; }
+            [stopSmoothLoop, releaseWakeLock, clearSavedNavState,
+             function () { voiceClear(false); }, exitRideMode].forEach(function (f) {
+              try { f(); } catch (e2) { /* 繼續收 */ }
+            });
+            try { if (nav.watchId != null) navigator.geolocation.clearWatch(nav.watchId); } catch (e3) { /* 略過 */ }
+            nav.watchId = null;
+            document.body.classList.remove("ride-mode", "free-mode", "ride-menu-open");
+            navStartBtn.classList.remove("stop");
+            navStartBtn.disabled = !nav.route;
+            navStartBtn.textContent = "開始全螢幕導航";
+            navStatsEl.hidden = true;
+          }
+        }
+        function stopNavigationCore(keepBanner) {
           var free = nav.free;
           if (free) {
             nav.free = null;
@@ -19562,8 +19584,27 @@
           if (!keepBanner) navStatsEl.hidden = true;
         }
 
+        /* 14.105：iPhone 在可捲動的選單裡，有時不會送出 click。結束改成
+           手指放開就生效；剛結束 1 秒內的重複點按不會又開始導航 */
+        var endTouch = null, endedAt = 0;
+        navStartBtn.addEventListener("touchstart", function (e) {
+          var t = e.touches[0];
+          endTouch = nav.navigating && e.touches.length === 1
+            ? { x: t.clientX, y: t.clientY } : null;
+        }, { passive: true });
+        navStartBtn.addEventListener("touchcancel", function () { endTouch = null; });
+        navStartBtn.addEventListener("touchend", function (e) {
+          var t = e.changedTouches[0], a = endTouch;
+          endTouch = null;
+          if (!a || !t || !nav.navigating ||
+              Math.hypot(t.clientX - a.x, t.clientY - a.y) > 24) return;
+          if (e.cancelable) e.preventDefault();
+          endedAt = Date.now();
+          stopNavigation(false);
+        });
         navStartBtn.addEventListener("click", function () {
-          if (nav.navigating) stopNavigation(false);
+          if (nav.navigating) { endedAt = Date.now(); stopNavigation(false); }
+          else if (Date.now() - endedAt < 1000) return;
           else { primeTone(); leanAskPermission(false); startNavigation(); }
         });
         document.getElementById("freeDestBtn").addEventListener("click", function () {
@@ -21106,12 +21147,13 @@
           catch (e) { return []; }
         }
         function ridesSave(list) {
-          list = list.slice(0, RIDES_MAX);
+          /* 每筆只轉一次字串，空間不足時從最舊的開始丟 */
+          var parts = list.slice(0, RIDES_MAX).map(function (x) { return JSON.stringify(x); });
           while (true) {
-            try { localStorage.setItem(RIDES_KEY, JSON.stringify(list)); return true; }
+            try { localStorage.setItem(RIDES_KEY, "[" + parts.join(",") + "]"); return true; }
             catch (e) {
-              if (list.length <= 1) return false;
-              list = list.slice(0, list.length - 1);   /* 空間不足：丟最舊的 */
+              if (parts.length <= 1) return false;
+              parts.pop();
             }
           }
         }
@@ -21690,20 +21732,34 @@
         function rideFinish(live) {
           var rd = nav.ride;
           nav.ride = null;
-          try { localStorage.removeItem(RIDE_CUR_KEY); } catch (e) { /* 略過 */ }
-          if (!rd) return;
+          if (!rd) {
+            try { localStorage.removeItem(RIDE_CUR_KEY); } catch (e) { /* 略過 */ }
+            return;
+          }
           if (rd.v >= 2) {
             if (live) rideCloseStop(rd, rd.end);
             else nav.rideStop = null;
           }
-          if (rd.pts.length < 2 || rd.dist < 200) return;   /* 太短的不存 */
-          var list = ridesLoad().filter(function (x) { return x.id !== rd.id; });
-          list.unshift(rd);
-          ridesSave(list);
-          if (live && rd.v >= 2) {
-            var lp = rd.pts[rd.pts.length - 1];
-            rideWeatherFor({ lat: lp[0], lng: lp[1] }, "e", rd.id);
+          /* 14.105：紀錄多、空間滿時存檔要好幾秒，畫面會卡在導航中。
+             按結束先收畫面，再存檔；存好前暫存還在，被關掉也不會丟 */
+          function save() {
+            try {
+              var cur = JSON.parse(localStorage.getItem(RIDE_CUR_KEY) || "null");
+              if (!cur || cur.id === rd.id) localStorage.removeItem(RIDE_CUR_KEY);
+            } catch (e) { /* 略過 */ }
+            if (rd.pts.length < 2 || rd.dist < 200) return;   /* 太短的不存 */
+            var list = ridesLoad().filter(function (x) { return x.id !== rd.id; });
+            list.unshift(rd);
+            ridesSave(list);
+            if (live && rd.v >= 2) {
+              var lp = rd.pts[rd.pts.length - 1];
+              rideWeatherFor({ lat: lp[0], lng: lp[1] }, "e", rd.id);
+            }
           }
+          if (live) {
+            try { localStorage.setItem(RIDE_CUR_KEY, JSON.stringify(rd)); } catch (e) { /* 略過 */ }
+            setTimeout(save, 400);
+          } else save();
         }
         document.addEventListener("visibilitychange", function () {
           if (document.visibilityState === "hidden") rideSaveCurrent();
