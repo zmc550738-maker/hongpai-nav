@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.105";
+      window.__APP_VERSION = "2026-12-14.106";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2650,7 +2650,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.105"></script>
+    <script src="lkroute.js?v=2026-12-14.106"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -9265,6 +9265,7 @@
           /* 14.85：測速照相／區間測速範圍內，超速改由測速提醒負責，
              一般速限的超速語音不再另外播 */
           if (cam || nav.zone) nav.camNearAt = Date.now();
+          nav.camNear = cam ? { limit: cam.limit, dist: dist, at: Date.now() } : null;
           if (!cam) {
             if (nav.zone) renderZoneBanner(speedKmh);
             else hideCamBanner();
@@ -17152,7 +17153,6 @@
         }
         function speak(text, urgent, prio, tag, options) {
           options = options || {};
-          if (prio === VP.OVER) rideEvent("over", text);
           if (nav.danger.active && !options.force) return;
           if (!nav.voice && !options.force) return;
           if (speakDedupe(text, !!options.force, Date.now())) return;
@@ -17670,7 +17670,7 @@
             return;
           }
           if (speedKmh <= lim) { lkOverspeedReset(); return; }
-          if (speedKmh - lim < 10) { nav.ovSince = 0; return; }
+          if (Math.round(speedKmh) - lim <= 10) { nav.ovSince = 0; return; }
           if (!nav.ovSince) nav.ovSince = now;
           if (now - nav.ovSince < 5000) return;
           var sameLimit = lim === nav.ovLastLimit;
@@ -18510,6 +18510,7 @@
           updateSpeedLimitSign(shownKmh);
           updateIntervalZone(pos, fixDist);
           updateCameraAlert(s, shownKmh, proj.dist);
+          rideOverTick(shownKmh);
           updateNextCamReadout(s, shownKmh, proj.dist);
           updateFuelReminder(s);
           updateLkAuxWarnings(pos, nav.heading, s);
@@ -19427,6 +19428,7 @@
           var on = freeTrack(pos, acc, speedKmh);
           freeForgetCams();
           updateCameraAlert(f.s, speedKmh, on ? 0 : 999);
+          rideOverTick(speedKmh);
           updateNextCamReadout(f.s, speedKmh, on ? 0 : 999);
           updateLkAuxWarnings(pos, nav.heading, null);
           freeForbidWarn();
@@ -21714,6 +21716,53 @@
                      cam.interval ? 1 : 0, camAddrText(cam.addr).slice(0, 40), cam.id]);
           rideSaveCurrent();
         }
+        /* 14.106：騎乘紀錄的超速和語音提醒分開算。超過速限 10 公里以上
+           連續 5 秒才記；回到 10 公里以內滿 10 秒才算結束，同一段
+           只記一次，存最高車速。測速照相前的語音提醒標準不變 */
+        var RIDE_OVER_KMH = 10;
+        function rideOverTick(speedKmh) {
+          var o = nav.rideOver || (nav.rideOver = {});
+          var rd = nav.ride, now = Date.now();
+          if (!rd || speedKmh == null) { o.since = 0; return; }
+          if (o.rideId !== rd.id) { o = nav.rideOver = { rideId: rd.id }; }
+          var road = nav.lkRoad, near = nav.camNear, lim = 0;
+          if (near && now - near.at > 4000) near = null;
+          if (nav.zone && nav.zone.limit > 0) lim = nav.zone.limit;
+          else if (near && near.dist <= 150) lim = near.limit;
+          else if (road && road.level !== -1 && road.limit > 0 &&
+                   (!isCarMode() || lkCarReady())) lim = road.limit;
+          else if (near && !road) lim = near.limit;
+          if (!(lim > 0)) { o.since = 0; return; }
+          var kmh = Math.round(speedKmh);
+          if (o.ev) {
+            if (kmh - lim > RIDE_OVER_KMH && kmh > o.ev[5]) {
+              o.ev[5] = kmh; o.ev[6] = lim;
+              o.ev[4] = "速限 " + lim + "，最高 " + kmh + " km/h";
+            }
+            if (kmh - lim > RIDE_OVER_KMH) o.low = 0;
+            else if (!o.low) o.low = now;
+            else if (now - o.low >= 10000) { o.ev = null; o.low = 0; o.since = 0; }
+            return;
+          }
+          if (kmh - lim <= RIDE_OVER_KMH) { o.since = 0; return; }
+          if (!o.since || o.lim !== lim) { o.since = now; o.lim = lim; o.max = kmh; }
+          if (kmh > o.max) o.max = kmh;
+          if (now - o.since < 5000) return;
+          var n = rd.ev.length;
+          rideEvent("over", "速限 " + lim + "，最高 " + o.max + " km/h", true);
+          if (rd.ev.length > n) {
+            o.ev = rd.ev[rd.ev.length - 1];
+            o.ev[5] = o.max; o.ev[6] = lim; o.low = 0;
+          }
+        }
+        /* 舊紀錄（沒有第 7 欄速限）照同樣標準篩：當時車速超過 10 公里以上 */
+        function rideEvents(rd) {
+          return (rd.ev || []).filter(function (e) {
+            if (e[0] !== "over" || e[6] > 0) return true;
+            var m = /速限\s*(\d+)/.exec(e[4] || "");
+            return !!m && e[5] - Number(m[1]) > RIDE_OVER_KMH;
+          });
+        }
         function rideEvent(type, text, force) {
           var rd = nav.ride;
           if (!rd || !nav.navigating || !nav.currentPos) return;
@@ -21893,7 +21942,7 @@
               "・" + fmtDist(rd.dist) + "・移動 " + fmtDuration(rd.moving) + "・最高 " + Math.round(rd.max) + " km/h" +
               (wx.s ? "・出發天氣 " + rideWxLine(wx.s) : "") + (wx.e ? "・抵達天氣 " + rideWxLine(wx.e) : "") +
               ((rd.leanL || rd.leanR) ? "・傾角為估算值" : "");
-          var wpts = rd.ev.map(function (e) {
+          var wpts = rideEvents(rd).map(function (e) {
             return { lat: e[1], lng: e[2], time: rd.start + e[3] * 1000, name: evName[e[0]] || e[0], desc: e[4], type: "event" };
           });
           (rd.stops || []).forEach(function (s) {
@@ -21940,7 +21989,7 @@
             return;
           }
           ridesListEl.innerHTML = list.map(function (rd) {
-            var nOver = rd.ev.filter(function (e) { return e[0] === "over"; }).length;
+            var nOver = rideEvents(rd).filter(function (e) { return e[0] === "over"; }).length;
             return '<button type="button" class="ride-item" data-id="' + rd.id + '">' +
               '<span class="ri-date">' + fmtRideDate(rd.start) + "</span>" +
               '<span class="ri-route">' + escapeHtml(rd.from) + " → " + escapeHtml(rd.to) + "</span>" +
@@ -21962,7 +22011,7 @@
           rideDetailEl.hidden = false;
           var evName = { over: "超速", replan: "重新規劃", danger: "國道警告" };
           var counts = {};
-          rd.ev.forEach(function (e) { counts[e[0]] = (counts[e[0]] || 0) + 1; });
+          rideEvents(rd).forEach(function (e) { counts[e[0]] = (counts[e[0]] || 0) + 1; });
           var v2 = rd.v >= 2, dv = rideDerive(rd);
           var totalSec = (rd.end - rd.start) / 1000;
           document.getElementById("rideDetailTitle").textContent = fmtRideDate(rd.start) + "　" + rd.from + " → " + rd.to;
@@ -21974,7 +22023,7 @@
             rideCell(Math.round(rd.max), "最高 km/h");
           if (v2) {
             var cams = rd.cams || [];
-            var camOver = cams.filter(function (c) { return c[3] > 0 && c[4] > c[3]; }).length;
+            var camOver = cams.filter(function (c) { return c[3] > 0 && c[4] - c[3] > RIDE_OVER_KMH; }).length;
             html +=
               rideCell(dv.stopN + " 次", "停車（1 分鐘以上）") +
               /* 14.92：停車總時間＝總時間－移動時間（紅燈、等車都算進去），
@@ -21995,9 +22044,10 @@
               (rd.vehicleMode === "car" ? "🚗 汽車模式" : "🏍 重機（紅牌）模式")), "車輛模式") +
             rideCell(escapeHtml(rd.mode || ""), "路線");
           document.getElementById("rideDetailStats").innerHTML = html;
-          document.getElementById("rideDetailEvents").innerHTML = rd.ev.length
+          document.getElementById("rideDetailEvents").innerHTML = rideEvents(rd).length
             ? Object.keys(counts).map(function (k) { return (evName[k] || k) + " " + counts[k] + " 次"; }).join("・") +
-              "（地圖上標點）"
+              "（地圖上標點）" +
+              (counts.over ? "。速限 50 時，超過 60 並持續 5 秒才算超速" : "")
             : "這趟沒有超速、重新規劃或國道警告。";
           document.getElementById("rideDetailExtra").innerHTML = v2 ? rideExtraHtml(rd, dv) : "";
           document.getElementById("rideCharts").innerHTML = rideChartsHtml(rd, dv);
@@ -22159,11 +22209,11 @@
           });
           var evColor = { over: "#dc2626", replan: "#f59e0b", danger: "#7f1d1d" };
           var evName = { over: "超速", replan: "重新規劃", danger: "國道警告" };
-          rd.ev.forEach(function (ev) {
+          rideEvents(rd).forEach(function (ev) {
             L.circleMarker([ev[1], ev[2]], { radius: 7, color: "#fff", weight: 2,
               fillColor: evColor[ev[0]] || "#333", fillOpacity: 1 }).addTo(rideMapObj)
               .bindPopup("<b>" + (evName[ev[0]] || ev[0]) + "</b><br>" + escapeHtml(ev[4]) +
-                (ev[5] >= 0 ? "<br>當時 " + ev[5] + " km/h" : ""));
+                (ev[5] >= 0 && !ev[6] ? "<br>當時 " + ev[5] + " km/h" : ""));
           });
           rideMapObj.fitBounds(bounds, { padding: [24, 24] });
           if (legendEl) {
@@ -22176,7 +22226,7 @@
               ((rd.stops || []).length ? chip("#475569", "停車", true) : "") +
               ((rd.cams || []).length ? chip("#7c3aed", "測速照相", true) : "") +
               ((rd.leanL || rd.leanR) ? chip("#0891b2", "最大傾角", true) : "") +
-              (rd.ev.length ? chip("#dc2626", "事件", true) : "");
+              (rideEvents(rd).length ? chip("#dc2626", "事件", true) : "");
           }
         }
         document.getElementById("leanCalBtn").addEventListener("click", function () {
