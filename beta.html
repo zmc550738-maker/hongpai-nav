@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.106";
+      window.__APP_VERSION = "2026-12-14.107";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -1061,7 +1061,9 @@
       /* 14.97：目前車速（數字＋km/h）不拆成兩行；放不下時 JS 縮小整行字 */
       #camBanner .cam-speed { font-weight: 900; white-space: nowrap; }
       #camBanner.overspeed .cam-speed { font-size: 1.55em; }
-      body.cam-overspeed #statSpeed { font-size: 1.45em; color: #ff5c73; }
+      body.cam-overspeed #statSpeed { font-size: 1.45em; }
+      /* 14.107：有速限資料時，數字顏色一律照黃／紅標準；沒有才沿用紅色 */
+      body.cam-overspeed #statSpeedCell:not(.has-limit) #statSpeed { color: #ff5c73; }
       /* 14.64：速限圓牌（導航王路網 LKG5 才有速限），放在目前速度左邊 */
       /* 14.70：失敗原因一鍵複製 */
       .fail-copy-btn {
@@ -1096,6 +1098,8 @@
       body.cam-overspeed #statSpeedCell.has-limit #statSpeed { font-size: clamp(20px, 5.6vw, 28px); }
       #statSpeed .spd-u { font-size: inherit; }
       #statSpeedCell.has-limit #statSpeed .spd-u { font-size: 0.5em; font-weight: 800; }
+      /* 14.107：超過速限 1～10 公里黃色，超過 10 公里以上紅色 */
+      #statSpeed.warn-limit { color: #ffd21f; }
       #statSpeed.over-limit { color: #ff5c73; }
       .cam-limit-badge {
         flex: none; width: 62px; height: 62px; border-radius: 50%;
@@ -2650,7 +2654,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.106"></script>
+    <script src="lkroute.js?v=2026-12-14.107"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -17616,7 +17620,7 @@
            有這條路的速限時顯示；用每 2 秒查一次的目前路段（nav.lkRoad），
            不另外查。查不到路段時沿用上一個速限最多 6 秒，避免閃爍。
            超過速限 5 km/h 以上持續 3 秒，目前速度數字變紅（不加語音） */
-        nav.spLimit = 0; nav.spLimitAt = 0; nav.overLimitSince = 0;
+        nav.spLimit = 0; nav.spLimitAt = 0; nav.overLimitSince = 0; nav.warnLimitSince = 0;
         function updateSpeedLimitSign(speedKmh) {
           var sign = document.getElementById("speedLimitSign");
           var cell = document.getElementById("statSpeedCell");
@@ -17631,10 +17635,10 @@
             if (nav.spLimit > 0 && now - nav.spLimitAt <= 6000) lim = nav.spLimit;
           }
           if (!lim) {
-            nav.spLimit = 0; nav.overLimitSince = 0; nav.ovSince = 0;
+            nav.spLimit = 0; nav.overLimitSince = 0; nav.warnLimitSince = 0; nav.ovSince = 0;
             if (!sign.hidden) sign.hidden = true;
             cell.classList.remove("has-limit");
-            if (statSpeedEl) statSpeedEl.classList.remove("over-limit");
+            if (statSpeedEl) statSpeedEl.classList.remove("over-limit", "warn-limit");
             return;
           }
           var txt = String(lim);
@@ -17644,11 +17648,18 @@
           sign.setAttribute("aria-label", "速限 " + txt + " 公里");
           if (sign.hidden) sign.hidden = false;
           cell.classList.add("has-limit");
-          var over = speedKmh != null && speedKmh > lim + 5;
-          if (over) { if (!nav.overLimitSince) nav.overLimitSince = now; }
+          /* 都要持續 3 秒才變色，免得 GPS 跳動一直閃 */
+          var ex = speedKmh == null ? 0 : Math.round(speedKmh) - lim;
+          if (ex > 0) { if (!nav.warnLimitSince) nav.warnLimitSince = now; }
+          else nav.warnLimitSince = 0;
+          if (ex > 10) { if (!nav.overLimitSince) nav.overLimitSince = now; }
           else nav.overLimitSince = 0;
-          if (statSpeedEl) statSpeedEl.classList.toggle("over-limit",
-            !!(nav.overLimitSince && now - nav.overLimitSince >= 3000));
+          if (statSpeedEl) {
+            var red = !!(nav.overLimitSince && now - nav.overLimitSince >= 3000);
+            statSpeedEl.classList.toggle("over-limit", red);
+            statSpeedEl.classList.toggle("warn-limit", !red &&
+              !!(nav.warnLimitSince && now - nav.warnLimitSince >= 3000));
+          }
           lkOverspeedVoice(speedKmh, lim, now);
         }
         /* 14.85：一般速限超速語音提醒（只限重機模式、有 LKG5 速限）。
