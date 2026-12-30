@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.107";
+      window.__APP_VERSION = "2026-12-14.108";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2654,7 +2654,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.107"></script>
+    <script src="lkroute.js?v=2026-12-14.108"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -8427,7 +8427,76 @@
         }
         var PERSONAL_SECTIONS = [];
         var PERSONAL_CAMERA_LEVELS = [];
+        /* 14.108：匯入資料包後內建清單就不用了。逐支比對後，警政署有、
+           資料包沒有的，以及同一支但拍攝方向寫相反的，補回來：
+           [內建清單序號, 依實際道路換算的行進方向（9＝雙向）]。
+           兩份資料方向不同時無法判斷誰對，兩個方向都報 */
+        var GOV_ONLY = [[171,295],[172,9],[178,355],[181,200],[205,9],[230,65],[243,235],[248,9],[249,300],[253,295],[261,55],[266,20],[269,85],[285,205],[289,80],[294,290],[299,335],[323,205],[329,280],[366,60],[371,80],[375,295],[386,355],[391,150],[393,5],[395,270],[400,120],[409,355],[417,60],[432,90],[434,0],[436,100],[441,190],[473,9],[505,340],[565,0],[677,65],[691,9],[699,10],[720,9],[732,50],[734,125],[737,205],[738,40],[755,9],[764,9],[765,175],[767,130],[771,290],[772,5],[773,9],[774,50],[775,30],[776,175],[778,90],[786,180],[791,220],[806,9],[809,210],[813,9],[826,115],[870,120],[872,9],[873,9],[896,255],[915,9],[918,160],[924,9],[925,9],[947,350],[960,50],[961,50],[966,230],[968,140],[972,335],[975,170],[989,270],[1004,9],[1028,180],[1034,30],[1038,330],[1039,85],[1055,185],[1193,50],[1247,180],[1259,9],[1263,310],[1329,140],[1357,145],[1366,200],[1385,85],[1390,9],[1392,275],[1393,9],[1394,9],[1396,190],[1399,110],[1403,9],[1432,70],[1498,170],[1532,195],[1534,355],[1560,185],[1612,9],[1662,9],[1663,9],[1664,65],[1676,255],[1695,355],[1704,9],[1716,9],[1771,300],[1772,120],[1788,9],[1789,9],[1790,9],[1791,9],[1798,180],[1802,280],[1803,55],[1805,95],[1806,100],[1808,9],[1811,9],[1812,9],[1813,9],[1819,90],[1820,90],[1846,100],[1852,275],[1863,9],[1867,9],[1870,9],[1874,100],[1875,9]];
+        function supplementPersonal(cameras, levels) {
+          var out = cameras.slice(), lv = [], i, grid = {}, C = 0.005;
+          for (i = 0; i < cameras.length; i++)
+            lv.push(levels && levels[i] != null ? levels[i] : -1);
+          function near(c, m, fn) {
+            var gx = Math.floor(c[0] / C), gy = Math.floor(c[1] / C);
+            for (var x = -1; x <= 1; x++) for (var y = -1; y <= 1; y++)
+              (grid[(gx + x) + ":" + (gy + y)] || []).forEach(function (k) {
+                var q = cameras[k];
+                var d = Math.hypot((q[0] - c[0]) * 110540, (q[1] - c[1]) *
+                  111320 * Math.cos(c[0] * Math.PI / 180));
+                var both = q[3] === 9 || c[3] === 9 || q[3] < 0 || c[3] < 0 ||
+                  q[3] == null || c[3] == null || angleDiffDeg(q[3], c[3]) <= 60;
+                if (d <= m && both) fn(k);
+              });
+          }
+          cameras.forEach(function (c, k) {
+            var key = Math.floor(c[0] / C) + ":" + Math.floor(c[1] / C);
+            (grid[key] = grid[key] || []).push(k);
+          });
+          /* 同一支（30 公尺內、同向）兩邊速限不同：用較低的 */
+          BUILTIN_CAMERAS.forEach(function (c) {
+            var hit = [], same = false;
+            near(c, 30, function (k) {
+              hit.push(k); if (cameras[k][2] === c[2]) same = true;
+            });
+            if (same || /慢車道|機車道/.test(c[5] || "")) return;
+            hit.forEach(function (k) {
+              if (out[k][2] > c[2]) {
+                out[k] = out[k].slice(); out[k][2] = c[2];
+              }
+            });
+          });
+          var added = 0;
+          GOV_ONLY.forEach(function (g) {
+            var c = BUILTIN_CAMERAS[g[0]], best = -1, bd = 60;
+            if (!c) return;
+            c = c.slice(); c[3] = g[1];
+            var gx = Math.floor(c[0] / C), gy = Math.floor(c[1] / C);
+            for (var x = -1; x <= 1; x++) for (var y = -1; y <= 1; y++)
+              (grid[(gx + x) + ":" + (gy + y)] || []).forEach(function (k) {
+                var q = cameras[k];
+                var d = Math.hypot((q[0] - c[0]) * 110540, (q[1] - c[1]) *
+                  111320 * Math.cos(c[0] * Math.PI / 180));
+                if (d <= bd) { bd = d; best = k; }
+              });
+            if (best >= 0) {
+              var q = cameras[best];
+              /* 新資料包已經同方向收錄 */
+              if (q[3] === 9 || (c[3] !== 9 && angleDiffDeg(q[3], c[3]) <= 60)) return;
+              if (c[3] === 9) {   /* 同一支改成雙向，不另外加一支 */
+                out[best] = out[best].slice(); out[best][3] = 9; added++;
+                return;
+              }
+            }
+            out.push(c); lv.push(-1); added++;
+          });
+          out._sup = added;
+          return { cameras: out, levels: lv };
+        }
         function applyCameraData(cameras, meta, sections, levels) {
+          if (meta && cameras && cameras._sup == null) {
+            var sup = supplementPersonal(cameras, levels);
+            cameras = sup.cameras; levels = sup.levels;
+          }
           CAMERAS = cameras;
           PERSONAL_SECTIONS = Array.isArray(sections) ? sections : [];
           PERSONAL_CAMERA_LEVELS = Array.isArray(levels) ? levels : [];
@@ -8439,7 +8508,8 @@
           var st = document.getElementById("personalCamStatus");
           if (st) st.textContent = meta
             ? "目前使用個人測速資料（匯入日期 " + meta.date + "，" +
-              meta.count.toLocaleString() + " 支），只存在這支手機。"
+              meta.count.toLocaleString() + " 支，另補警政署 " +
+              (cameras._sup || 0) + " 支），只存在這支手機。"
             : "目前使用內建測速資料。個人測速資料只存在這支手機，不會上傳或放進網站。";
           if (typeof nav !== "undefined" && nav.candidates) {
             ["best","express","shortest","mountain"].forEach(function (m) {
