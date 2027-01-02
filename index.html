@@ -15,7 +15,7 @@
     <script>
       /* 版本號只在這裡定義一次：提前綁定與主程式 APP_VERSION 都讀它，
          改版時只改這一行（version.json 另同步）。 */
-      window.__APP_VERSION = "2026-12-14.108";
+      window.__APP_VERSION = "2026-12-14.109";
       /* 最早期錯誤攔截：主程式或地圖庫出錯時，畫面上方紅底白字顯示
          錯誤訊息、檔名、行號，方便截圖回報，不用開主控台。 */
       (function () {
@@ -2654,7 +2654,7 @@
     <script src="vendor/maplibre-gl.js"></script>
     <script src="vendor/leaflet-maplibre-gl.js"></script>
     <!-- 導航王路網路線引擎（只有程式，路網資料只在個人資料包） -->
-    <script src="lkroute.js?v=2026-12-14.108"></script>
+    <script src="lkroute.js?v=2026-12-14.109"></script>
     <script>
       (function () {
         /* ---------- 日間／黑夜主題 ----------
@@ -8047,8 +8047,14 @@
         function vhBackgroundRecheck(route) {
           if (!route || isCarMode()) return;
           if (route._vhVerifying && route._vhPromise) {
-            route._vhPromise.then(function () { vhBackgroundRecheck(route); },
-                                   function () { vhBackgroundRecheck(route); });
+            /* 14.109：等的那次已結束、旗標卻沒清掉時在這裡清，
+               否則會無限重複呼叫，整個畫面凍住 */
+            var waiting = route._vhPromise;
+            var again = function () {
+              if (route._vhPromise === waiting) route._vhVerifying = false;
+              vhBackgroundRecheck(route);
+            };
+            waiting.then(again, again);
             return;
           }
           var vh = route._vh;
@@ -15130,6 +15136,12 @@
             return false;
           }
           var shim = gmShim(gm, el);
+          if (!el._gmCtx) {
+            el._gmCtx = true;
+            ["webglcontextrestored", "webglcontextlost"].forEach(function (ev) {
+              el.addEventListener(ev, gmRefreshSoon, true);
+            });
+          }
           nav.gmap = gm;
           nav.gl = shim;
           nav.glCamMarkers = [];
@@ -15152,6 +15164,29 @@
             "box-sizing:content-box;transform:translateY(50%);pointer-events:none;";
           return new google.maps.marker.AdvancedMarkerElement({
             map: nav.gmap, position: { lat: lat, lng: lng }, content: d, zIndex: z || 1
+          });
+        }
+        /* 14.109：iPhone 切到背景再回來、或繪圖資源被系統收走後，
+           Google 地圖底圖會恢復，但畫上去的路線可能不見。重新掛上
+           同一批線；真的沒有線就整條重畫 */
+        function gmRefreshRoute() {
+          if (!nav.gmap || !nav.route || nav.free) return;
+          var lines = (nav.gmOverlays || []).filter(function (o) {
+            return o && o.setMap && o.setPath;
+          });
+          var base = lines.filter(function (o) { return o !== nav.gmPassedLine; });
+          if (base.length < 2) { drawRoute(false); return; }
+          lines.forEach(function (o) { o.setMap(null); });
+          lines.forEach(function (o) { o.setMap(nav.gmap); });
+        }
+        var gmRefreshTimers = [];
+        function gmRefreshSoon() {
+          gmRefreshTimers.forEach(clearTimeout);
+          gmRefreshTimers = [400, 2000, 5000].map(function (ms) {
+            return setTimeout(function () {
+              if (document.visibilityState !== "visible") return;
+              try { gmRefreshRoute(); } catch (e) { /* 下一次再試 */ }
+            }, ms);
           });
         }
         function gmSetRouteData(data) {
@@ -18945,6 +18980,7 @@
             try { window.speechSynthesis.resume(); } catch (e) { /* 忽略 */ }
           }
           scheduleMapRelayout(false);
+          gmRefreshSoon();
           if (nav.map && nav.currentPos && nav.follow) {
             followView(nav.currentPos, autoZoom(nav.speedKmh, null), false);
           }
@@ -19249,6 +19285,15 @@
           vhBackgroundRecheck(nav.route);
         }
 
+        /* 導航中每 30 秒檢查一次路線還在不在地圖上 */
+        setInterval(function () {
+          if (!nav.navigating || !nav.gmap || nav.free ||
+              document.visibilityState !== "visible") return;
+          var n = (nav.gmOverlays || []).filter(function (o) {
+            return o && o.setPath && o !== nav.gmPassedLine && o.getMap && o.getMap();
+          }).length;
+          if (n < 2) { try { drawRoute(false); } catch (e) { /* 下次再試 */ } }
+        }, 30000);
         function startGpsStaleTimer() {
           if (nav.gpsStaleTimer) clearInterval(nav.gpsStaleTimer);
           nav.gpsStaleTimer = setInterval(function () {
@@ -20140,6 +20185,19 @@
           }
           return attempt(0);
         }
+        /* 14.109：接回原路線有時要繞一圈（垂楊路直走就到，卻叫人左轉
+           繞回原路線）。剩 5 公里內，或原本就是導航王路線時，先和
+           導航王路網直接到終點比，直接走短 150 公尺以上就用直接的。
+           有加油站或還有經過點時照原本接回 */
+        function preferDirect(ctx, back) {
+          if (!back || !LK_GRAPH || ctx.fuelWp || ctx.remainingNodes.length)
+            return back;
+          if (back.distance > 5000 && !isLkCardRoute(ctx.origRoute)) return back;
+          return tryLkReplan(ctx).then(function (direct) {
+            return direct && direct.distance + 150 < back.distance &&
+              direct.duration <= back.duration * 1.05 + 30 ? direct : back;
+          }).catch(function () { return back; });
+        }
         function tryLkReplan(ctx) {
           /* .67：有加油站時 lkPlanDirect 分兩段算
              （目前位置→加油站→終點） */
@@ -20439,7 +20497,10 @@
                 /* 新點的加油站要重算；已在路線上的加油站可接回原路線 */
                 return ((fuelWp && !fuelRestored) ||
                         (lkCardMode && !isLkCardRoute(origRoute)))
-                  ? Promise.resolve(null) : tryRejoinRoute(ctx);
+                  ? Promise.resolve(null)
+                  : tryRejoinRoute(ctx).then(function (back) {
+                      return preferDirect(ctx, back);
+                    });
               }],
               ["導航王路網", function () { return tryLkReplan(ctx); }],
               ["OSRM整條", function () { return tryOsrmReplan(ctx); }, true],
